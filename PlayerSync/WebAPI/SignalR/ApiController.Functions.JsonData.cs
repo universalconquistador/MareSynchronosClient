@@ -91,4 +91,19 @@ public partial class ApiController
             Mediator.Publish(new NotificationMessage("Lifestream Invite", response.ResponseMessage, MareConfiguration.Models.NotificationType.Error));
         }
     }
+
+    public async Task SendMoodlesRemoteApply(MoodlesRemoteMessage msg)
+    {
+        var pair = _pairManager.GetPairByPtr(msg.Address);
+        if (pair == null)
+        {
+            return;
+        }
+
+        var response = await UserSendJsonData(new(pair.UserData, JsonDataType.MoodlesRemote, msg.Data)).ConfigureAwait(false);
+        if (!response.WasSuccessful && response.ResponseMessage != null)
+        {
+            Mediator.Publish(new NotificationMessage("Moodles Apply to Target", response.ResponseMessage, MareConfiguration.Models.NotificationType.Error));
+        }
+    }
 }

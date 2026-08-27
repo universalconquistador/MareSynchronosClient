@@ -15,6 +15,8 @@ public sealed class IpcCallerMoodles : IIpcCaller
     private readonly ICallGateSubscriber<nint, string> _moodlesGetStatus;
     private readonly ICallGateSubscriber<nint, string, object> _moodlesSetStatus;
     private readonly ICallGateSubscriber<nint, object> _moodlesRevertStatus;
+    private readonly ICallGateSubscriber<nint, string, object> _moodlesOnRequestApplyMoodles;
+    private readonly ICallGateSubscriber<string, object> _applyMoodlesByString;
     private readonly ILogger<IpcCallerMoodles> _logger;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly MareMediator _mareMediator;
@@ -31,11 +33,13 @@ public sealed class IpcCallerMoodles : IIpcCaller
         _dalamudUtil = dalamudUtil;
         _mareMediator = mareMediator;
 
-        _moodlesApiVersion = pi.GetIpcSubscriber<int>("Moodles.Version");
-        _moodlesOnChange = pi.GetIpcSubscriber<nint, object>("Moodles.StatusManagerModified");
-        _moodlesGetStatus = pi.GetIpcSubscriber<nint, string>("Moodles.GetStatusManagerByPtrV2");
-        _moodlesSetStatus = pi.GetIpcSubscriber<nint, string, object>("Moodles.SetStatusManagerByPtrV2");
-        _moodlesRevertStatus = pi.GetIpcSubscriber<nint, object>("Moodles.ClearStatusManagerByPtrV2");
+        _moodlesApiVersion = pi.GetIpcSubscriber<int>("Moodles.Version"); // ok
+        _moodlesOnChange = pi.GetIpcSubscriber<nint, object>("Moodles.StatusManagerModified"); // ok
+        _moodlesGetStatus = pi.GetIpcSubscriber<nint, string>("Moodles.GetStatusManagerByPtrV2"); // ok
+        _moodlesSetStatus = pi.GetIpcSubscriber<nint, string, object>("Moodles.SetStatusManagerByPtrV2"); // ok
+        _moodlesRevertStatus = pi.GetIpcSubscriber<nint, object>("Moodles.ClearStatusManagerByPtrV2"); // ok
+        _moodlesOnRequestApplyMoodles = pi.GetIpcSubscriber<nint, string, object>("Moodles.RequestApplyMoodles");
+        _applyMoodlesByString = pi.GetIpcSubscriber<string, object>("Moodles.ApplyMoodlesByString");
 
         CheckAPI();
     }
@@ -44,6 +48,14 @@ public sealed class IpcCallerMoodles : IIpcCaller
     {
         if (characterPtr == nint.Zero) return;
         _mareMediator.Publish(new MoodlesMessage(characterPtr));
+    }
+
+    private void OnMoodlesRequestApplyMoodle(nint characterPtr, string data)
+    {
+        if (characterPtr == nint.Zero)
+            return;
+
+        _mareMediator.Publish(new MoodlesRemoteMessage(characterPtr, data));
     }
 
     public bool APIAvailable { get; private set; }
@@ -63,11 +75,13 @@ public sealed class IpcCallerMoodles : IIpcCaller
         if (available && !_subscribed)
         {
             _moodlesOnChange.Subscribe(OnMoodlesChange);
+            _moodlesOnRequestApplyMoodles.Subscribe(OnMoodlesRequestApplyMoodle);
             _subscribed = true;
         }
         else if (!available && _subscribed)
         {
             _moodlesOnChange.Unsubscribe(OnMoodlesChange);
+            _moodlesOnRequestApplyMoodles.Unsubscribe(OnMoodlesRequestApplyMoodle);
             _subscribed = false;
         }
 
@@ -79,6 +93,7 @@ public sealed class IpcCallerMoodles : IIpcCaller
         if (_subscribed)
         {
             _moodlesOnChange.Unsubscribe(OnMoodlesChange);
+            _moodlesOnRequestApplyMoodles.Unsubscribe(OnMoodlesRequestApplyMoodle);
             _subscribed = false;
         }
     }
@@ -123,6 +138,20 @@ public sealed class IpcCallerMoodles : IIpcCaller
         catch (Exception e)
         {
             _logger.LogWarning(e, "Could not Revert Moodles Status");
+        }
+    }
+
+    public async Task ApplyMoodlesByString(string data)
+    {
+        if (!APIAvailable) return;
+
+        try
+        {
+            await _dalamudUtil.RunOnFrameworkThread(() => _applyMoodlesByString.InvokeAction(data)).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning(e, "Could not apply remote moodles data");
         }
     }
 }
