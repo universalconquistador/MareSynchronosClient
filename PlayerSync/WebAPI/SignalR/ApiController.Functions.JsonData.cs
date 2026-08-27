@@ -92,15 +92,15 @@ public partial class ApiController
         }
     }
 
-    public async Task SendMoodlesRemoteApply(MoodlesRemoteMessage msg)
+    public async Task SendMoodlesRemoteApply(nint address, string data)
     {
-        var pair = _pairManager.GetPairByPtr(msg.Address);
+        var pair = _pairManager.GetPairByPtr(address);
         if (pair == null)
         {
             return;
         }
 
-        var response = await UserSendJsonData(new(pair.UserData, JsonDataType.MoodlesRemote, msg.Data)).ConfigureAwait(false);
+        var response = await UserSendJsonData(new(pair.UserData, JsonDataType.MoodlesRemote, data)).ConfigureAwait(false);
         if (!response.WasSuccessful && response.ResponseMessage != null)
         {
             Mediator.Publish(new NotificationMessage("Moodles Apply to Target", response.ResponseMessage, MareConfiguration.Models.NotificationType.Error));
