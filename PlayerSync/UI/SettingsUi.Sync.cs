@@ -297,13 +297,14 @@ public partial class SettingsUi
             ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
             ImGui.InputText("##ignoreuid", ref _uidToAddForIgnorePairRequest, 20);
             ImGui.SameLine();
-            using (ImRaii.Disabled(string.IsNullOrEmpty(_uidToAddForIgnorePairRequest)))
+            var uidToAdd = _uidToAddForIgnorePairRequest.Trim();
+            using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
             {
                 if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID to ignore list"))
                 {
-                    if (!_serverConfigurationManager.IsUidBlacklistedForPairRequest(_uidToAddForIgnorePairRequest))
+                    if (!_serverConfigurationManager.IsUidBlacklistedForPairRequest(uidToAdd))
                     {
-                        _serverConfigurationManager.AddPairingRequestBlacklistUid(_uidToAddForIgnorePairRequest);
+                        _serverConfigurationManager.AddPairingRequestBlacklistUid(uidToAdd);
                     }
                     _uidToAddForIgnorePairRequest = string.Empty;
                 }
@@ -490,21 +491,22 @@ public partial class SettingsUi
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         ImGui.InputText("##filteroverrideuids", ref _uidToAddForOverrideFilter, 20);
         ImGui.SameLine();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(_uidToAddForOverrideFilter)))
+        var uidToAdd = _uidToAddForOverrideFilter.Trim();
+        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
             {
-                if (!_configService.Current.UIDsToOverrideFilter.Contains(_uidToAddForOverrideFilter, StringComparer.Ordinal))
+                if (!_configService.Current.UIDsToOverrideFilter.Contains(uidToAdd, StringComparer.Ordinal))
                 {
-                    var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, _uidToAddForOverrideFilter, StringComparison.OrdinalIgnoreCase) 
-                        || string.Equals(u.UserData.Alias, _uidToAddForOverrideFilter, StringComparison.OrdinalIgnoreCase));
+                    var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, uidToAdd, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(u.UserData.Alias, uidToAdd, StringComparison.OrdinalIgnoreCase));
 
                     if (pairToCycle != null && pairToCycle.IsVisible)
                     {
                         _ = _apiController.CyclePauseAsync(pairToCycle.UserData);
                     }
 
-                    _configService.Current.UIDsToOverrideFilter.Add(_uidToAddForOverrideFilter);
+                    _configService.Current.UIDsToOverrideFilter.Add(uidToAdd);
                     _configService.Save();
                 }
                 _uidToAddForOverrideFilter = string.Empty;

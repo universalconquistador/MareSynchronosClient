@@ -273,18 +273,19 @@ public class TopTabMenu : IMediatorSubscriber
         ImGui.SetNextItemWidth(availableXWidth - buttonSize - spacingX);
         ImGui.InputTextWithHint("##otheruid", "Other players UID/Alias", ref _pairToAdd, 20);
         ImGui.SameLine();
-        var alreadyExistingUid = _pairManager.DirectPairs.Exists(p => string.Equals(p.UserData.UID, _pairToAdd, StringComparison.Ordinal) && p.IndividualPairStatus == IndividualPairStatus.Bidirectional);
-        var alreadyExistingAlias = _pairManager.DirectPairs.Exists(p => string.Equals(p.UserData.Alias, _pairToAdd, StringComparison.Ordinal) && p.IndividualPairStatus == IndividualPairStatus.Bidirectional);
+        var pairToAdd = _pairToAdd.Trim();
+        var alreadyExistingUid = _pairManager.DirectPairs.Exists(p => string.Equals(p.UserData.UID, pairToAdd, StringComparison.Ordinal) && p.IndividualPairStatus == IndividualPairStatus.Bidirectional);
+        var alreadyExistingAlias = _pairManager.DirectPairs.Exists(p => string.Equals(p.UserData.Alias, pairToAdd, StringComparison.Ordinal) && p.IndividualPairStatus == IndividualPairStatus.Bidirectional);
         bool alreadyExisting = alreadyExistingUid || alreadyExistingAlias;
-        using (ImRaii.Disabled(alreadyExisting || string.IsNullOrEmpty(_pairToAdd)))
+        using (ImRaii.Disabled(alreadyExisting || string.IsNullOrEmpty(pairToAdd)))
         {
             if (_uiSharedService.IconTextButton(FontAwesomeIcon.UserPlus, "Add"))
             {
-                _ = _apiController.UserMakePairRequest(new(UserData: new(_pairToAdd)));
+                _ = _apiController.UserMakePairRequest(new(UserData: new(pairToAdd)));
                 _pairToAdd = string.Empty;
             }
         }
-        UiSharedService.AttachToolTip("Pair with " + (_pairToAdd.IsNullOrEmpty() ? "other user" : _pairToAdd));
+        UiSharedService.AttachToolTip("Pair with " + (pairToAdd.IsNullOrEmpty() ? "other user" : pairToAdd));
     }
 
     private void DrawFilter(float availableWidth, float spacingX)

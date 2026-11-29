@@ -374,11 +374,12 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableHeadersRow();
 
+        var filter = _filterText.Trim();
         var groupedPairs = pairs
             .Where(pair =>
-                string.IsNullOrEmpty(_filterText)
-                || pair.UserData.UID.Contains(_filterText, StringComparison.OrdinalIgnoreCase)
-                || (pair.UserData.Alias?.Contains(_filterText, StringComparison.OrdinalIgnoreCase) ?? false))
+                string.IsNullOrEmpty(filter)
+                || pair.UserData.UID.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || (pair.UserData.Alias?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
             .Select(pair => new
             {
                 Pair = pair,
