@@ -35,7 +35,7 @@ namespace MareSynchronos.Services;
 
 public class DalamudUtilService : IHostedService, IMediatorSubscriber
 {
-    public readonly record struct ObjectTablePlayersFrameworkUpdate(ulong ContentId, string Ident, string Name, bool IsVisible);
+    public readonly record struct ObjectTablePlayersFrameworkUpdate(ulong ContentId, string Ident, string Name, uint HomeWorldId, bool IsVisible);
 
     private readonly List<uint> _classJobIdsIgnoredForPets = [30];
     public readonly ulong InstalledExpansions; // each bit is whether the corresponding expansion is installed, with bit 0 being the base game
@@ -52,7 +52,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly MareConfigService _configService;
 
-    private readonly Dictionary<ulong, (string Ident, string Name)> _frameworkCharacters = new(100);
+    private readonly Dictionary<ulong, (string Ident, string Name, uint HomeWorldId)> _frameworkCharacters = new(100);
     private readonly List<ObjectTablePlayersFrameworkUpdate> _frameworkCharacterChanges = new(100);
     private HashSet<ulong> _playersSeenThisFrame = new(100);
     private HashSet<ulong> _playersSeenPreviousFrame = new(100);
@@ -341,7 +341,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         bool visible = _playersSeenThisFrame.Contains(contentId);
         bool ready = visible && _pairedHandlersByContentId.TryGetValue(contentId, out var handler) && handler.ModelReady;
 
-        return new(character.Name, contentId, visible, ready);
+        return new(character.Name, character.HomeWorldId, contentId, visible, ready);
     }
 
     public CharacterVisibilityUpdate? GetFrameworkCharacterVisibilityByIdent(string ident)
@@ -563,6 +563,19 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
 
         return ((BattleChara*)ptr)->Character.ContentId.ToString().GetHash256();
+    }
+
+    public string? GetHashedCIDFromEntityId(uint entityId)
+    {
+        EnsureIsOnFramework();
+        if (_objectTable.SearchByEntityId(entityId) is not IPlayerCharacter character || !character.IsValid())
+        {
+            return null;
+        }
+
+        var address = character.Address;
+
+        return address == nint.Zero ? null : GetHashedCIDFromPlayerPointer(address);
     }
 
     public IntPtr GetPlayerPtr()
@@ -886,6 +899,11 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }).ConfigureAwait(false);
     }
 
+    public Task<T> RunOnNextFrameworkTick<T>(Func<T> action)
+    {
+        return _framework.RunOnTick(action, delayTicks: 1);
+    }
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _logger.LogInformation("Starting DalamudUtilService");
@@ -1124,7 +1142,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
             nint localPlayerAddress = localPlayer!.Address;
             for (int i = 0; i < 199; i += 2) // we only scan players here
             {
-                if (_objectTable[i] is not IBattleChara chara || chara.ObjectKind != Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Pc || !chara.IsValid())
+                if (_objectTable[i] is not IPlayerCharacter chara || chara.ObjectKind != Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Pc || !chara.IsValid())
                 {
                     continue;
                 }
@@ -1145,7 +1163,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
 
                 if (!_frameworkCharacters.ContainsKey(contentId))
                 {
-                    _frameworkCharacters.Add(contentId, (contentId.ToString().GetHash256(), chara.Name.ToString()));
+                    _frameworkCharacters.Add(contentId, (contentId.ToString().GetHash256(), chara.Name.ToString(), chara.HomeWorld.RowId));
                 }
             }
         }
@@ -1155,7 +1173,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         {
             if (!_playersSeenThisFrame.Contains(contentId) && _frameworkCharacters.TryGetValue(contentId, out var player))
             {
-                _frameworkCharacterChanges.Add(new(contentId, player.Ident, player.Name, false));
+                _frameworkCharacterChanges.Add(new(contentId, player.Ident, player.Name, player.HomeWorldId, false));
             }
         }
 
@@ -1166,7 +1184,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
             if (!_playersSeenPreviousFrame.Contains(contentId))
             {
                 var player = _frameworkCharacters[contentId];
-                _frameworkCharacterChanges.Add(new(contentId, player.Ident, player.Name, true));
+                _frameworkCharacterChanges.Add(new(contentId, player.Ident, player.Name, player.HomeWorldId, true));
             }
         }
 

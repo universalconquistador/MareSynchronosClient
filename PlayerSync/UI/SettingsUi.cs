@@ -42,6 +42,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly FileUploadManager _fileTransferManager;
     private readonly FileTransferOrchestrator _fileTransferOrchestrator;
     private readonly IpcManager _ipcManager;
+    private readonly IpcGenericPluginProvider _genericPluginProvider;
     private readonly PairManager _pairManager;
     private readonly PairDataApplicationManager _dataManager;
     private readonly PerformanceCollectorService _performanceCollector;
@@ -101,7 +102,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
-        PreloaderService preloaderService) : base(logger, mediator, "PlayerSync Settings", performanceCollector)
+        PreloaderService preloaderService, IpcGenericPluginProvider genericPluginProvider) : base(logger, mediator, "PlayerSync Settings", performanceCollector)
     {
         _configService = configService;
         _stageConfigService = stageConfigService;
@@ -116,6 +117,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _fileCacheManager = fileCacheManager;
         _apiController = apiController;
         _ipcManager = ipcManager;
+        _genericPluginProvider = genericPluginProvider;
         _cacheMonitor = cacheMonitor;
         _dalamudUtilService = dalamudUtilService;
         _httpClientProvider = httpClientProvider;
@@ -297,7 +299,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             _selectedNavItem.NavAction.Invoke();
         }
         catch { }
-        
+
     }
 
     private static bool InputColorPicker(string label, ref SeStringTextColors colors, bool drawDtr = false)
@@ -411,7 +413,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
 
     private void LoadGateways()
     {
-        if (!(_serverConfigurationManager.OverrideGatewaySelection ||  _serverConfigurationManager.UseServiceGatewayProxy))
+        if (!(_serverConfigurationManager.OverrideGatewaySelection || _serverConfigurationManager.UseServiceGatewayProxy))
             return;
 
         if (_gatewayLoadRequested || _isLoadingGateways)

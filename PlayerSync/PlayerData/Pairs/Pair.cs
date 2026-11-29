@@ -9,6 +9,7 @@ using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.ServerConfiguration;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Api;
 using System.Collections.Concurrent;
 
 namespace MareSynchronos.PlayerData.Pairs;
@@ -54,6 +55,7 @@ public class Pair
     public bool CanApplyModdedData => HasCachedPlayer && HasDataHandler && IsVisible && IsModelReady && !HasDataApplicationTaskRunning &&
         DateTimeOffset.UtcNow - LastDataApplicationTime > TimeSpan.FromMilliseconds(250);
     public string? PlayerName => CachedPlayer?.PlayerName ?? string.Empty;
+    public string? PlayerNameWorld => CachedPlayer?.PlayerNameWorld ?? string.Empty;
     public string PairUIDName => $"{UserData.UID}:{(string.IsNullOrWhiteSpace(PlayerName) ? "NULLPLAYER" : PlayerName)}";
     public ConcurrentDictionary<string, string> ActiveCompressionRedirects => DataHandler?.ActiveCompressionRedirects ?? [];
     public bool HasDataApplicationTaskRunning => DataHandler?.HasDataApplicationTaskRunning ?? false;
@@ -96,13 +98,24 @@ public class Pair
         return UserData.AliasOrUID + ":" + PlayerName + ":" + (IsVisible ? "HasChar" : "NoChar");
     }
 
+    public bool PairStateVisibility(StatePairVisibility visibility)
+    {
+        return visibility switch
+        {
+            StatePairVisibility.DirectPairsOnly => IsDirectlyPaired && !IsOneSidedPair,
+            StatePairVisibility.AllPairsExceptZoneSyncOnly => !IsZoneSyncOnlyPair,
+            StatePairVisibility.Everyone => true,
+            _ => false,
+        };
+    }
+
     public void UpdateVisibility(bool visible)
     {
         CachedPlayer?.UpdateVisibility(visible);
         DataHandler?.UpdateVisibility(visible);
     }
 
-    public async Task Initialize(string playerName, ulong contendId)
+    public async Task Initialize(string playerName, uint homeWorldId, ulong contendId)
     {
         await _creationSemaphore.WaitAsync().ConfigureAwait(false);
         bool hadErrors = false;
@@ -113,7 +126,7 @@ public class Pair
             var cachedPlayer = CachedPlayer;
             if (cachedPlayer != null && !string.IsNullOrEmpty(playerName))
             {
-                await cachedPlayer.Initialize(playerName, contendId).ConfigureAwait(false);
+                await cachedPlayer.Initialize(playerName, homeWorldId, contendId).ConfigureAwait(false);
                 var dataHandler = DataHandler;
                 if (dataHandler != null)
                 {

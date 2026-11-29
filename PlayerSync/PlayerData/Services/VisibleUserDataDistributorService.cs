@@ -1,6 +1,7 @@
 ﻿using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.FileCache;
+using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
@@ -21,6 +22,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
     private readonly PairManager _pairManager;
     private readonly MareConfigService _configService;
     private readonly FileCacheManager _fileCacheManager;
+    private readonly IpcGenericPluginProvider _genericPluginProvider;
 
     private readonly List<UserData> _previouslyVisiblePlayers = [];
     private readonly object _pushDataLock = new();
@@ -38,7 +40,8 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
 
 
     public VisibleUserDataDistributorService(ILogger<VisibleUserDataDistributorService> logger, ApiController apiController, DalamudUtilService dalamudUtil,
-        PairManager pairManager, MareMediator mediator, FileUploadManager fileTransferManager, MareConfigService mareConfigService, FileCacheManager fileCacheManager) : base(logger, mediator)
+        PairManager pairManager, MareMediator mediator, FileUploadManager fileTransferManager, MareConfigService mareConfigService, 
+        FileCacheManager fileCacheManager, IpcGenericPluginProvider genericPluginProvider) : base(logger, mediator)
     {
         _apiController = apiController;
         _dalamudUtil = dalamudUtil;
@@ -46,6 +49,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
         _fileTransferManager = fileTransferManager;
         _configService = mareConfigService;
         _fileCacheManager = fileCacheManager;
+        _genericPluginProvider = genericPluginProvider;
 
         Mediator.Subscribe<CharacterDataCreatedMessage>(this, (msg) =>
         {
@@ -141,6 +145,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
 
         Logger.LogDebug("Scheduling character data push of {data} to {users}", _lastCreatedData?.DataHash.Value ?? string.Empty, string.Join(", ", newVisibleUsers.Select(k => k.AliasOrUID)));
 
+        PushCachedGenericPluginData(newVisibleUsers);
         PushCharacterData(newVisibleUsers);
     }
 
@@ -165,6 +170,25 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
         }
 
         return true;
+    }
+
+    private void PushCachedGenericPluginData(List<UserData> usersToPushDataTo)
+    {
+        if (usersToPushDataTo.Count == 0)
+        {
+            return; 
+        }
+
+        var cancellationToken = _runtimeCts.Token;
+        _ = Task.Run(async () =>
+        {
+            var targetUids = usersToPushDataTo.Select(user => user.UID).ToArray();
+
+            foreach (var (plugin, id, _) in _genericPluginProvider.GetLocalStateData())
+            {
+                await _genericPluginProvider.SendStateAsync(plugin, id, null, targetUids, cancellationToken).ConfigureAwait(false);
+            }
+        }, cancellationToken);
     }
 
     private void PushCharacterData(List<UserData> usersToPushDataTo, bool forced = false)

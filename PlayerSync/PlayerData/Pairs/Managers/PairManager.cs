@@ -91,6 +91,8 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
     public Dictionary<Pair, List<GroupFullInfoDto>> PairsWithGroups => _pairsWithGroupsInternal.Value;
     public bool DeferRecreate { get; set; } = true;
 
+    internal event Action<string>? PairIsNowVisible;
+
     public void AddGroup(GroupFullInfoDto dto)
     {
         _allGroups[dto.Group] = dto;
@@ -554,16 +556,26 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
         if (pair.CachedPlayer != null)
         {
-            pair.UpdateVisibility(change.IsVisible);
+            UpdatePairVisibility(pair, change.IsVisible);
         }
 
         if (change.IsVisible && !pair.HasCachedPlayer)
         {
-            InitializePair(change.Ident, change.Name, change.ContentId, pair);
+            InitializePair(change.Ident, change.Name, change.HomeWorldId, change.ContentId, pair);
         }
     }
 
-    private void InitializePair(string ident, string name, ulong contentId, Pair pair)
+    private void UpdatePairVisibility(Pair pair, bool visible)
+    {
+        var wasVisible = pair.IsVisible;
+        pair.UpdateVisibility(visible);
+        if (!wasVisible && pair.IsVisible)
+        {
+            PairIsNowVisible?.Invoke(pair.UserData.UID);
+        }
+    }
+
+    private void InitializePair(string ident, string name, uint homeWorldId, ulong contentId, Pair pair)
     {
         if (_isZoning || !_isConnected || pair.HasCachedPlayer || !_initializingPairs.TryAdd(ident, 0))
         {
@@ -582,7 +594,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                 }
 
                 Logger.LogDebug("One-Time Initializing {uid}:{name}", pair.UserData.UID, name);
-                await pair.Initialize(name, contentId).ConfigureAwait(false);
+                await pair.Initialize(name, homeWorldId, contentId).ConfigureAwait(false);
 
                 bool visible = await _dalamudUtilService.RunOnFrameworkThread(() =>
                 {
@@ -591,7 +603,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                     return currentVisibility?.Visible == true;
                 }).ConfigureAwait(false);
 
-                pair.UpdateVisibility(visible);
+                UpdatePairVisibility(pair, visible);
                 Logger.LogDebug("One-Time Initialized {uid}:{name}", pair.UserData.UID, name);
             }
             catch (Exception ex)
@@ -618,7 +630,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                     var visibility = _dalamudUtilService.GetFrameworkCharacterVisibilityByIdent(playerIdent);
                     if (visibility?.Visible == true)
                     {
-                        visible.Add(new(visibility.Value.ContentId, playerIdent, visibility.Value.Name, true));
+                        visible.Add(new(visibility.Value.ContentId, playerIdent, visibility.Value.Name, visibility.Value.HomeWorldId, true));
                     }
                 }
 

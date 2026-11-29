@@ -30,6 +30,7 @@ public partial class SettingsUi
         new(ServiceTabs.Service, "Connection", DrawServiceConnection),
         new(ServiceTabs.Permissions, "Permissions", DrawServicePermissions),
         new(ServiceTabs.Account, "Account", DrawServiceAccount),
+        new(ServiceTabs.PluginAccess, "Plugin Access", DrawServicePluginAccess),
     ];
 
     private enum ServiceTabs
@@ -38,6 +39,7 @@ public partial class SettingsUi
         Connection,
         Permissions,
         Account,
+        PluginAccess,
     }
 
     private void DrawServiceSettings()
@@ -134,7 +136,7 @@ public partial class SettingsUi
 
         _uiShared.BigText("Service");
         ImGuiHelpers.ScaledDummy(2);
-        
+
         var idx = _uiShared.DrawServiceSelection();
         if (_lastSelectedServerIndex != idx)
         {
@@ -534,7 +536,7 @@ public partial class SettingsUi
         _uiShared.HeaderText("Sync Service");
 
         var useGatewayDiscovery = _serverConfigurationManager.EnableGatewayDiscovery;
-        
+
         if (ImGui.Checkbox("Auto Sync Gateway Discovery", ref useGatewayDiscovery))
         {
             _serverConfigurationManager.EnableGatewayDiscovery = useGatewayDiscovery;
@@ -551,7 +553,7 @@ public partial class SettingsUi
         var useProxyServerSettings = _serverConfigurationManager.UseServiceGatewayProxy;
         if (ImGui.Checkbox("Use service gateway for auth and file services", ref useProxyServerSettings))
         {
-            _serverConfigurationManager.UseServiceGatewayProxy = useProxyServerSettings;    
+            _serverConfigurationManager.UseServiceGatewayProxy = useProxyServerSettings;
         }
         _uiShared.DrawHelpText("Forces auth and file traffic through a PlayerSync gateway node.");
 
@@ -696,6 +698,45 @@ public partial class SettingsUi
         {
             UiSharedService.ColorTextWrapped("Default Permission Settings unavailable for this service. " +
                 "You need to connect to this service to change the default permissions since they are stored on the service.", ImGuiColors.DalamudYellow);
+        }
+    }
+
+    private void DrawServicePluginAccess()
+    {
+        _lastTab = "Plugin Access";
+
+        var tableWidth = Math.Max(1f, ImGui.GetContentRegionAvail().X - UiScale.ScaledFloat(8f));
+        using var table = ImRaii.Table("##PluginAccess", 3, ImGuiTableFlags.SizingStretchProp, new Vector2(tableWidth, 0f));
+
+        ImGui.TableSetupColumn("Plugin Name");
+        ImGui.TableSetupColumn("Internal Name");
+        ImGui.TableSetupColumn("Direct Pair Access", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableHeadersRow();
+
+        foreach (var plugin in _genericPluginProvider.GetPluginAccess())
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(plugin.DisplayName);
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(plugin.InternalName);
+            ImGui.TableNextColumn();
+
+            if (plugin.HasDirectPairAccess)
+            {
+                using var id = ImRaii.PushId(plugin.InternalName);
+                if (_uiShared.IconTextButton(FontAwesomeIcon.Times, "Revoke Access"))
+                {
+                    _genericPluginProvider.RevokeOnlineDirectPairAccess(plugin.InternalName);
+                }
+            }
+            else
+            {
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted("Access not granted");
+            }
         }
     }
 

@@ -4,6 +4,7 @@ using Dalamud.Plugin.Ipc;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
+using MareSynchronos.WebAPI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
@@ -12,27 +13,35 @@ namespace MareSynchronos.Interop.Ipc;
 
 public class IpcProvider : IHostedService, IMediatorSubscriber
 {
+    private static (uint, uint) Version = (1u, 1u);
+
     private readonly ILogger<IpcProvider> _logger;
     private readonly IDalamudPluginInterface _pi;
     private readonly CharaDataManager _charaDataManager;
     private readonly DalamudUtilService _dalamudUtil;
+    private readonly ApiController _apiController;
+
+    private ICallGateProvider<(uint, uint)>? _version;
     private ICallGateProvider<string, IGameObject, bool>? _loadFileProvider;
     private ICallGateProvider<string, IGameObject, bool>? _loadFilePSProvider;
     private ICallGateProvider<string, IGameObject, Task<bool>>? _loadFileAsyncProvider;
     private ICallGateProvider<string, IGameObject, Task<bool>>? _loadFileAsyncPSProvider;
     private ICallGateProvider<List<nint>>? _handledGameAddresses;
     private ICallGateProvider<List<nint>>? _handledGameAddressesPS;
+    private ICallGateProvider<string>? _currentCharacterUid;
+    private ICallGateProvider<bool>? _isServiceConnected;
+
     private readonly ConcurrentDictionary<GameObjectHandler, byte> _activeGameObjectHandlers = [];
 
     public MareMediator Mediator { get; init; }
 
-    public IpcProvider(ILogger<IpcProvider> logger, IDalamudPluginInterface pi,
-        CharaDataManager charaDataManager, MareMediator mareMediator, DalamudUtilService dalamudUtil)
+    public IpcProvider(ILogger<IpcProvider> logger, IDalamudPluginInterface pi, CharaDataManager charaDataManager, MareMediator mareMediator, DalamudUtilService dalamudUtil, ApiController apiController)
     {
         _logger = logger;
         _pi = pi;
         _charaDataManager = charaDataManager;
         _dalamudUtil = dalamudUtil;
+        _apiController = apiController;
         Mediator = mareMediator;
 
         Mediator.Subscribe<GameObjectHandlerCreatedMessage>(this, (msg) =>
@@ -50,6 +59,9 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _logger.LogInformation("Starting IpcProviderService");
+
+        _version = _pi.GetIpcProvider<(uint, uint)>("PlayerSync.Version");
+        _version.RegisterFunc(() => Version);
         _loadFileProvider = _pi.GetIpcProvider<string, IGameObject, bool>("MareSynchronos.LoadMcdf");
         _loadFileProvider.RegisterFunc(LoadMcdf);
         _loadFilePSProvider = _pi.GetIpcProvider<string, IGameObject, bool>("PlayerSync.LoadMcdf");
@@ -62,7 +74,13 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
         _handledGameAddresses.RegisterFunc(GetHandledAddresses);
         _handledGameAddressesPS = _pi.GetIpcProvider<List<nint>>("PlayerSync.GetHandledAddresses");
         _handledGameAddressesPS.RegisterFunc(GetHandledAddresses);
+        _currentCharacterUid = _pi.GetIpcProvider<string>("PlayerSync.GetCurrentCharacterUid");
+        _currentCharacterUid.RegisterFunc(() => _apiController.UID);
+        _isServiceConnected = _pi.GetIpcProvider<bool>("PlayerSync.IsServiceConnected");
+        _isServiceConnected.RegisterFunc(() => _apiController.IsConnected);
+
         _logger.LogInformation("Started IpcProviderService");
+
         return Task.CompletedTask;
     }
 
@@ -75,6 +93,9 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
         _loadFileAsyncPSProvider?.UnregisterFunc();
         _handledGameAddresses?.UnregisterFunc();
         _handledGameAddressesPS?.UnregisterFunc();
+        _currentCharacterUid?.UnregisterFunc();
+        _isServiceConnected?.UnregisterFunc();
+        _version?.UnregisterFunc();
         Mediator.UnsubscribeAll(this);
         return Task.CompletedTask;
     }
