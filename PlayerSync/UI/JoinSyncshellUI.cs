@@ -197,6 +197,7 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
             _uiSharedService.HeaderText("Joining Syncshell: " + _groupJoinInfo.GroupAliasOrGID);
             ImGuiHelpers.ScaledDummy(2f);
             _uiSharedService.HeaderText("Syncshell Owner: " + _groupJoinInfo.OwnerAliasOrUID);
+            UiSharedService.CopyUidOnClick(_groupJoinInfo.Owner.UID);
             ImGuiHelpers.ScaledDummy(2f);
             ImGui.Separator();
 

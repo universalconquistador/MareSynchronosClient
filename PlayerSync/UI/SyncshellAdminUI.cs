@@ -427,6 +427,7 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
                     : note + " (" + pair.Pair.UserData.AliasOrUID + ")";
                 ImGui.AlignTextToFramePadding();
                 ImGui.TextUnformatted(text);
+                UiSharedService.CopyUidOnClick(pair.Pair.UserData.UID);
 
                 ImGui.TableNextColumn(); // online/name
                 string onlineText = pair.Pair.IsOnline ? "Online" : "Offline";
@@ -636,10 +637,12 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
             {
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(bannedUser.UID);
+                UiSharedService.CopyUidOnClick(bannedUser.UID);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(bannedUser.UserAlias ?? string.Empty);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(bannedUser.BannedBy);
+                UiSharedService.CopyUidOnClick(bannedUser.BannedBy);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(bannedUser.BannedOn.ToLocalTime().ToString(CultureInfo.CurrentCulture));
                 ImGui.TableNextColumn();

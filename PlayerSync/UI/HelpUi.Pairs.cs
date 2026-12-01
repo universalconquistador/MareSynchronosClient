@@ -207,11 +207,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
 
                             ImGui.TableSetColumnIndex(0);
                             ImGui.TextUnformatted(pair.UserData.UID);
-                            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-                            if (ImGui.IsItemClicked())
-                            {
-                                ImGui.SetClipboardText(pair.UserData.UID);
-                            }
+                            UiSharedService.CopyUidOnClick(pair.UserData.UID);
                             UiSharedService.AttachToolTip("Click to copy UID to clipboard");
 
                             ImGui.TableSetColumnIndex(1);
@@ -325,7 +321,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
                         {
                             ImGui.TextWrapped(dataEvent.ToLogFormat());
                         }
-                    });
+                    }, uid: pair.UserData.UID);
                 }
 
                 ImGuiHelpers.ScaledDummy(2);
@@ -439,11 +435,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
 
                             ImGui.TableSetColumnIndex(0);
                             ImGui.TextUnformatted(pair.UserData.UID);
-                            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-                            if (ImGui.IsItemClicked())
-                            {
-                                ImGui.SetClipboardText(pair.UserData.UID);
-                            }
+                            UiSharedService.CopyUidOnClick(pair.UserData.UID);
                             UiSharedService.AttachToolTip("Click to copy UID to clipboard");
 
                             ImGui.TableSetColumnIndex(1);
