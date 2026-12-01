@@ -313,6 +313,17 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         RecreateLazy();
     }
 
+    public void RemoveBlockedPair(UserData user)
+    {
+        if (_allClientPairs.TryRemove(user, out var pair))
+        {
+            Mediator.Publish(new ClearProfileDataMessage(user));
+            ResetCachedPlayerInitialization(pair);
+            pair.MarkOffline();
+            RecreateLazy();
+        }
+    }
+
     public void SetGroupInfo(GroupInfoDto dto)
     {
         _allGroups[dto.Group].Group = dto.Group;

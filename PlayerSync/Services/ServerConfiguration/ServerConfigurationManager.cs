@@ -483,6 +483,8 @@ public class ServerConfigurationManager
         return null;
     }
 
+    internal string? GetPauseNoteForUid(string uid) => CurrentNotesStorage().PauseNotes.GetValueOrDefault(uid);
+
     internal PauseReason GetPauseReasonForUid(string uid)
     {
         if (CurrentNotesStorage().PausedUids.TryGetValue(uid, out var reason))
@@ -593,7 +595,10 @@ public class ServerConfigurationManager
 
     internal void RemovePauseReasonForUid(string uid)
     {
-        if (CurrentNotesStorage().PausedUids.Remove(uid))
+        var notes = CurrentNotesStorage();
+        var removedReason = notes.PausedUids.Remove(uid);
+        var removedNote = notes.PauseNotes.Remove(uid);
+        if (removedReason || removedNote)
         {
             _notesConfig.Save();
         }
@@ -653,11 +658,21 @@ public class ServerConfigurationManager
             _notesConfig.Save();
     }
 
-    internal void SetPauseReasonForUid(string uid, PauseReason reason, bool save = true)
+    internal void SetPauseReasonForUid(string uid, PauseReason reason, bool save = true, string? pauseNote = null)
     {
         if (string.IsNullOrEmpty(uid)) return;
 
-        CurrentNotesStorage().PausedUids[uid] = reason;
+        var notes = CurrentNotesStorage();
+        notes.PausedUids[uid] = reason;
+        if (reason is PauseReason.Manual or PauseReason.Permanent)
+        {
+            notes.PauseNotes[uid] = string.IsNullOrWhiteSpace(pauseNote) ? string.Empty : pauseNote;
+        }
+        else
+        {
+            notes.PauseNotes.Remove(uid);
+        }
+
         if (save)
             _notesConfig.Save();
     }
@@ -668,7 +683,7 @@ public class ServerConfigurationManager
 
         foreach (string uid in uids)
         {
-            CurrentNotesStorage().PausedUids[uid] = reason;
+            SetPauseReasonForUid(uid, reason, save: false);
         }
         if (save)
             _notesConfig.Save();
