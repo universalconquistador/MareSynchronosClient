@@ -22,7 +22,7 @@ using System.Numerics;
 
 namespace MareSynchronos.UI;
 
-internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
+internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
 {
     private readonly UiSharedService _uiSharedService;
     private readonly PairManager _pairManager;
@@ -40,11 +40,12 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
     private readonly UiTheme _theme;
     private Pair? _lastSoftTarget = null;
     private bool _softTargetOnRowSelect = false;
+    private string _pausedPairFilter = string.Empty;
     private bool _pinuserprofiles = false;
 
-    public PlayerAnalysisViewerUI(ILogger<PlayerAnalysisViewerUI> logger, MareMediator mediator, PerformanceCollectorService performanceCollector,
+    public PairAnalysisViewerUI(ILogger<PairAnalysisViewerUI> logger, MareMediator mediator, PerformanceCollectorService performanceCollector,
         UiSharedService uiSharedService, PairManager pairManager, PlayerPerformanceConfigService playerPerformanceConfigService, ServerConfigurationManager serverConfigurationManager,
-        ApiController apiController, DalamudUtilService dalamudUtilService, UiTheme theme) : base(logger, mediator, "Player Analysis Viewer", performanceCollector)
+        ApiController apiController, DalamudUtilService dalamudUtilService, UiTheme theme) : base(logger, mediator, "Pair Analysis Viewer", performanceCollector)
     {
         _uiSharedService = uiSharedService;
         _pairManager = pairManager;
@@ -73,7 +74,7 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
     {
         None,
         UID,
-        Alias,
+        Name,
         FileSize,
         VRAM,
         Triangles,
@@ -250,7 +251,8 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
                 ImGui.TableSetupColumn("Approx. VRAM Usage");
                 ImGui.TableSetupColumn("Approx. Triangle Count");
                 ImGui.TableSetupColumn("Sound", ImGuiTableColumnFlags.WidthFixed, 100f);
-                ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.NoSort);
+                float actionsWidth = ImGui.CalcTextSize("Pause").X + ImGui.CalcTextSize("Block").X + ImGui.CalcTextSize("Refresh").X + style.FramePadding.X * 6f + style.ItemSpacing.X * 2f;
+                ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.NoSort | ImGuiTableColumnFlags.WidthFixed, actionsWidth);
 
                 // draw manual heeders clickable for sort
                 ImGui.TableNextRow();
@@ -294,7 +296,7 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
 
                 HeaderCell("", 0, SortByID.None);
                 HeaderCell("UID", 1, SortByID.UID, true);
-                HeaderCell("Alias", 2, SortByID.Alias, true);
+                HeaderCell("Name", 2, SortByID.Name, true);
                 HeaderCell("File Size", 3, SortByID.FileSize);
                 HeaderCell("Approx. VRAM Usage", 4, SortByID.VRAM);
                 HeaderCell("Approx. Triangle Count", 5, SortByID.Triangles);
@@ -325,9 +327,9 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
                         }
                         int cmp = sortBy switch
                         {
-                            SortByID.Sound => Nullable.Compare(a.LastLoadedSoundSinceRedraw, b.LastLoadedSoundSinceRedraw),
+                            SortByID.Sound => Nullable.Compare(a.LastLoadedSoundSinceRedrawTime, b.LastLoadedSoundSinceRedrawTime),
                             SortByID.UID => string.Compare(a.UserData.UID, b.UserData.UID, StringComparison.OrdinalIgnoreCase),
-                            SortByID.Alias => string.Compare(a.UserData.Alias ?? "", b.UserData.Alias ?? "", StringComparison.OrdinalIgnoreCase),
+                            SortByID.Name => string.Compare(a.PlayerName ?? "", b.PlayerName ?? "", StringComparison.OrdinalIgnoreCase),
                             SortByID.FileSize => a.LastAppliedDataBytes.CompareTo(b.LastAppliedDataBytes),
                             SortByID.VRAM => a.LastAppliedApproximateVRAMBytes.CompareTo(b.LastAppliedApproximateVRAMBytes),
                             SortByID.Triangles => a.LastAppliedDataTris.CompareTo(b.LastAppliedDataTris),
@@ -457,11 +459,11 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
                             Mediator.Publish(new ProfileOpenStandaloneMessage(pair));
                     }                    
 
-                    // Alias/vanity Column
+                    // Name Column
                     ImGui.TableSetColumnIndex(2);
                     ImGui.AlignTextToFramePadding();
                     using var aliasColor = ImRaii.PushColor(ImGuiCol.Text, UiSharedService.Color(highlighter.Item2), highlighter.Item1);
-                    TableHelper.CText(pair.UserData.Alias ?? "", centerHorizontally: false, leftPadding: 0f);
+                    TableHelper.CText(pair.PlayerName ?? "", centerHorizontally: false, leftPadding: 0f);
                     aliasColor.Dispose();                    
 
                     // file size column
@@ -538,9 +540,9 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
                     float indent2 = (cellWidth2 - iconSize2.X) * 0.5f;
                     ImGui.SetCursorPosX(ImGui.GetCursorPosX() + indent2);
 
-                    if (pair.LastLoadedSoundSinceRedraw != null)
+                    if (pair.LastLoadedSoundSinceRedrawTime != null)
                     {
-                        var timepassed = DateTimeOffset.UtcNow - pair.LastLoadedSoundSinceRedraw.Value;
+                        var timepassed = DateTimeOffset.UtcNow - pair.LastLoadedSoundSinceRedrawTime.Value;
 
                         FontAwesomeIcon icon = FontAwesomeIcon.VolumeOff;
 
@@ -599,23 +601,27 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
                             {
                                 Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Manual, PauseDuration.EightHours));
                             }
-                            ImGui.Separator();
-                            
+
                             using (ImRaii.Disabled(!UiSharedService.CtrlPressed()))
                             {
-                                if (ImGui.Selectable("Block Pairing") && UiSharedService.CtrlPressed())
+                                if (ImGui.Selectable("Keep paused (set sticky)"))
                                 {
-                                    Mediator.Publish(new UserPairStickyPauseAndRemoveMessage(pair.UserData));
+                                    Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Permanent, PauseDuration.Indefinitely));
                                 }
                             }
-                            UiSharedService.AttachToolTip("Hold CTRL and click to block pairing with " + pair.UserData.AliasOrUID
-                                + Environment.NewLine + "This will leave this pair paused even if unpausing syncshells including this pair.");
+                            UiSharedService.AttachToolTip("Hold CTRL and click to keep this user paused even when a shared syncshell is unpaused.");
                         }
                         finally
                         {
                             ImGui.PopStyleColor(2);
                             ImGui.EndPopup();
                         }
+                    }
+
+                    ImGui.SameLine();
+                    if (ImGui.Button("Block"))
+                    {
+                        Mediator.Publish(new OpenBlockUserPopupMessage(pair.UserData));
                     }
 
                     ImGui.SameLine();
@@ -656,13 +662,8 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
 
     private void DrawPaused()
     {
-        using var imGuiId = ImRaii.PushId("pausedPairs");
-        var allPairs = _pairManager.PairsWithGroups.ToDictionary(k => k.Key, k => k.Value);
-        bool FilterPausedUsers(KeyValuePair<Pair, List<GroupFullInfoDto>> u) => u.Key.IsPaused;
-        var allPausedPairs = ImmutablePairList(allPairs.Where(FilterPausedUsers));
-
-        var headerStart = ImGui.GetCursorPos();
-        ImGui.SetCursorPosY(headerStart.Y - 8f * ImGuiHelpers.GlobalScale);
+        using var id = ImRaii.PushId("pausedPairs");
+        ImGui.SetCursorPosY(ImGui.GetCursorPosY() - UiScale.ScaledFloat(8f));
         _uiSharedService.BigText("Paused Pairs");
         ImGuiHelpers.ScaledDummy(2f);
         ImGui.Separator();
@@ -671,58 +672,79 @@ internal class PlayerAnalysisViewerUI : WindowMediatorSubscriberBase
         UiSharedService.TextWrapped("Players may be paused manually, or automatically from exceeding performance thresholds.");
         ImGuiHelpers.ScaledDummy(2f);
 
-        using var padding = ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(8f * ImGuiHelpers.GlobalScale, 4f * ImGuiHelpers.GlobalScale));
-        using var table = ImRaii.Table("pauseTable", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg, new Vector2(0, 0));
+        ImGui.SetNextItemWidth(280f * ImGuiHelpers.GlobalScale);
+        ImGui.InputText("Filter##pausedPairs", ref _pausedPairFilter, 128);
+        ImGuiHelpers.ScaledDummy(2f);
 
+        var available = ImGui.GetContentRegionAvail();
+        var tableWidth = MathF.Max(1f, available.X - UiScale.ScaledFloat(8f));
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.CellPadding, UiScale.ScaledVector(8f, 4f));
+        using var table = ImRaii.Table("pauseTable", 4, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg, new Vector2(tableWidth, available.Y));
+        if (!table)
+        {
+            return;
+        }
+
+        var actionsWidth = MathF.Max(ImGuiHelpers.GetButtonSize("Unpause").X, ImGuiHelpers.GetButtonSize("Unblock").X);
         ImGui.TableSetupScrollFreeze(0, 1);
-        ImGui.TableSetupColumn("UID", ImGuiTableColumnFlags.WidthFixed, 240f);
-        ImGui.TableSetupColumn("Alias", ImGuiTableColumnFlags.WidthFixed, 240f);
-        ImGui.TableSetupColumn("Reason", ImGuiTableColumnFlags.WidthFixed, 320f);
-        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.NoSort | ImGuiTableColumnFlags.WidthFixed, 200f);
+        ImGui.TableSetupColumn("UID", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("WWWWWWWWWW").X);
+        ImGui.TableSetupColumn("Alias", ImGuiTableColumnFlags.WidthStretch, 1f);
+        ImGui.TableSetupColumn("Reason", ImGuiTableColumnFlags.WidthStretch, 2f);
+        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.NoSort | ImGuiTableColumnFlags.WidthFixed, actionsWidth);
         ImGui.TableHeadersRow();
 
-        foreach (var pair in allPausedPairs)
+        var filter = _pausedPairFilter.Trim();
+        foreach (var pair in _pairManager.PairsWithGroups.Keys.Where(pair => pair.IsPaused))
         {
-            float rowStartHeightStart = ImGui.GetCursorPosY();
+            var user = pair.UserData;
+            var alias = user.Alias ?? string.Empty;
+            var pauseNote = pair.UserPair?.OwnPermissions.IsPaused() == true ? _serverConfigurationManager.GetPauseNoteForUid(user.UID) : null;
+            var reason = string.IsNullOrWhiteSpace(pauseNote) ? pair.GetPauseReason() : pauseNote;
+            if (filter.Length > 0 && !user.UID.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                && !alias.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                && !reason.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
 
+            ImGui.TableNextRow();
             // UID
             ImGui.TableNextColumn();
+            var rowStartY = ImGui.GetCursorPosY();
+
             ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(pair.UserData.UID);
+            ImGui.TextUnformatted(user.UID);
             if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
             if (ImGui.IsItemClicked())
             {
-                ImGui.SetClipboardText(pair.UserData.UID);
+                ImGui.SetClipboardText(user.UID);
             }
             UiSharedService.AttachToolTip("Click to copy");
 
             // Alias
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
-            if (pair.UserData.Alias != null)
-            {
-                ImGui.TextUnformatted(pair.UserData.Alias);
-            }
+            UiSharedService.TextWrapped(alias);
+            var rowEndY = ImGui.GetCursorPosY();
 
             // Reason
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(pair.GetPauseReason());
+            UiSharedService.TextWrapped(reason);
+            rowEndY = MathF.Max(rowEndY, ImGui.GetCursorPosY());
 
             // Actions
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
-            if (ImGui.Button($"Unpause##{pair.UserData.UID}"))
+            if (ImGui.Button($"Unpause##{user.UID}"))
             {
-                Mediator.Publish(new UnPauseMessage(pair.UserData, false));
+                Mediator.Publish(new UnPauseMessage(user, false));
             }
 
             // Row highlighting
-            if (TableHelper.SRowhovered(rowStartHeightStart, ImGui.GetCursorPosY()))
+            if (TableHelper.SRowhovered(rowStartY, MathF.Max(rowEndY, ImGui.GetCursorPosY())))
             {
-                var rowIndex = ImGui.TableGetRowIndex();
-                var color = ImGui.GetColorU32(ImGuiCol.HeaderHovered);
-                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, color, rowIndex);
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.HeaderHovered), ImGui.TableGetRowIndex());
             }
         }
     }

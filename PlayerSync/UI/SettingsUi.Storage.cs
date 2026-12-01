@@ -10,6 +10,10 @@ namespace MareSynchronos.UI;
 
 public partial class SettingsUi
 {
+    private string? _lastStorageFolderChecked;
+    private long _lastStorageFolderCheckMs;
+    private bool _storageFolderExists;
+
     private UiNav.Tab<StorageTabs>? _selectedTabStorage;
 
     private IReadOnlyList<UiNav.Tab<StorageTabs>>? _storageTabs;
@@ -42,7 +46,7 @@ public partial class SettingsUi
         _uiShared.BigText("Storage");
         ImGuiHelpers.ScaledDummy(2);
 
-        UiSharedService.TextWrapped("PlayerSync stores downloaded files from paired people permanently. This is to improve loading performance and requiring less downloads. " +
+        UiSharedService.TextWrapped("PlayerSync stores downloaded files for paired players permanently. This is to improve loading performance and requiring less downloads. " +
             "The storage governs itself by clearing data beyond the set storage size. Please set the storage size accordingly. It is not necessary to manually clear the storage.");
 
         _uiShared.DrawFileScanState();
@@ -59,21 +63,21 @@ public partial class SettingsUi
         }
 
         ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted("Monitoring PlayerSync Storage Folder: " + (_cacheMonitor.MareWatcher?.Path ?? "Not monitoring"));
-        if (string.IsNullOrEmpty(_cacheMonitor.MareWatcher?.Path))
+        ImGui.TextUnformatted("Monitoring PlayerSync Storage Folder: " + (_cacheMonitor.PlayerSyncWatcher?.Path ?? "Not monitoring"));
+        if (string.IsNullOrEmpty(_cacheMonitor.PlayerSyncWatcher?.Path))
         {
             ImGui.SameLine();
             using var id = ImRaii.PushId("mareMonitor");
             if (_uiShared.IconTextButton(FontAwesomeIcon.ArrowsToCircle, "Try to reinitialize Monitor"))
             {
-                _cacheMonitor.StartMareWatcher(_configService.Current.CacheFolder);
+                _cacheMonitor.StartPlayerSyncWatcher(_configService.Current.CacheFolder);
             }
         }
-        if (_cacheMonitor.MareWatcher == null || _cacheMonitor.PenumbraWatcher == null)
+        if (_cacheMonitor.PlayerSyncWatcher == null || _cacheMonitor.PenumbraWatcher == null)
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Play, "Resume Monitoring"))
             {
-                _cacheMonitor.StartMareWatcher(_configService.Current.CacheFolder);
+                _cacheMonitor.StartPlayerSyncWatcher(_configService.Current.CacheFolder);
                 _cacheMonitor.StartPenumbraWatcher(_ipcManager.Penumbra.ModDirectory);
                 _cacheMonitor.InvokeScan();
             }
@@ -103,23 +107,37 @@ public partial class SettingsUi
         else
             ImGui.TextUnformatted($"Currently utilized local storage: Calculating...");
         ImGui.TextUnformatted($"Remaining space free on drive: {UiSharedService.ByteToString(_cacheMonitor.FileCacheDriveFree)}");
-        bool useFileCompactor = _configService.Current.UseCompactor;
-        bool isLinux = _dalamudUtilService.IsWine;
-        if (!useFileCompactor && !isLinux)
+        var now = Environment.TickCount64;
+        if (!string.Equals(_lastStorageFolderChecked, _configService.Current.CacheFolder, StringComparison.Ordinal) || now - _lastStorageFolderCheckMs >= 3000)
+        {
+            _lastStorageFolderChecked = _configService.Current.CacheFolder;
+            _lastStorageFolderCheckMs = now;
+            _storageFolderExists = Directory.Exists(_configService.Current.CacheFolder);
+        }
+
+        bool canCompact = !_dalamudUtilService.IsWine && _storageFolderExists && _cacheMonitor.StorageisNTFS;
+        var useFileCompactor = _configService.Current.UseCompactor;
+
+        if (!useFileCompactor && canCompact)
         {
             UiSharedService.ColorTextWrapped("Hint: To free up space when using PlayerSync consider enabling the File Compactor", ImGuiColors.DalamudYellow);
         }
-        if (isLinux || !_cacheMonitor.StorageisNTFS) ImGui.BeginDisabled();
-        if (ImGui.Checkbox("Use file compactor", ref useFileCompactor))
+        using (ImRaii.Disabled(!canCompact))
         {
-            _configService.Current.UseCompactor = useFileCompactor;
-            _configService.Save();
+            if (ImGui.Checkbox("Use file compactor", ref useFileCompactor))
+            {
+                _configService.Current.UseCompactor = useFileCompactor;
+                _configService.Save();
+            }
         }
-        _uiShared.DrawHelpText("The file compactor can massively reduce your saved files. It might incur a minor penalty on loading files on a slow CPU." + Environment.NewLine
-            + "It is recommended to leave it enabled to save on space.");
+        _uiShared.DrawHelpText("The file compactor can massively reduce the file size of your saved files. It might incur a minor penalty on loading files on a slow CPU." 
+            + Environment.NewLine + "It is recommended to leave it enabled to save on space.");
         ImGui.SameLine();
+
         if (!_fileCompactor.MassCompactRunning)
         {
+            using var disabled = ImRaii.Disabled(!canCompact);
+
             if (_uiShared.IconTextButton(FontAwesomeIcon.FileArchive, "Compact all files in storage"))
             {
                 _ = Task.Run(() =>
@@ -128,9 +146,11 @@ public partial class SettingsUi
                     _cacheMonitor.RecalculateFileCacheSize(CancellationToken.None);
                 });
             }
-            UiSharedService.AttachToolTip("This will run compression on all files in your current PlayerSync Storage." + Environment.NewLine
-                + "You do not need to run this manually if you keep the file compactor enabled.");
+
+            UiSharedService.AttachToolTip("This will run compression on all files in your current PlayerSync Storage." 
+                + Environment.NewLine + "You do not need to run this manually if you keep the file compactor enabled.");
             ImGui.SameLine();
+
             if (_uiShared.IconTextButton(FontAwesomeIcon.File, "Decompact all files in storage"))
             {
                 _ = Task.Run(() =>
@@ -139,15 +159,16 @@ public partial class SettingsUi
                     _cacheMonitor.RecalculateFileCacheSize(CancellationToken.None);
                 });
             }
+
             UiSharedService.AttachToolTip("This will run decompression on all files in your current PlayerSync Storage.");
         }
         else
         {
             UiSharedService.ColorText($"File compactor currently running ({_fileCompactor.Progress})", ImGuiColors.DalamudYellow);
         }
-        if (isLinux || !_cacheMonitor.StorageisNTFS)
+
+        if (!canCompact)
         {
-            ImGui.EndDisabled();
             ImGui.TextUnformatted("The file compactor is only available on Windows and NTFS drives.");
         }
         UiSharedService.ColorText("Note: This is not the same thing as compressing/converting your mods.", ImGuiColors.DalamudYellow);
@@ -178,6 +199,8 @@ public partial class SettingsUi
             if (_uiShared.IconTextButton(FontAwesomeIcon.Times, "Cancel"))
             {
                 _validationCts?.Cancel();
+                _currentProgress.Item1 = 0;
+                _currentProgress.Item2 = 0;
             }
         }
 
@@ -211,13 +234,7 @@ public partial class SettingsUi
             ImGui.BeginDisabled();
         if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Clear local storage") && UiSharedService.CtrlPressed() && _readClearCache)
         {
-            _ = Task.Run(() =>
-            {
-                foreach (var file in Directory.GetFiles(_configService.Current.CacheFolder))
-                {
-                    File.Delete(file);
-                }
-            });
+            _ = _fileCacheManager.ClearLocalStorageAsync();
         }
         UiSharedService.AttachToolTip("You normally do not need to do this. THIS IS NOT SOMETHING YOU SHOULD BE DOING REGULARLY TO TRY TO FIX SYNC ISSUES." + Environment.NewLine
             + "This will solely remove all downloaded data from all players and will require you to re-download everything again." + Environment.NewLine

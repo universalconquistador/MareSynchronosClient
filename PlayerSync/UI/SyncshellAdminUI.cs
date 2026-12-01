@@ -1,15 +1,18 @@
 ﻿using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Colors;
+using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto.Group;
+using MareSynchronos.Interop.Ipc;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
+using MareSynchronos.UI.Handlers;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.WebAPI;
 using Microsoft.Extensions.Logging;
@@ -28,6 +31,7 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
     private readonly PairManager _pairManager;
     private readonly UiSharedService _uiSharedService;
     private readonly IBroadcastManager _broadcastManager;
+    private readonly IpcManager _ipcManager;
     private List<BannedGroupUserDto> _bannedUsers = [];
     private int _multiInvites;
     private string _newPassword;
@@ -42,9 +46,12 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
     private UiNav.NavItem<SyncshellAdminNav>? _selectedNavItem;
     private readonly IReadOnlyList<(string GroupLabel, IReadOnlyList<UiNav.NavItem<SyncshellAdminNav>> Items)> _navGroups;
     private string _filterText = string.Empty;
+    private readonly StageListComponent _stageList;
+    private bool _offlinePin;
 
-    public SyncshellAdminUI(ILogger<SyncshellAdminUI> logger, MareMediator mediator, ApiController apiController, UiSharedService uiSharedService, 
-        IBroadcastManager broadcastManager, PairManager pairManager, GroupFullInfoDto groupFullInfo, PerformanceCollectorService performanceCollectorService, UiTheme theme)
+    public SyncshellAdminUI(ILogger<SyncshellAdminUI> logger, MareMediator mediator, ApiController apiController, UiSharedService uiSharedService,
+        IBroadcastManager broadcastManager, PairManager pairManager, GroupFullInfoDto groupFullInfo, PerformanceCollectorService performanceCollectorService, UiTheme theme,
+        IdDisplayHandler idDisplayHandler, IpcManager ipcManager)
         : base(logger, mediator, "Syncshell Admin Panel (" + groupFullInfo.GroupAliasOrGID + ")", performanceCollectorService)
     {
         GroupFullInfo = groupFullInfo;
@@ -52,6 +59,7 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
         _uiSharedService = uiSharedService;
         _broadcastManager = broadcastManager;
         _pairManager = pairManager;
+        _ipcManager = ipcManager;
         _theme = theme;
         _isOwner = string.Equals(GroupFullInfo.OwnerUID, _apiController.UID, System.StringComparison.Ordinal);
         _isModerator = GroupFullInfo.GroupUserInfo.IsModerator();
@@ -82,6 +90,7 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
         {
             new(SyncshellAdminNav.Access, "Access", DrawAccess, FontAwesomeIcon.DoorOpen),
             new(SyncshellAdminNav.UserManagement, "User Management", DrawUserManagement, FontAwesomeIcon.Users),
+            new(SyncshellAdminNav.StageManagement, "Stage Management", DrawStageManagement, FontAwesomeIcon.MapMarkedAlt),
             new(SyncshellAdminNav.Permissions, "Permissions", DrawPermissions, FontAwesomeIcon.Key),
             new(SyncshellAdminNav.Profile, "Profile", DrawProfile, FontAwesomeIcon.User),
         };
@@ -89,9 +98,19 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
         if (_isOwner)
             groupItems.Add(new(SyncshellAdminNav.Owner, "Owner Settings", DrawOwnerSettings, FontAwesomeIcon.Crown));
 
-        _navGroups =[
+        _navGroups = [
             ("", groupItems),
         ];
+
+        _stageList = new(logger, Mediator, apiController, pairManager, idDisplayHandler, uiSharedService, page => apiController.StageListForGroup(groupFullInfo.GID, page));
+
+        Mediator.Subscribe<StageCreatedMessage>(this, message =>
+        {
+            if (message.Stage.Info.GroupOwnerGID == GroupFullInfo.Group.GID)
+            {
+                _stageList.LoadPage(_stageList.PageIndex);
+            }
+        });
     }
 
     public GroupFullInfoDto GroupFullInfo { get; private set; }
@@ -100,6 +119,7 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
     {
         Access,
         UserManagement,
+        StageManagement,
         Permissions,
         Profile,
         Owner
@@ -188,7 +208,7 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
             }
         }
         ImGuiHelpers.ScaledDummy(2f);
-            
+
     }
 
     private void DrawAccess()
@@ -209,7 +229,7 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
         }
         ImGuiHelpers.ScaledDummy(5f);
         _uiSharedService.HeaderText("Guest Mode");
-        UiSharedService.TextWrapped("Guest Mode enables joining a Syncshell without a password." + Environment.NewLine 
+        UiSharedService.TextWrapped("Guest Mode enables joining a Syncshell without a password." + Environment.NewLine
             + "Users joining without a password will be marked as \"guests\" in the User Management tab.");
         bool enabledGuest = perm.IsEnableGuestMode();
         if (!enabledGuest)
@@ -301,8 +321,8 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
             {
                 ImGui.SetClipboardText(invites);
             }
-        }                
-            
+        }
+
     }
 
     // defining this here to keep consistancy with other windows that use partial classes
@@ -337,6 +357,8 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
 
         ImGui.SetNextItemWidth(280f * ImGuiHelpers.GlobalScale);
         ImGui.InputText("Filter##userfilter", ref _filterText, 20);
+        ImGui.SameLine();
+        ImGui.Checkbox("Move Offline Users To Top", ref _offlinePin);
         ImGuiHelpers.ScaledDummy(2);
 
         var tableSize = new Vector2(0f, ImGui.GetContentRegionAvail().Y);
@@ -345,10 +367,10 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
         if (!table)
             return;
 
-        ImGui.TableSetupColumn("Alias/UID/Note", ImGuiTableColumnFlags.None, 2);
-        ImGui.TableSetupColumn("Online/Name", ImGuiTableColumnFlags.None, 2);
-        ImGui.TableSetupColumn("Flags", ImGuiTableColumnFlags.None, 1);
-        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.None, 2);
+        ImGui.TableSetupColumn("Alias/UID/Note", ImGuiTableColumnFlags.WidthStretch, 3);
+        ImGui.TableSetupColumn("Online/Name", ImGuiTableColumnFlags.WidthStretch, 1.5f);
+        ImGui.TableSetupColumn("Flags", ImGuiTableColumnFlags.WidthStretch, .5f);
+        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthStretch, 2);
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableHeadersRow();
 
@@ -364,16 +386,22 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
                     ? (GroupPairUserInfo?)value
                     : null
             })
-            .OrderBy(pairInfo =>
+            .OrderBy(s =>
             {
-                if (pairInfo.Info == null) return 10;
-                if (pairInfo.Info.Value.IsModerator()) return 1;
-                if (pairInfo.Info.Value.IsPinned()) return 2;
-                if (pairInfo.Info.Value.IsGuest()) return 0;
-                return 10;
+                var info = s.Info;
+
+                bool ShellMod = info?.IsModerator() ?? false;
+                bool ShellPinned = info?.IsPinned() ?? false;
+                bool ShellGuest = info?.IsGuest() ?? false;
+
+                int modpinned = ShellMod ? 0 : (ShellPinned ? 1 : 2);
+                int shellperm = (ShellMod || ShellPinned) ? 0
+                    : (_offlinePin ? (s.Pair.IsOnline ? 2 : 1) : (s.Pair.IsOnline ? 1 : 2));
+                int tempguest = ShellGuest ? 3 : 2;
+                return (modpinned, shellperm, tempguest);
             })
-            .ThenBy(pairInfo => pairInfo.Pair.GetNote() ?? pairInfo.Pair.UserData.AliasOrUID, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .ThenBy(
+                s => s.Pair.GetNote() ?? s.Pair.UserData.AliasOrUID, StringComparer.OrdinalIgnoreCase).ToList();
 
         var style = ImGui.GetStyle();
         var rowHeight = MathF.Max(ImGui.GetTextLineHeight(), ImGui.GetFrameHeight()) + (style.CellPadding.Y * 2f) + 1f;
@@ -627,6 +655,30 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
             ImGui.EndTable();
         }
     }
+
+    private void DrawStageManagement()
+    {
+        _uiSharedService.BigText("Stage Management");
+        ImGuiHelpers.ScaledDummy(2);
+
+        using (ImRaii.Disabled(!_ipcManager.Stagehand.APIAvailable))
+        {
+            if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.Plus, "New Stage"))
+            {
+                Mediator.Publish(new OpenStageDetailsWindow(null, GroupFullInfo.GID));
+            }
+        }
+        UiSharedService.AttachToolTip(_ipcManager.Stagehand.APIAvailable ? "Upload a stage from Stagehand" : "Could not connect to the Stagehand plugin.\nMake sure it is installed, enabled, and up to date.");
+
+        using (var stageList = ImRaii.Child("StageList"u8, ImGui.GetContentRegionAvail()))
+        {
+            if (stageList.Success)
+            {
+                _stageList.Draw();
+            }
+        }
+    }
+
     private void DrawPermissions()
     {
         _uiSharedService.BigText("Permissions");
@@ -673,7 +725,7 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
         }
 
         UiSharedService.TextWrapped("Note: those suggested permissions will be shown to users on joining the Syncshell.");
-            
+
     }
 
     private void DrawOwnerSettings()
@@ -727,10 +779,12 @@ public class SyncshellAdminUI : WindowMediatorSubscriberBase
             _ = _apiController.GroupDelete(new(GroupFullInfo.Group));
         }
         UiSharedService.AttachToolTip("Hold CTRL and Shift and click to delete this Syncshell." + Environment.NewLine + "WARNING: this action is irreversible.");
-                
+
     }
-public override void OnClose()
+
+    public override void OnClose()
     {
         Mediator.Publish(new RemoveWindowMessage(this));
+        _stageList.Dispose();
     }
 }

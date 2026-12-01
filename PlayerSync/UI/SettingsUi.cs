@@ -10,7 +10,6 @@ using MareSynchronos.FileCache;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Configurations;
-using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
@@ -34,7 +33,8 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly ApiController _apiController;
     private readonly CacheMonitor _cacheMonitor;
     private readonly MareConfigService _configService;
-    private readonly ConcurrentDictionary<GameObjectHandler, ConcurrentDictionary<string, FileDownloadStatus>> _currentDownloads = new();
+    private readonly StageConfigService _stageConfigService;
+    private readonly ConcurrentDictionary<DownloadBatchInfo, ConcurrentDictionary<string, FileDownloadStatus>> _currentDownloads = new();
     private readonly DalamudUtilService _dalamudUtilService;
     private readonly HttpClientProvider _httpClientProvider;
     private readonly FileCacheManager _fileCacheManager;
@@ -43,6 +43,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly FileTransferOrchestrator _fileTransferOrchestrator;
     private readonly IpcManager _ipcManager;
     private readonly PairManager _pairManager;
+    private readonly PairDataApplicationManager _dataManager;
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
     private readonly ZoneSyncConfigService _zoneSyncConfigService;
@@ -86,8 +87,9 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private string _originalProxyHost = string.Empty;
 
     public SettingsUi(ILogger<SettingsUi> logger,
-        UiSharedService uiShared, MareConfigService configService,
+        UiSharedService uiShared, MareConfigService configService, StageConfigService stageConfigService,
         PairManager pairManager,
+        PairDataApplicationManager dataManager,
         ServerConfigurationManager serverConfigurationManager,
         PlayerPerformanceConfigService playerPerformanceConfigService,
         MareMediator mediator, PerformanceCollectorService performanceCollector,
@@ -102,7 +104,9 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         PreloaderService preloaderService) : base(logger, mediator, "PlayerSync Settings", performanceCollector)
     {
         _configService = configService;
+        _stageConfigService = stageConfigService;
         _pairManager = pairManager;
+        _dataManager = dataManager;
         _serverConfigurationManager = serverConfigurationManager;
         _playerPerformanceConfigService = playerPerformanceConfigService;
         _zoneSyncConfigService = zoneSyncConfigService;
@@ -142,8 +146,8 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         Mediator.Subscribe<CutsceneStartMessage>(this, (_) => UiSharedService_GposeStart());
         Mediator.Subscribe<CutsceneEndMessage>(this, (_) => UiSharedService_GposeEnd());
         Mediator.Subscribe<CharacterDataCreatedMessage>(this, (msg) => LastCreatedCharacterData = msg.CharacterData);
-        Mediator.Subscribe<DownloadStartedMessage>(this, (msg) => _currentDownloads[msg.DownloadId] = msg.DownloadStatus);
-        Mediator.Subscribe<DownloadFinishedMessage>(this, (msg) => _currentDownloads.TryRemove(msg.DownloadId, out _));
+        Mediator.Subscribe<DownloadStartedMessage>(this, (msg) => _currentDownloads[msg.BatchInfo] = msg.DownloadStatus);
+        Mediator.Subscribe<DownloadFinishedMessage>(this, (msg) => _currentDownloads.TryRemove(msg.BatchInfo, out _));
         Mediator.Subscribe<ConnectedMessage>(this, (_) =>
         {
             _accountInfo = null;
@@ -195,13 +199,16 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         General,
         Pairing,
         Performance,
+        Viewer,
         Analysis,
         Hub,
         Profile,
         Storage,
         Transfers,
         Service,
+        PrivacyAccess,
         Vanity,
+        Help,
         Debug,
         About
     }
@@ -218,6 +225,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         }),
         ("Character", new List<UiNav.NavItem<SettingsNav>>
         {
+            new(SettingsNav.Viewer, "Pair Viewer", OpenPairViewerUi, FontAwesomeIcon.Eye),
             new(SettingsNav.Analysis, "Analysis (Compress Mods)", OpenCharaDataAnalysisUi, FontAwesomeIcon.PersonCircleQuestion),
             new(SettingsNav.Hub, "Hub (MCDF/MCDO)", OpenCharaDataHubUi, FontAwesomeIcon.Running),
             new(SettingsNav.Profile, "Profile", OpenCharaProfileUi, FontAwesomeIcon.UserCircle),
@@ -230,7 +238,9 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         ("Service", new List<UiNav.NavItem<SettingsNav>>
         {
             new(SettingsNav.Service, "Service Settings", DrawServiceSettings, FontAwesomeIcon.Server),
+            new(SettingsNav.PrivacyAccess, "Privacy & Access", DrawPrivacyAccessSettings, FontAwesomeIcon.UserShield),
             new(SettingsNav.Vanity, "Vanity/Alias", DrawVanitySettings, FontAwesomeIcon.PersonHalfDress),
+            new(SettingsNav.Help, "Troubleshooting", OpenHelpUi, FontAwesomeIcon.PersonCircleQuestion),
             new(SettingsNav.Debug, "Debug", DrawDebugSettings, FontAwesomeIcon.Bug),
             new(SettingsNav.About, "About", DrawAboutSettings, FontAwesomeIcon.QuestionCircle),
         }),
@@ -355,6 +365,20 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     {
         _selectedNavItem = null;
         Mediator.Publish(new UiToggleMessage(typeof(EditProfileUi)));
+        this.IsOpen = false;
+    }
+
+    private void OpenPairViewerUi()
+    {
+        _selectedNavItem = null;
+        Mediator.Publish(new UiToggleMessage(typeof(PairAnalysisViewerUI)));
+        this.IsOpen = false;
+    }
+
+    private void OpenHelpUi()
+    {
+        _selectedNavItem = null;
+        Mediator.Publish(new UiToggleMessage(typeof(HelpUi)));
         this.IsOpen = false;
     }
 

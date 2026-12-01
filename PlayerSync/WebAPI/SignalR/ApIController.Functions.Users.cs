@@ -2,12 +2,11 @@
 using MareSynchronos.API.Dto;
 using MareSynchronos.API.Dto.Group;
 using MareSynchronos.API.Dto.User;
-using MareSynchronos.Services;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.Services.Mediator;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
 using System.Text;
-using System.Xml.Linq;
 
 namespace MareSynchronos.WebAPI;
 
@@ -134,9 +133,37 @@ public partial class ApiController
 
     public async Task UserMakePairRequest(UserPairRequestDto request)
     {
+        if (!IsConnected)
+        {
+            return;
+        }
+
+        if (request.UserData != null)
+        {
+            var (blockedPairs, isUnavailable) = BlockedPairs;
+            if (blockedPairs == null)
+            {
+                var message = isUnavailable ? "Blocklist load failed. Reconnect before sending a pair request."
+                    : "Wait for the blocklist to finish loading before sending a pair request.";
+                Mediator.Publish(new NotificationMessage("Pair Request", message, NotificationType.Error));
+
+                return;
+            }
+
+            var target = request.UserData.UID;
+            var blockedPair = string.IsNullOrEmpty(target) ? null : blockedPairs.FirstOrDefault(pair => string.Equals(pair.User.UID, target, StringComparison.Ordinal) 
+                || string.Equals(pair.User.Alias, target, StringComparison.Ordinal));
+            if (blockedPair != null)
+            {
+                Mediator.Publish(new NotificationMessage("Pair Request", $"Unable to send pair request, UID {blockedPair.User.UID} is blocked.", NotificationType.Error));
+
+                return;
+            }
+        }
+
         if (request.RequestTargetIdent != null)
         {
-            var name = _dalamudUtil.FindPlayerByNameHash(request.RequestTargetIdent).Name;
+            var name = _dalamudUtil.FindPlayerByNameHash(request.RequestTargetIdent);
             _serverManager.AddPendingRequestForIdent(request.RequestTargetIdent, name ?? "");
         }
         else if (request.UserData != null)
@@ -144,7 +171,7 @@ public partial class ApiController
             var pair = _pairManager.GetPairByUID(request.UserData.UID);
             if (pair != null)
             {
-                _serverManager.AddPendingRequestForIdent(pair.Ident, pair.PlayerName ?? "No Name");
+                _serverManager.AddPendingRequestForIdent(pair.HashedCID, pair.PlayerName ?? "No Name");
             }
         }
         else
@@ -193,15 +220,7 @@ public partial class ApiController
         }
         Logger.LogDebug("Chara data contained: {nl} {data}", Environment.NewLine, sb.ToString());
 
-        CensusDataDto? censusDto = null;
-        if (_serverManager.SendCensusData && _lastCensus != null)
-        {
-            var world = await _dalamudUtil.GetWorldIdAsync().ConfigureAwait(false);
-            censusDto = new((ushort)world, _lastCensus.RaceId, _lastCensus.TribeId, _lastCensus.Gender);
-            Logger.LogDebug("Attaching Census Data: {data}", censusDto);
-        }
-
-        await UserPushData(new(visibleCharacters, character, censusDto)).ConfigureAwait(false);
+        await UserPushData(new(visibleCharacters, character, null)).ConfigureAwait(false);
     }
 }
 #pragma warning restore MA0040

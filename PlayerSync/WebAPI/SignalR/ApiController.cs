@@ -5,6 +5,7 @@ using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto;
 using MareSynchronos.API.Dto.User;
 using MareSynchronos.API.SignalR;
+using MareSynchronos.FileCache;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
@@ -15,6 +16,7 @@ using MareSynchronos.WebAPI.SignalR;
 using MareSynchronos.WebAPI.SignalR.Utils;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 using System.Reflection;
 
 namespace MareSynchronos.WebAPI;
@@ -28,11 +30,14 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
     private readonly DalamudUtilService _dalamudUtil;
     private readonly HubFactory _hubFactory;
     private readonly PairManager _pairManager;
+    private readonly PairDataApplicationManager _pairDataApplicationManager;
     private readonly ServerConfigurationManager _serverManager;
     private readonly TokenProvider _tokenProvider;
     private readonly MareConfigService _mareConfigService;
     private readonly GatewayUtils _gatewayUtils;
     private readonly HttpClientProvider _httpClientProvider;
+    private readonly FileCacheManager _fileCacheManager;
+    private readonly CancellationToken _applicationStopping;
     private CancellationTokenSource _connectionCancellationTokenSource;
     private ConnectionDto? _connectionDto;
     private bool _doNotNotifyOnNextInfo = false;
@@ -41,33 +46,32 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
     private string? _lastUsedToken;
     private HubConnection? _mareHub;
     private ServerState _serverState;
-    private CensusUpdateMessage? _lastCensus;
 
     public ApiController(ILogger<ApiController> logger, HubFactory hubFactory, DalamudUtilService dalamudUtil,
-        PairManager pairManager, ServerConfigurationManager serverManager, MareMediator mediator,
-        TokenProvider tokenProvider, MareConfigService mareConfigService, HttpClientProvider httpClientProvider) : base(logger, mediator)
+        PairManager pairManager, PairDataApplicationManager pairDataApplicationManager, ServerConfigurationManager serverManager, MareMediator mediator,
+        TokenProvider tokenProvider, MareConfigService mareConfigService, HttpClientProvider httpClientProvider, FileCacheManager fileCacheManager, IHostApplicationLifetime applicationLifetime) : base(logger, mediator)
     {
         _hubFactory = hubFactory;
         _dalamudUtil = dalamudUtil;
         _pairManager = pairManager;
+        _pairDataApplicationManager = pairDataApplicationManager;
         _serverManager = serverManager;
         _tokenProvider = tokenProvider;
         _mareConfigService = mareConfigService;
         _connectionCancellationTokenSource = new CancellationTokenSource();
         _gatewayUtils = new(logger);
         _httpClientProvider = httpClientProvider;
+        _fileCacheManager = fileCacheManager;
+        _applicationStopping = applicationLifetime.ApplicationStopping;
 
         Mediator.Subscribe<DalamudLoginMessage>(this, (_) => DalamudUtilOnLogIn());
         Mediator.Subscribe<DalamudLogoutMessage>(this, (_) => DalamudUtilOnLogOut());
         Mediator.Subscribe<HubClosedMessage>(this, (msg) => MareHubOnClosed(msg.Exception));
         Mediator.Subscribe<HubReconnectedMessage>(this, (msg) => _ = MareHubOnReconnectedAsync());
         Mediator.Subscribe<HubReconnectingMessage>(this, (msg) => MareHubOnReconnecting(msg.Exception));
-        //Mediator.Subscribe<UserAddPairMessage>(this, (msg) => _ = UserAddPair(new UserDto(msg.UserData), true));
         Mediator.Subscribe<CyclePauseMessage>(this, (msg) => _ = CyclePauseAsync(msg.UserData));
-        Mediator.Subscribe<CensusUpdateMessage>(this, (msg) => _lastCensus = msg);
-        Mediator.Subscribe<PauseMessage>(this, (msg) => _ = PauseAsync(msg.UserData, msg.Reason, msg.PauseDuration));
+        Mediator.Subscribe<PauseMessage>(this, RequestPause);
         Mediator.Subscribe<UnPauseMessage>(this, (msg) => _ = UnPauseAsync(msg.UserData, msg.Notification));
-        Mediator.Subscribe<UserPairStickyPauseAndRemoveMessage>(this, (msg) => _ = UserPairStickyPauseAndRemove(msg.UserData));
         Mediator.Subscribe<ZoneSwitchEndMessage>(this, (msg) => _ = PauseServerConnection());
         Mediator.Subscribe<ResumeSyncMessage>(this, (msg) => _ = ResumeServerConnection());
         Mediator.Subscribe<MoodlesRemoteMessage>(this, (msg) => _ = SendMoodlesRemoteApply(msg.Address, msg.Data));
@@ -143,13 +147,9 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
     public async Task CreateConnectionsAsync()
     {
-        if (!_serverManager.ShownCensusPopup)
+        if (_applicationStopping.IsCancellationRequested)
         {
-            Mediator.Publish(new OpenCensusPopupMessage());
-            while (!_serverManager.ShownCensusPopup)
-            {
-                await Task.Delay(500).ConfigureAwait(false);
-            }
+            return;
         }
 
         Logger.LogDebug("CreateConnections called");
@@ -163,6 +163,52 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             _connectionCancellationTokenSource?.Cancel();
             return;
         }
+
+        ServerState previosState = ServerState;
+        try
+        {
+            while (!_applicationStopping.IsCancellationRequested)
+            {
+                var databaseStatus = _fileCacheManager.DatabaseStatus;
+                if (databaseStatus.State is DatabaseState.Stopping or DatabaseState.Stopped)
+                {
+                    return;
+                }
+
+                if (databaseStatus.State == DatabaseState.Failed)
+                {
+                    Logger.LogWarning("Not connecting: the file cache database failed to initialize.");
+                    ServerState = ServerState.Disconnected;
+
+                    return;
+                }
+
+                if (databaseStatus.IsReady)
+                {
+                    break;
+                }
+
+                var waitingState = databaseStatus.State == DatabaseState.CacheInit ? ServerState.WaitingForCache : ServerState.WaitingForDatabase;
+                if (ServerState != waitingState)
+                {
+                    ServerState = waitingState;
+                    Logger.LogTrace("Database is not ready yet, waiting to create server connection...");
+                }
+
+                await Task.Delay(250, _applicationStopping).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (_applicationStopping.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (_applicationStopping.IsCancellationRequested)
+        {
+            return;
+        }
+
+        ServerState = previosState;
 
         var proxyServer = _serverManager.UseServiceGatewayProxy ? !string.IsNullOrWhiteSpace(_serverManager.ServiceGatewayProxyHost) ? _serverManager.CurrentProxyServer : null : null;
         if (proxyServer != null)
@@ -247,7 +293,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
         _connectionCancellationTokenSource?.Cancel();
         _connectionCancellationTokenSource?.Dispose();
-        _connectionCancellationTokenSource = new CancellationTokenSource();
+        _connectionCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_applicationStopping);
         var token = _connectionCancellationTokenSource.Token;
         while (ServerState is not ServerState.Connected && !token.IsCancellationRequested)
         {
@@ -390,8 +436,8 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                 if (_serverManager.UseServiceGatewayProxy && !string.IsNullOrWhiteSpace(_serverManager.ServiceGatewayProxyHost) && !_naggedAboutProxy)
                 {
                     _naggedAboutProxy = true;
-                    Mediator.Publish(new NotificationMessage("Gateway Service Override", "You have the service gateway override enabled for auth/files services. " + 
-                        "It is not recomennded to enable this setting for normal use as it can be slower than a default connection.",
+                    Mediator.Publish(new NotificationMessage("Gateway Service Override", "You have the service gateway override enabled for auth/files services. " +
+                        "It is not recommended to enable this setting for normal use as it can be slower than a default connection.",
                            NotificationType.Warning));
                 }
 
@@ -464,28 +510,64 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         return Task.CompletedTask;
     }
 
-    public async Task PauseAsync(UserData userData, PauseReason reason, PauseDuration? pauseDuration)
+    private void RequestPause(PauseMessage request)
     {
+        var isTimed = request.PauseDuration != null && request.PauseDuration != PauseDuration.Indefinitely;
+        if ((request.Reason is PauseReason.Manual or PauseReason.Permanent) && _mareConfigService.Current.OpenPopupOnPause && (!isTimed || _mareConfigService.Current.AddNotesForTimedPauses))
+        {
+            Mediator.Publish(new OpenPauseUserPopupMessage(request));
+
+            return;
+        }
+
+        _ = PauseAsync(request);
+    }
+
+    public async Task PauseAsync(PauseMessage request, string pauseNote = "")
+    {
+        var userData = request.UserData;
+        var reason = request.Reason;
+        var pauseDuration = request.PauseDuration;
         Logger.LogTrace("{methodName} {userData} {reason} {pauseDuration}", nameof(PauseAsync), userData, reason, pauseDuration);
 
         var uid = userData.UID;
         var pair = _pairManager.GetPairByUID(userData.UID);
-        if (pair == null)
+        if (pair == null) // we don't actually have a pair for this user
         {
             Logger.LogWarning("Called to pause pair but UID not found: {uid}", uid);
 
             return;
         }
 
-        var perm = pair.UserPair!.OwnPermissions;
+        var perm = request.Permissions ?? pair.UserPair!.OwnPermissions;
         perm.SetPaused(paused: true);
+        // Sticky permissions preserve the pause across Syncshell permission changes.
+        if (reason == PauseReason.Permanent || request.SetSticky)
+        {
+            perm.SetSticky(sticky: true);
+        }
+
         await UserSetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
 
-        _serverManager.SetPauseReasonForUid(uid, reason);
-        if (pauseDuration != null && pauseDuration != PauseDuration.Indefinitely)
+        lock (_blockedPairsLock)
         {
-            _serverManager.SetPauseTimeoutForUid(uid, pauseDuration.Value);
+            if (_pairManager.GetPairByUID(uid) != pair)
+            {
+                return;
+            }
+
+            _serverManager.SetPauseReasonForUid(uid, reason, pauseNote: pauseNote);
+            if (reason != PauseReason.Permanent && pauseDuration != null && pauseDuration != PauseDuration.Indefinitely)
+            {
+                _serverManager.SetPauseTimeoutForUid(uid, pauseDuration.Value);
+            }
+            else if (reason is PauseReason.Manual or PauseReason.Permanent)
+            {
+                _serverManager.RemovePendingPauseForUid(uid);
+            }
         }
+
+        request.OnPaused?.Invoke();
     }
 
     public async Task UnPauseAsync(UserData userData, bool notification = false)
@@ -493,6 +575,11 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         Logger.LogTrace("{methodName} {userData} {notification}", nameof(UnPauseAsync), userData, notification);
 
         var uid = userData.UID;
+        if (notification && (!_serverManager.GetPendingPausedPairUIDs().TryGetValue(uid, out var pausedUntil) || pausedUntil > DateTimeOffset.UtcNow))
+        {
+            return;
+        }
+
         var pair = _pairManager.GetPairByUID(uid);
         if (pair == null)
         {
@@ -513,34 +600,18 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         }
     }
 
-    // Perma pause is basically like blacklisting a user on sync
-    public async Task UserPairStickyPauseAndRemove(UserData userData)
-    {
-        var pair = _pairManager.GetPairByUID(userData.UID);
-        if (pair is null) // we don't actually have a pair for this user
-        {
-            UserPermissions newPerms = new();
-            newPerms.SetSticky(true);
-            newPerms.SetPaused(true);
-            newPerms.SetDisableAnimations(true);
-            newPerms.SetDisableSounds(true);
-            newPerms.SetDisableVFX(true);
-            await UserSetPairPermissions(new UserPermissionsDto(userData, newPerms)).ConfigureAwait(false);
-            return;
-        }
-        var perm = pair.UserPair!.OwnPermissions;
-        perm.SetPaused(paused: true);
-        perm.SetSticky(sticky: true);
-        await UserSetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
-        await UserRemovePair(new(userData)).ConfigureAwait(false);
-        _serverManager.SetPauseReasonForUid(userData.UID, PauseReason.Permanent);
-    }
-
     public Task<ConnectionDto> GetConnectionDto() => GetConnectionDtoAsync(true);
 
     public async Task<ConnectionDto> GetConnectionDtoAsync(bool publishConnected)
     {
         var dto = await _mareHub!.InvokeAsync<ConnectionDto>(nameof(GetConnectionDto)).ConfigureAwait(false);
+        lock (_blockedPairsLock)
+        {
+            _blockedPairs = null;
+            _blockedPairsUnavailable = false;
+            _blockedPairsListTask = null;
+        }
+
         if (publishConnected) Mediator.Publish(new ConnectedMessage(dto));
         return dto;
     }
@@ -636,6 +707,10 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         OnStartEmoteSyncGroup(dto => _ = Client_StartEmoteSyncGroup(dto));
         OnProcessJsonDataType(dto => _ = Client_ProcessJsonDataType(dto));
 
+        OnStageSubscriptionsChanged((added, removed) => _ = Client_StageSubscriptionsChanged(added, removed));
+        OnStageSubscribedContentsChanged((stageId, dto) => _ = Client_StageSubscribedContentsChanged(stageId, dto));
+        OnStageSubscribedStateChanged((stageId, dto) => _ = Client_StageSubscribedStateChanged(stageId, dto));
+
         _healthCheckTokenSource?.Cancel();
         _healthCheckTokenSource?.Dispose();
         _healthCheckTokenSource = new CancellationTokenSource();
@@ -657,20 +732,14 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             Logger.LogDebug("Individual Pair: {userPair}", userPair);
             _pairManager.AddUserPair(userPair);
         }
+
+        await RefreshBlockedPairsAsync().ConfigureAwait(false);
     }
 
     private async Task LoadOnlinePairsAsync()
     {
-        CensusDataDto? dto = null;
-        if (_serverManager.SendCensusData && _lastCensus != null)
-        {
-            var world = await _dalamudUtil.GetWorldIdAsync().ConfigureAwait(false);
-            dto = new((ushort)world, _lastCensus.RaceId, _lastCensus.TribeId, _lastCensus.Gender);
-            Logger.LogDebug("Attaching Census Data: {data}", dto);
-        }
-
         _pairManager.DeferRecreate = true;
-        foreach (var entry in await UserGetOnlinePairs(dto).ConfigureAwait(false))
+        foreach (var entry in await UserGetOnlinePairs(null).ConfigureAwait(false))
         {
             Logger.LogDebug("Pair online: {pair}", entry);
             _pairManager.MarkPairOnline(entry, sendNotif: false);

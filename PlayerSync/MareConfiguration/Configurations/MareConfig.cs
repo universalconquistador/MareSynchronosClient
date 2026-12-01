@@ -33,6 +33,8 @@ public class MareConfig : IMareConfiguration
     public double MaxLocalCacheInGiB { get; set; } = 40;
     public bool OpenGposeImportOnGposeStart { get; set; } = false;
     public bool OpenPopupOnAdd { get; set; } = true;
+    public bool OpenPopupOnPause { get; set; } = true;
+    public bool AddNotesForTimedPauses { get; set; } = false;
     public int ParallelDownloads { get; set; } = 15;
     public int DownloadSpeedLimitInBytes { get; set; } = 0;
     public DownloadSpeeds DownloadSpeedType { get; set; } = DownloadSpeeds.MBps;
@@ -123,8 +125,9 @@ public class MareConfig : IMareConfiguration
     public string LastPreloadMod { get; set; } = string.Empty;
     public bool NoPauseSubmenuForPairsOnMainUi { get; set; } = false;
     public bool ShowFileUnableToSyncNotification { get; set; } = true;
-    public int MaxConcurrentApplications { get; set; } = 0;
+    public int MaxConcurrentApplications { get; set; } = 10;
     public bool DisableIdleCheck { get; set; } = false;
     public bool AutoPauseDataApplicationWhenPerforming {  get; set; } = true;
     public int MaxUploadTimeMinutes { get; set; } = 10;
+    public bool DataHasBeenMigratedToNewDb { get; set; } = false;
 }

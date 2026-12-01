@@ -37,6 +37,7 @@ public class DrawUserPair
     private readonly UiSharedService _uiSharedService;
     private readonly PlayerPerformanceConfigService _performanceConfigService;
     private readonly MareConfigService _configService;
+    private readonly StageConfigService _stageConfigService;
     private readonly CharaDataManager _charaDataManager;
     private readonly IpcManager _ipcManager;
     private float _menuWidth = -1;
@@ -50,7 +51,7 @@ public class DrawUserPair
         MareMediator mareMediator, SelectTagForPairUi selectTagForPairUi,
         ServerConfigurationManager serverConfigurationManager,
         UiSharedService uiSharedService, PlayerPerformanceConfigService performanceConfigService,
-        MareConfigService mareConfigService, CharaDataManager charaDataManager, IpcManager ipcManager)
+        MareConfigService mareConfigService, StageConfigService stageConfigService, CharaDataManager charaDataManager, IpcManager ipcManager)
     {
         _id = id;
         _pair = entry;
@@ -64,6 +65,7 @@ public class DrawUserPair
         _uiSharedService = uiSharedService;
         _performanceConfigService = performanceConfigService;
         _configService = mareConfigService;
+        _stageConfigService = stageConfigService;
         _charaDataManager = charaDataManager;
         _ipcManager = ipcManager;
     }
@@ -136,10 +138,18 @@ public class DrawUserPair
         {
             if (_uiSharedService.IconTextButton(FontAwesomeIcon.Sync, "Reload last data", _menuWidth, true))
             {
-                _pair.ApplyLastReceivedData(forced: true);
+                _pair.ReapplyCachedData(forced: true);
                 ImGui.CloseCurrentPopup();
             }
             UiSharedService.AttachToolTip("This reapplies the last received character data to this character");
+        }
+        if (_stageConfigService.Current.EnableStageFeatures)
+        {
+            if (_uiSharedService.IconTextButton(FontAwesomeIcon.MapMarkedAlt, "Find Stages", _menuWidth, true))
+            {
+                _mediator.Publish(new ShowStagesForUserMessage(_pair.UserPair.User.UID));
+            }
+            UiSharedService.AttachToolTip("Opens the stage search window to find this user's visible stages");
         }
 
         if (_uiSharedService.IconTextButton(FontAwesomeIcon.PlayCircle, "Cycle pause state", _menuWidth, true))
@@ -264,6 +274,8 @@ public class DrawUserPair
             }
             UiSharedService.AttachToolTip("Hold CTRL and click to resume pairing with " + entryUID);
         }
+
+        DrawAddToBlocklist(_menuWidth);
         if (_pair.IndividualPairStatus == IndividualPairStatus.Bidirectional)
         {
             _addressBookCache ??= _ipcManager.Lifestream.GetAddressBookEntries();
@@ -529,18 +541,14 @@ public class DrawUserPair
         {
             if (_uiSharedService.IconButton(pauseIcon))
             {
-                var perm = _pair.UserPair!.OwnPermissions;
-
-                if (UiSharedService.CtrlPressed() && !perm.IsPaused())
+                if (_pair.UserPair!.OwnPermissions.IsPaused())
                 {
-                    perm.SetSticky(true);
+                    _mediator.Publish(new UnPauseMessage(_pair.UserData, false));
                 }
-
-                if (!_pair.IsPaused)
-                    _serverConfigurationManager.SetPauseReasonForUid(_pair.UserData.UID, PauseReason.Manual);
-
-                perm.SetPaused(!perm.IsPaused());
-                _ = _apiController.UserSetPairPermissions(new(_pair.UserData, perm));
+                else
+                {
+                    _mediator.Publish(new PauseMessage(_pair.UserData, PauseReason.Manual, PauseDuration.Indefinitely, SetSticky: UiSharedService.CtrlPressed()));
+                }
             }
             UiSharedService.AttachToolTip(!_pair.UserPair!.OwnPermissions.IsPaused()
                 ? ("Pause pairing with " + _pair.UserData.AliasOrUID
@@ -570,6 +578,8 @@ public class DrawUserPair
                 using (ImRaii.PushId($"pausePopup-{_pair.UserData.UID}"))
                 {
                     DrawPairPauseContent(_pauseMenuWidth, true);
+                    ImGui.Separator();
+                    DrawAddToBlocklist(_pauseMenuWidth);
                     if (_pauseMenuWidth <= 0)
                     {
                         _pauseMenuWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
@@ -720,14 +730,14 @@ public class DrawUserPair
             }
         }
 
-        if (Pair.LastLoadedSoundSinceRedraw != null)
+        if (Pair.LastLoadedSoundSinceRedrawTime != null)
         {
             var individualSoundsDisabled = (_pair.UserPair?.OwnPermissions.IsDisableSounds() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableSounds() ?? false);
             var individualAnimDisabled = (_pair.UserPair?.OwnPermissions.IsDisableAnimations() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableAnimations() ?? false);
             var individualVFXDisabled = (_pair.UserPair?.OwnPermissions.IsDisableVFX() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableVFX() ?? false);
             var individualIsSticky = _pair.UserPair!.OwnPermissions.IsSticky();
             var individualIcon = individualIsSticky ? FontAwesomeIcon.ArrowCircleUp : FontAwesomeIcon.InfoCircle;
-            var timepassed = DateTimeOffset.UtcNow - Pair.LastLoadedSoundSinceRedraw.Value;
+            var timepassed = DateTimeOffset.UtcNow - Pair.LastLoadedSoundSinceRedrawTime.Value;
 
             FontAwesomeIcon icon = FontAwesomeIcon.VolumeOff;
             float iconspacing = _uiSharedService.GetIconSize(individualIcon).X + spacingX;
@@ -852,6 +862,9 @@ public class DrawUserPair
 
     private void DrawPairPauseContent(float width, bool close = false)
     {
+        const string keepPausedLabel = "Keep paused (set sticky)";
+        width = Math.Max(width, _uiSharedService.GetIconTextButtonSize(FontAwesomeIcon.Pause, keepPausedLabel));
+
         ImGui.TextUnformatted($"Pair {_pair.UserData.AliasOrUID}");
         ImGui.Separator();
         if (_uiSharedService.IconTextButton(FontAwesomeIcon.Pause, "Pause", width, true))
@@ -874,16 +887,23 @@ public class DrawUserPair
             _mediator.Publish(new PauseMessage(_pair.UserData, PauseReason.Manual, PauseDuration.EightHours));
             if (close) ImGui.CloseCurrentPopup();
         }
-        ImGui.Separator();
         using (ImRaii.Disabled(!UiSharedService.CtrlPressed()))
         {
-            if (_uiSharedService.IconTextButton(FontAwesomeIcon.Times, "Block Pairing", width, true))
+            if (_uiSharedService.IconTextButton(FontAwesomeIcon.Pause, keepPausedLabel, width, true))
             {
-                _mediator.Publish(new UserPairStickyPauseAndRemoveMessage(_pair.UserData));
+                _mediator.Publish(new PauseMessage(_pair.UserData, PauseReason.Permanent, PauseDuration.Indefinitely));
                 if (close) ImGui.CloseCurrentPopup();
             }
         }
-        UiSharedService.AttachToolTip("Hold CTRL and click to block pairing with " + _pair.UserData.AliasOrUID 
-            + Environment.NewLine + "This will leave this pair paused even if unpausing syncshells including this pair.");
+        UiSharedService.AttachToolTip("Hold CTRL and click to keep this user paused even when a shared syncshell is unpaused.");
+    }
+
+    private void DrawAddToBlocklist(float width)
+    {
+        if (_uiSharedService.IconTextButton(FontAwesomeIcon.Ban, "Add to Blocklist", width, true))
+        {
+            _mediator.Publish(new OpenBlockUserPopupMessage(_pair.UserData));
+            ImGui.CloseCurrentPopup();
+        }
     }
 }

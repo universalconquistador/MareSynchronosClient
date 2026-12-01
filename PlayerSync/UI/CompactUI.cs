@@ -8,7 +8,6 @@ using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto.Group;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
-using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
@@ -33,9 +32,10 @@ public class CompactUi : WindowMediatorSubscriberBase
 {
     private readonly ApiController _apiController;
     private readonly MareConfigService _configService;
+    private readonly StageConfigService _stageConfigService;
     private readonly ZoneSyncConfigService _zoneSyncConfigService;
     private readonly PlayerPerformanceConfigService _playerPerformanceConfig;
-    private readonly ConcurrentDictionary<GameObjectHandler, ConcurrentDictionary<string, FileDownloadStatus>> _currentDownloads = new();
+    private readonly ConcurrentDictionary<DownloadBatchInfo, ConcurrentDictionary<string, FileDownloadStatus>> _currentDownloads = new();
     private readonly DrawEntityFactory _drawEntityFactory;
     private readonly FileUploadManager _fileTransferManager;
     private readonly PairManager _pairManager;
@@ -52,6 +52,7 @@ public class CompactUi : WindowMediatorSubscriberBase
     private readonly PairInviteManager _pairRequestManager;
     private List<IDrawFolder> _drawFolders;
     private DrawFolderBroadcasts? _broadcastsFolder;
+    private DrawFolderStages _stagesFolder;
     private Pair? _lastAddedUser;
     private string _lastAddedUserComment = string.Empty;
     private Vector2 _lastPosition = Vector2.One;
@@ -62,7 +63,7 @@ public class CompactUi : WindowMediatorSubscriberBase
     private bool _wasOpen;
     private float _windowContentWidth;
 
-    public CompactUi(ILogger<CompactUi> logger, UiSharedService uiShared, MareConfigService configService, ZoneSyncConfigService zoneSyncConfigService,
+    public CompactUi(ILogger<CompactUi> logger, UiSharedService uiShared, MareConfigService configService, StageConfigService stageConfigService, ZoneSyncConfigService zoneSyncConfigService,
         ApiController apiController, PairManager pairManager, IBroadcastManager broadcastManager,
         ServerConfigurationManager serverManager, MareMediator mediator, FileUploadManager fileTransferManager,
         TagHandler tagHandler, DrawEntityFactory drawEntityFactory, SelectTagForPairUi selectTagForPairUi, SelectPairForTagUi selectPairForTagUi,
@@ -72,6 +73,7 @@ public class CompactUi : WindowMediatorSubscriberBase
     {
         _uiSharedService = uiShared;
         _configService = configService;
+        _stageConfigService = stageConfigService;
         _apiController = apiController;
         _pairManager = pairManager;
         _zoneSyncConfigService = zoneSyncConfigService;
@@ -87,7 +89,7 @@ public class CompactUi : WindowMediatorSubscriberBase
         _characterAnalyzer = characterAnalyzer;
         _serverConfigurationManager = serverConfigurationManager;
         _pairRequestManager = pairRequestManager;
-        _tabMenu = new TopTabMenu(Mediator, _apiController, _pairManager, _broadcastManager, _uiSharedService, _configService, _serverConfigurationManager, _zoneSyncConfigService, _pairRequestManager);
+        _tabMenu = new TopTabMenu(Mediator, _apiController, _pairManager, _broadcastManager, _uiSharedService, _configService, _stageConfigService, _serverConfigurationManager, _zoneSyncConfigService, _pairRequestManager, _ipcManager);
 
         AllowClickthrough = false;
         TitleBarButtons = new()
@@ -109,22 +111,23 @@ public class CompactUi : WindowMediatorSubscriberBase
             },
             new TitleBarButton()
             {
-                Icon = FontAwesomeIcon.Book,
+                Icon = FontAwesomeIcon.QuestionCircle,
                 Click = (msg) =>
                 {
-                    Mediator.Publish(new UiToggleMessage(typeof(EventViewerUI)));
+                    Mediator.Publish(new UiToggleMessage(typeof(HelpUi)));
                 },
                 IconOffset = new(2,1),
                 ShowTooltip = () =>
                 {
                     ImGui.BeginTooltip();
-                    ImGui.Text("Open PlayerSync Event Viewer");
+                    ImGui.Text("Open PlayerSync Help");
                     ImGui.EndTooltip();
                 }
             }
         };
 
         _drawFolders = GetDrawFolders().ToList();
+        _stagesFolder = _drawEntityFactory.CreateDrawFolderStages();
 
         string ver = _uiSharedService.Version;
 
@@ -141,8 +144,8 @@ public class CompactUi : WindowMediatorSubscriberBase
         Mediator.Subscribe<ResumeSyncMessage>(this, (_) => UiSharedService_GposeEnd());
         Mediator.Subscribe<CutsceneStartMessage>(this, (_) => UiSharedService_GposeStart());
         Mediator.Subscribe<CutsceneEndMessage>(this, (_) => UiSharedService_GposeEnd());
-        Mediator.Subscribe<DownloadStartedMessage>(this, (msg) => _currentDownloads[msg.DownloadId] = msg.DownloadStatus);
-        Mediator.Subscribe<DownloadFinishedMessage>(this, (msg) => _currentDownloads.TryRemove(msg.DownloadId, out _));
+        Mediator.Subscribe<DownloadStartedMessage>(this, (msg) => _currentDownloads[msg.BatchInfo] = msg.DownloadStatus);
+        Mediator.Subscribe<DownloadFinishedMessage>(this, (msg) => _currentDownloads.TryRemove(msg.BatchInfo, out _));
         Mediator.Subscribe<RefreshUiMessage>(this, (msg) =>
         {
             _drawFolders = GetDrawFolders().ToList();
@@ -286,6 +289,11 @@ public class CompactUi : WindowMediatorSubscriberBase
 
         _broadcastsFolder?.Draw();
 
+        if (_stageConfigService.Current.EnableStageFeatures)
+        {
+            _stagesFolder.Draw();
+        }
+
         foreach (var item in _drawFolders)
         {
             item.Draw();
@@ -349,10 +357,10 @@ public class CompactUi : WindowMediatorSubscriberBase
         {
             if (_uiSharedService.IconButton(FontAwesomeIcon.Eye))
             {
-                Mediator.Publish(new UiToggleMessage(typeof(PlayerAnalysisViewerUI)));
+                Mediator.Publish(new UiToggleMessage(typeof(PairAnalysisViewerUI)));
             }
         }
-        UiSharedService.AttachToolTip("Open Player Analysis Viewer");
+        UiSharedService.AttachToolTip("Open Pair Analysis Viewer");
 
         }
 
@@ -765,6 +773,8 @@ public class CompactUi : WindowMediatorSubscriberBase
             ServerState.OAuthLoginTokenStale => "Your OAuth2 login token is stale and cannot be used to renew. Go to the Settings -> Service Settings and unlink then relink your OAuth2 configuration.",
             ServerState.NoAutoLogon => "This character has automatic login into PlayerSync disabled. Press the connect button to connect to PlayerSync.",
             ServerState.Discovering => "Auto discovering the best PlayerSync gateway...",
+            ServerState.WaitingForDatabase => "Database migration in progress, this can take a minute and should only happen one time. If this has been running for several minutes, check /xllog for activity.",
+            ServerState.WaitingForCache => "Prepopulating database cache...",
             _ => string.Empty
         };
     }
@@ -788,6 +798,8 @@ public class CompactUi : WindowMediatorSubscriberBase
             ServerState.OAuthLoginTokenStale => ImGuiColors.DalamudRed,
             ServerState.NoAutoLogon => ImGuiColors.DalamudYellow,
             ServerState.Discovering => ImGuiColors.DalamudYellow,
+            ServerState.WaitingForDatabase => ImGuiColors.DalamudYellow,
+            ServerState.WaitingForCache => ImGuiColors.DalamudYellow,
             _ => ImGuiColors.DalamudRed
         };
     }
@@ -811,6 +823,8 @@ public class CompactUi : WindowMediatorSubscriberBase
             ServerState.NoAutoLogon => "Auto Login disabled",
             ServerState.Discovering => "Discovering Gateways",
             ServerState.Connected => _apiController.DisplayName,
+            ServerState.WaitingForDatabase => "Initializing Database",
+            ServerState.WaitingForCache => "Initializing Cache",
             _ => string.Empty
         };
     }
