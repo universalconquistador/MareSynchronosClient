@@ -110,6 +110,7 @@ public partial class SettingsUi
                     {
                         _selectedIgnoreEntry = i;
                     }
+                    UiSharedService.CopyUidOnClick(ignoreUidList[i]);
                 }
             }
         }
@@ -233,6 +234,7 @@ public partial class SettingsUi
 
         ImGui.SetNextItemWidth(280f * ImGuiHelpers.GlobalScale);
         ImGui.InputText("Filter##pausedPairs", ref _pausedPairFilter, 128);
+        var selectedReason = _uiShared.DrawPauseReasonFilter("privacyAccessPausedReasonFilter");
         ImGuiHelpers.ScaledDummy(2f);
 
         var available = ImGui.GetContentRegionAvail();
@@ -255,10 +257,16 @@ public partial class SettingsUi
         var filter = _pausedPairFilter.Trim();
         foreach (var pair in _pairManager.PairsWithGroups.Keys.Where(pair => pair.IsPaused))
         {
+            var pauseReason = pair.GetPauseReason();
+            if (selectedReason != null && !string.Equals(pauseReason, selectedReason, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             var user = pair.UserData;
             var alias = user.Alias ?? string.Empty;
             var pauseNote = pair.UserPair?.OwnPermissions.IsPaused() == true ? _serverConfigurationManager.GetPauseNoteForUid(user.UID) : null;
-            var reason = string.IsNullOrWhiteSpace(pauseNote) ? pair.GetPauseReason() : pauseNote;
+            var reason = string.IsNullOrWhiteSpace(pauseNote) ? pauseReason : pauseNote;
             if (filter.Length > 0 && !user.UID.Contains(filter, StringComparison.OrdinalIgnoreCase)
                 && !alias.Contains(filter, StringComparison.OrdinalIgnoreCase)
                 && !reason.Contains(filter, StringComparison.OrdinalIgnoreCase))
@@ -266,24 +274,27 @@ public partial class SettingsUi
                 continue;
             }
 
+            var (usePairColor, pairColor) = _uiShared.GetPairNameColorForUiList(pair);
             ImGui.TableNextRow();
             // UID
             ImGui.TableNextColumn();
             var rowStartY = ImGui.GetCursorPosY();
 
             ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(user.UID);
-            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            if (ImGui.IsItemClicked())
+            using (ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor))
             {
-                ImGui.SetClipboardText(user.UID);
+                ImGui.TextUnformatted(user.UID);
             }
+            UiSharedService.CopyUidOnClick(user.UID);
             UiSharedService.AttachToolTip("Click to copy");
 
             // Alias
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
-            UiSharedService.TextWrapped(alias);
+            using (ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor))
+            {
+                UiSharedService.TextWrapped(alias);
+            }
             var rowEndY = ImGui.GetCursorPosY();
 
             // Reason
@@ -414,11 +425,7 @@ public partial class SettingsUi
 
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(user.UID);
-            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            if (ImGui.IsItemClicked())
-            {
-                ImGui.SetClipboardText(user.UID);
-            }
+            UiSharedService.CopyUidOnClick(user.UID);
             UiSharedService.AttachToolTip("Click to copy");
 
             ImGui.TableNextColumn();

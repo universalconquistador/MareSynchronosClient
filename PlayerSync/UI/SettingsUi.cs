@@ -302,7 +302,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         
     }
 
-    private static bool InputColorPicker(string label, ref SeStringTextColors colors, bool drawDtr = false)
+    private static bool InputColorPicker(string label, ref SeStringTextColors colors, bool drawDtr = false, bool showGlow = true)
     {
         using var id = ImRaii.PushId(label);
         var innerSpacing = ImGui.GetStyle().ItemInnerSpacing.X;
@@ -314,16 +314,19 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         if (ImGui.IsItemHovered() && drawDtr)
             ImGui.SetTooltip("Foreground Color - Set to pure black (#000000) to use the default color");
 
-        ImGui.SameLine(0.0f, innerSpacing);
-        ret |= ImGui.ColorEdit3("###glow", ref glowColor, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoLabel | ImGuiColorEditFlags.Uint8);
-        if (ImGui.IsItemHovered() && drawDtr)
-            ImGui.SetTooltip("Glow Color - Set to pure black (#000000) to use the default color");
+        if (showGlow)
+        {
+            ImGui.SameLine(0.0f, innerSpacing);
+            ret |= ImGui.ColorEdit3("###glow", ref glowColor, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoLabel | ImGuiColorEditFlags.Uint8);
+            if (ImGui.IsItemHovered() && drawDtr)
+                ImGui.SetTooltip("Glow Color - Set to pure black (#000000) to use the default color");
+        }
 
         ImGui.SameLine(0.0f, innerSpacing);
         ImGui.TextUnformatted(label);
 
         if (ret)
-            colors = new(ConvertBackColor(foregroundColor), ConvertBackColor(glowColor));
+            colors = new(ConvertBackColor(foregroundColor), showGlow ? ConvertBackColor(glowColor) : colors.Glow);
 
         return ret;
 
