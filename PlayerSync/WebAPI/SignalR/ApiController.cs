@@ -74,6 +74,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         Mediator.Subscribe<UnPauseMessage>(this, (msg) => _ = UnPauseAsync(msg.UserData, msg.Notification));
         Mediator.Subscribe<ZoneSwitchEndMessage>(this, (msg) => _ = PauseServerConnection());
         Mediator.Subscribe<ResumeSyncMessage>(this, (msg) => _ = ResumeServerConnection());
+        Mediator.Subscribe<MoodlesRemoteMessage>(this, (msg) => _ = SendMoodlesRemoteApply(msg.Address, msg.Data));
 
         ServerState = ServerState.Offline;
 

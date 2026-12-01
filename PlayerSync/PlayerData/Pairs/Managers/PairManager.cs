@@ -130,6 +130,20 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         return null;
     }
 
+    public Pair? GetPairByPtr(nint ptr)
+    {
+        if (ptr == nint.Zero)
+            return null;
+
+        var existingPair = _allClientPairs.FirstOrDefault(f => f.Value.Address == ptr);
+        if (!Equals(existingPair, default(KeyValuePair<UserData, Pair>)))
+        {
+            return existingPair.Value;
+        }
+
+        return null;
+    }
+
     public Pair? GetPairByCID(string cid)
     {
         var existingPair = _allClientPairs.FirstOrDefault(f => f.Value.HashedCID == cid);
