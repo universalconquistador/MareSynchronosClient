@@ -99,14 +99,12 @@ public class IdDisplayHandler
         {
             ImGui.AlignTextToFramePadding();
 
-            var highlighter = _uiSharedService.ShouldHighlightOnHover(pair);
+            var (usePairColor, pairColor) = _uiSharedService.GetPairNameColorForUiList(pair);
 
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
+            using (ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor))
             {
-                using (ImRaii.PushColor(ImGuiCol.Text, UiSharedService.Color(highlighter.Item2), highlighter.Item1))
-                {
-                    ImGui.TextUnformatted(playerText);
-                }
+                ImGui.TextUnformatted(playerText);
             }
 
             if (ImGui.IsItemHovered())
