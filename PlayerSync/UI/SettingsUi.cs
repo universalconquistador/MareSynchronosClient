@@ -225,10 +225,10 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         }),
         ("Character", new List<UiNav.NavItem<SettingsNav>>
         {
-            new(SettingsNav.Viewer, "Pair Viewer", OpenPairViewerUi, FontAwesomeIcon.Eye),
-            new(SettingsNav.Analysis, "Analysis (Compress Mods)", OpenCharaDataAnalysisUi, FontAwesomeIcon.PersonCircleQuestion),
-            new(SettingsNav.Hub, "Hub (MCDF/MCDO)", OpenCharaDataHubUi, FontAwesomeIcon.Running),
-            new(SettingsNav.Profile, "Profile", OpenCharaProfileUi, FontAwesomeIcon.UserCircle),
+            new(SettingsNav.Viewer, "Pair Viewer", OpenWindow<PairAnalysisViewerUI>, FontAwesomeIcon.Eye),
+            new(SettingsNav.Analysis, "Analysis (Compress Mods)", OpenWindow<DataAnalysisUi>, FontAwesomeIcon.PersonCircleQuestion),
+            new(SettingsNav.Hub, "Hub (MCDF/MCDO)", OpenWindow<CharaDataHubUi>, FontAwesomeIcon.Running),
+            new(SettingsNav.Profile, "Profile", OpenWindow<EditProfileUi>, FontAwesomeIcon.UserCircle),
         }),
         ("Data", new List<UiNav.NavItem<SettingsNav>>
         {
@@ -240,7 +240,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             new(SettingsNav.Service, "Service Settings", DrawServiceSettings, FontAwesomeIcon.Server),
             new(SettingsNav.PrivacyAccess, "Privacy & Access", DrawPrivacyAccessSettings, FontAwesomeIcon.UserShield),
             new(SettingsNav.Vanity, "Vanity/Alias", DrawVanitySettings, FontAwesomeIcon.PersonHalfDress),
-            new(SettingsNav.Help, "Troubleshooting", OpenHelpUi, FontAwesomeIcon.PersonCircleQuestion),
+            new(SettingsNav.Help, "Troubleshooting", OpenWindow<HelpUi>, FontAwesomeIcon.PersonCircleQuestion),
             new(SettingsNav.Debug, "Debug", DrawDebugSettings, FontAwesomeIcon.Bug),
             new(SettingsNav.About, "About", DrawAboutSettings, FontAwesomeIcon.QuestionCircle),
         }),
@@ -347,39 +347,11 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         IsOpen = _wasOpen;
     }
 
-    private void OpenCharaDataAnalysisUi()
+    private void OpenWindow<TWindow>() where TWindow : WindowMediatorSubscriberBase
     {
         _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(DataAnalysisUi)));
-        this.IsOpen = false;
-    }
-
-    private void OpenCharaDataHubUi()
-    {
-        _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(CharaDataHubUi)));
-        this.IsOpen = false;
-    }
-
-    private void OpenCharaProfileUi()
-    {
-        _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(EditProfileUi)));
-        this.IsOpen = false;
-    }
-
-    private void OpenPairViewerUi()
-    {
-        _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(PairAnalysisViewerUI)));
-        this.IsOpen = false;
-    }
-
-    private void OpenHelpUi()
-    {
-        _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(HelpUi)));
-        this.IsOpen = false;
+        Mediator.Publish(new UiOpenMessage(typeof(TWindow)));
+        IsOpen = false;
     }
 
     private static int FeetInchesToCm(int feet, int inches)
