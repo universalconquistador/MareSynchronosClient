@@ -214,7 +214,7 @@ public class StandaloneProfileUi : WindowMediatorSubscriberBase
             var contentSize = contentMax - contentMin;
 
             ProfileBuilder.DrawBackgroundWindow(colorPrimary, radiusPx);
-            ProfileBuilder.DrawBackgroundImage(_theme, _textureWrap);
+            ProfileBuilder.DrawBackgroundImage(_theme, psProfile.IsFlagged ? null : _textureWrap);
             ProfileBuilder.DrawGradient(profile.Theme.SecondaryV4, profile.Theme.PrimaryV4);
             ProfileBuilder.DrawWindowBorder(colorAccent, radiusPx, 3.0f, 0.0f);
             ProfileBuilder.DrawNameInfo(_theme, profileName, uid, profile);
