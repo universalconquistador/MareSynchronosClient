@@ -42,6 +42,24 @@ public class PopupHandler : WindowMediatorSubscriberBase
             IsOpen = true;
         });
 
+        Mediator.Subscribe<OpenBlockUserPopupMessage>(this, msg =>
+        {
+            var handler = _handlers.OfType<BlockUserPopupHandler>().Single();
+            handler.Open(msg);
+            _currentHandler = handler;
+            _openPopup = true;
+            IsOpen = true;
+        });
+
+        Mediator.Subscribe<OpenPauseUserPopupMessage>(this, msg =>
+        {
+            var handler = _handlers.OfType<PauseUserPopupHandler>().Single();
+            handler.Open(msg);
+            _currentHandler = handler;
+            _openPopup = true;
+            IsOpen = true;
+        });
+
         _uiSharedService = uiSharedService;
         DisableWindowSounds = true;
     }
@@ -55,6 +73,8 @@ public class PopupHandler : WindowMediatorSubscriberBase
             ImGui.OpenPopup(WindowName);
             _openPopup = false;
         }
+
+        if (!ImGui.IsPopupOpen(WindowName)) return;
 
         var viewportSize = ImGui.GetWindowViewport().Size;
         ImGui.SetNextWindowSize(_currentHandler!.PopupSize * ImGuiHelpers.GlobalScale);

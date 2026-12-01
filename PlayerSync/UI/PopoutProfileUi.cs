@@ -145,8 +145,12 @@ public class PopoutProfileUi : WindowMediatorSubscriberBase
             ImGuiHelpers.ScaledDummy(spacing.Y, spacing.Y);
             var textPos = ImGui.GetCursorPosY();
             ImGui.Separator();
+            var profileImage = psProfile.IsFlagged ? null : _textureWrap;
             var imagePos = ImGui.GetCursorPos();
-            ImGuiHelpers.ScaledDummy(256, 256 * ImGuiHelpers.GlobalScale + spacing.Y);
+            if (profileImage != null)
+            {
+                ImGuiHelpers.ScaledDummy(256, 256 * ImGuiHelpers.GlobalScale + spacing.Y);
+            }
             var note = _serverManager.GetNoteForUid(_pair.UserData.UID);
             var newNote = _serverManager.GetProfileNoteForUid(_pair.UserData.UID);
             if (!string.IsNullOrEmpty(newNote))
@@ -204,15 +208,18 @@ public class PopoutProfileUi : WindowMediatorSubscriberBase
             UiSharedService.TextWrapped(trimmed ? descText + $"...{Environment.NewLine}[Open Full Profile for complete description]" : profile.AboutMe);
             font.Dispose();
 
-            var padding = ImGui.GetStyle().WindowPadding.X / 2;
-            bool tallerThanWide = _textureWrap.Height >= _textureWrap.Width;
-            var stretchFactor = tallerThanWide ? 256f * ImGuiHelpers.GlobalScale / _textureWrap.Height : 256f * ImGuiHelpers.GlobalScale / _textureWrap.Width;
-            var newWidth = _textureWrap.Width * stretchFactor;
-            var newHeight = _textureWrap.Height * stretchFactor;
-            var remainingWidth = (256f * ImGuiHelpers.GlobalScale - newWidth) / 2f;
-            var remainingHeight = (256f * ImGuiHelpers.GlobalScale - newHeight) / 2f;
-            drawList.AddImage(_textureWrap.Handle, new Vector2(rectMin.X + padding + remainingWidth, rectMin.Y + spacing.Y + imagePos.Y + remainingHeight),
-                new Vector2(rectMin.X + padding + remainingWidth + newWidth, rectMin.Y + spacing.Y + imagePos.Y + remainingHeight + newHeight));
+            if (profileImage != null)
+            {
+                var padding = ImGui.GetStyle().WindowPadding.X / 2;
+                bool tallerThanWide = profileImage.Height >= profileImage.Width;
+                var stretchFactor = tallerThanWide ? 256f * ImGuiHelpers.GlobalScale / profileImage.Height : 256f * ImGuiHelpers.GlobalScale / profileImage.Width;
+                var newWidth = profileImage.Width * stretchFactor;
+                var newHeight = profileImage.Height * stretchFactor;
+                var remainingWidth = (256f * ImGuiHelpers.GlobalScale - newWidth) / 2f;
+                var remainingHeight = (256f * ImGuiHelpers.GlobalScale - newHeight) / 2f;
+                drawList.AddImage(profileImage.Handle, new Vector2(rectMin.X + padding + remainingWidth, rectMin.Y + spacing.Y + imagePos.Y + remainingHeight),
+                    new Vector2(rectMin.X + padding + remainingWidth + newWidth, rectMin.Y + spacing.Y + imagePos.Y + remainingHeight + newHeight));
+            }
             if (_supporterTextureWrap != null)
             {
                 const float iconSize = 38;

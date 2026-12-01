@@ -163,7 +163,7 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
                 _userClickedSomething = true;
             }
             UiSharedService.AttachToolTip("Ignoring a player will block their requests to you." + UiSharedService.TooltipSeparator +
-                "Unblock requests in Settings -> Sync Settings -> Pair Requests.");
+                "Manage ignored UIDs in Settings -> Service -> Privacy & Access -> Account Preferences -> Pair Requests.");
 
             if (TableHelper.SRowhovered(rowStartHeightStart, ImGui.GetCursorPosY()))
             {
@@ -234,7 +234,7 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
                 _userClickedSomething = true;
             }
             UiSharedService.AttachToolTip("Ignoring a player will block their requests to you." + UiSharedService.TooltipSeparator +
-                "Unblock requests in Settings -> Sync Settings -> Pair Requests.");
+                "Manage ignored UIDs in Settings -> Service -> Privacy & Access -> Account Preferences -> Pair Requests.");
 
             if (TableHelper.SRowhovered(rowStartHeightStart, ImGui.GetCursorPosY()))
             {

@@ -33,6 +33,8 @@ public class MareConfig : IMareConfiguration
     public double MaxLocalCacheInGiB { get; set; } = 40;
     public bool OpenGposeImportOnGposeStart { get; set; } = false;
     public bool OpenPopupOnAdd { get; set; } = true;
+    public bool OpenPopupOnPause { get; set; } = true;
+    public bool AddNotesForTimedPauses { get; set; } = false;
     public int ParallelDownloads { get; set; } = 15;
     public int DownloadSpeedLimitInBytes { get; set; } = 0;
     public DownloadSpeeds DownloadSpeedType { get; set; } = DownloadSpeeds.MBps;
