@@ -94,7 +94,7 @@ public partial class ApiController
 
     public async Task SendMoodlesRemoteApply(nint address, string data)
     {
-        var pair = _pairManager.GetPairByPtr(address);
+        var pair = await _dalamudUtil.RunOnFrameworkThread(() => _pairManager.GetPairByPtr(address)).ConfigureAwait(false);
         if (pair == null)
         {
             return;
