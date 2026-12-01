@@ -130,4 +130,6 @@ public class MareConfig : IMareConfiguration
     public bool AutoPauseDataApplicationWhenPerforming {  get; set; } = true;
     public int MaxUploadTimeMinutes { get; set; } = 10;
     public bool DataHasBeenMigratedToNewDb { get; set; } = false;
+    public bool ColorCodeDirectPairNames { get; set; } = true;
+    public SeStringTextColors DirectPairNameColor { get; set; } = new(Foreground: 0x00AA00FFu);
 }

@@ -72,6 +72,8 @@ public partial class SettingsUi
         var targetOnPairHover = _configService.Current.TargetPairsOnHover;
         var onHoverTargetType = _configService.Current.OnHoverTargetType;
         var singleClickPairPause = _configService.Current.NoPauseSubmenuForPairsOnMainUi;
+        var colorCodeDirectPairs = _configService.Current.ColorCodeDirectPairNames;
+        var directPairColor = _configService.Current.DirectPairNameColor;
 
         _uiShared.BigText("PlayerSync UI");
         ImGuiHelpers.ScaledDummy(2);
@@ -109,6 +111,23 @@ public partial class SettingsUi
                 _configService.Save();
             }
             if (!showAnalysisOnUi) ImGui.EndDisabled();
+        }
+
+        if (ImGui.Checkbox("Color Code Direct Pairs", ref colorCodeDirectPairs))
+        {
+            _configService.Current.ColorCodeDirectPairNames = colorCodeDirectPairs;
+            _configService.Save();
+        }
+        _uiShared.DrawHelpText("Use a different color for direct pairs in the pair lists.");
+
+        using (ImRaii.PushIndent(2))
+        using (ImRaii.Disabled(!colorCodeDirectPairs))
+        {
+            if (InputColorPicker("Pair Color", ref directPairColor, showGlow: false))
+            {
+                _configService.Current.DirectPairNameColor = directPairColor;
+                _configService.Save();
+            }
         }
 
         if (ImGui.Checkbox("Target players in game when moused over in the UI list", ref targetOnPairHover))

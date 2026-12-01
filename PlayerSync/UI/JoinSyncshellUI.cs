@@ -160,7 +160,8 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
                 ImGui.InputTextWithHint("##syncshellpw", "Password", ref _syncshellPassword, 50, ImGuiInputTextFlags.Password);
             }
             ImGuiHelpers.ScaledDummy(2f);
-            using (ImRaii.Disabled(string.IsNullOrEmpty(_desiredSyncshellToJoin)))
+            var syncshellToJoin = _desiredSyncshellToJoin.Trim();
+            using (ImRaii.Disabled(string.IsNullOrEmpty(syncshellToJoin)))
             {
                 var icon = Dalamud.Interface.FontAwesomeIcon.Plus;
                 var iconButtonSize = _uiSharedService.GetIconTextButtonSize(icon, "Join Syncshell");
@@ -169,7 +170,7 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
                 {
                     try
                     {
-                        _groupJoinInfo = _apiController.GroupJoin(new GroupPasswordDto(new API.Data.GroupData(_desiredSyncshellToJoin), _syncshellPassword)).Result;
+                        _groupJoinInfo = _apiController.GroupJoin(new GroupPasswordDto(new API.Data.GroupData(syncshellToJoin), _syncshellPassword)).Result;
                         _previousPassword = _syncshellPassword;
                         _syncshellPassword = string.Empty;
                     }
@@ -196,6 +197,7 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
             _uiSharedService.HeaderText("Joining Syncshell: " + _groupJoinInfo.GroupAliasOrGID);
             ImGuiHelpers.ScaledDummy(2f);
             _uiSharedService.HeaderText("Syncshell Owner: " + _groupJoinInfo.OwnerAliasOrUID);
+            UiSharedService.CopyUidOnClick(_groupJoinInfo.Owner.UID);
             ImGuiHelpers.ScaledDummy(2f);
             ImGui.Separator();
 

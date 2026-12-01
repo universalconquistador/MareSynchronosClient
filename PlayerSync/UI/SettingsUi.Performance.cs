@@ -86,13 +86,14 @@ public partial class SettingsUi
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         ImGui.InputText("##overrideuids", ref _uidToAddForOverride, 20);
         ImGui.SameLine();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(_uidToAddForOverride)))
+        var uidToAdd = _uidToAddForOverride.Trim();
+        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToOverride.Contains(_uidToAddForOverride, StringComparer.Ordinal))
+                if (!_playerPerformanceConfigService.Current.UIDsToOverride.Contains(uidToAdd, StringComparer.Ordinal))
                 {
-                    _playerPerformanceConfigService.Current.UIDsToOverride.Add(_uidToAddForOverride);
+                    _playerPerformanceConfigService.Current.UIDsToOverride.Add(uidToAdd);
                     _playerPerformanceConfigService.Save();
                 }
                 _uidToAddForOverride = string.Empty;
@@ -264,13 +265,14 @@ public partial class SettingsUi
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         ImGui.InputText("##ignoreuid", ref _uidToAddForIgnore, 20);
         ImGui.SameLine();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(_uidToAddForIgnore)))
+        var uidToAdd = _uidToAddForIgnore.Trim();
+        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to whitelist"))
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToIgnore.Contains(_uidToAddForIgnore, StringComparer.Ordinal))
+                if (!_playerPerformanceConfigService.Current.UIDsToIgnore.Contains(uidToAdd, StringComparer.Ordinal))
                 {
-                    _playerPerformanceConfigService.Current.UIDsToIgnore.Add(_uidToAddForIgnore);
+                    _playerPerformanceConfigService.Current.UIDsToIgnore.Add(uidToAdd);
                     _playerPerformanceConfigService.Save();
                 }
                 _uidToAddForIgnore = string.Empty;
@@ -473,13 +475,14 @@ public partial class SettingsUi
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         ImGui.InputText("##ignoreheightuid", ref _uidToAddForHeightIgnore, 20);
         ImGui.SameLine();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(_uidToAddForHeightIgnore)))
+        var uidToAdd = _uidToAddForHeightIgnore.Trim();
+        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to Whitelist"))
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Contains(_uidToAddForHeightIgnore, StringComparer.Ordinal))
+                if (!_playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Contains(uidToAdd, StringComparer.Ordinal))
                 {
-                    _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Add(_uidToAddForHeightIgnore);
+                    _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Add(uidToAdd);
                     _playerPerformanceConfigService.Save();
                 }
                 _uidToAddForHeightIgnore = string.Empty;

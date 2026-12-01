@@ -86,6 +86,7 @@ public record DownloadBatchInfo(string DisplayName, string DisplayType, GameObje
 public record DownloadStartedMessage(DownloadBatchInfo BatchInfo, ConcurrentDictionary<string, FileDownloadStatus> DownloadStatus) : MessageBase;
 public record DownloadFinishedMessage(DownloadBatchInfo BatchInfo) : MessageBase;
 public record UiToggleMessage(Type UiType) : MessageBase;
+public record UiOpenMessage(Type UiType) : SameThreadMessage;
 public record CloseWindowMessage : MessageBase;
 public record ToggleCollapseMessage : MessageBase;
 public record PrefillJoinSyncshellParameters(string GroupId, bool ExpectPasswordless, bool IsGuestModeEnabled) : MessageBase;

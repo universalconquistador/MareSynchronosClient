@@ -123,17 +123,17 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(requestorUid);
-            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            if (ImGui.IsItemClicked())
-            {
-                ImGui.SetClipboardText(requestorUid);
-            }
+            UiSharedService.CopyUidOnClick(requestorUid);
             UiSharedService.AttachToolTip("Click to copy");
 
             // Name
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(requestorName);
+            if (string.Equals(requestorName, requestorUid, StringComparison.Ordinal))
+            {
+                UiSharedService.CopyUidOnClick(requestorUid);
+            }
 
             // Actions
             ImGui.TableNextColumn();
@@ -199,12 +199,11 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(requestorName);
-            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            if (ImGui.IsItemClicked())
+            if (!string.IsNullOrEmpty(requestorUid))
             {
-                ImGui.SetClipboardText(invite.Group.AliasOrGID);
+                UiSharedService.CopyUidOnClick(requestorUid);
+                UiSharedService.AttachToolTip("Click to copy UID");
             }
-            UiSharedService.AttachToolTip("Click to copy");
 
             // Actions
             ImGui.TableNextColumn();

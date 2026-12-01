@@ -1,4 +1,5 @@
-﻿using Dalamud.Interface.Windowing;
+﻿using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Windowing;
 using Microsoft.Extensions.Logging;
 
 namespace MareSynchronos.Services.Mediator;
@@ -7,6 +8,7 @@ public abstract class WindowMediatorSubscriberBase : Window, IMediatorSubscriber
 {
     protected readonly ILogger _logger;
     private readonly PerformanceCollectorService _performanceCollectorService;
+    private bool _expandOnNextDraw;
 
     protected WindowMediatorSubscriberBase(ILogger logger, MareMediator mediator, string name,
         PerformanceCollectorService performanceCollectorService) : base(name)
@@ -23,6 +25,16 @@ public abstract class WindowMediatorSubscriberBase : Window, IMediatorSubscriber
                 Toggle();
             }
         });
+
+        Mediator.Subscribe<UiOpenMessage>(this, (msg) =>
+        {
+            if (msg.UiType == GetType())
+            {
+                IsOpen = true;
+                _expandOnNextDraw = true;
+                BringToFront();
+            }
+        });
     }
 
     public MareMediator Mediator { get; }
@@ -31,6 +43,15 @@ public abstract class WindowMediatorSubscriberBase : Window, IMediatorSubscriber
     {
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
+    }
+
+    public override void PreDraw()
+    {
+        if (_expandOnNextDraw)
+        {
+            ImGui.SetNextWindowCollapsed(false, ImGuiCond.Always);
+            _expandOnNextDraw = false;
+        }
     }
 
     public override void Draw()

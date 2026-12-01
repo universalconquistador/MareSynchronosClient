@@ -145,15 +145,16 @@ internal sealed partial class CharaDataHubUi
 				await _charaDataManager.DownloadMetaInfoTask.ConfigureAwait(false);
 			}
 			Dictionary<string, (CharaDataFavorite, CharaDataMetaInfoExtendedDto?, bool)> newFiltered = [];
+			var codeNoteFilter = _filterCodeNote.Trim();
 			foreach (var favorite in _configService.Current.FavoriteCodes)
 			{
 				var uid = favorite.Key.Split(":")[0];
 				var note = _serverConfigurationManager.GetNoteForUid(uid) ?? string.Empty;
 				bool hasMetaInfo = _charaDataManager.TryGetMetaInfo(favorite.Key, out var metaInfo);
 				bool addFavorite =
-					(string.IsNullOrEmpty(_filterCodeNote)
-						|| (note.Contains(_filterCodeNote, StringComparison.OrdinalIgnoreCase)
-						|| uid.Contains(_filterCodeNote, StringComparison.OrdinalIgnoreCase)))
+					(string.IsNullOrEmpty(codeNoteFilter)
+						|| (note.Contains(codeNoteFilter, StringComparison.OrdinalIgnoreCase)
+						|| uid.Contains(codeNoteFilter, StringComparison.OrdinalIgnoreCase)))
 					&& (string.IsNullOrEmpty(_filterDescription)
 						|| (favorite.Value.CustomDescription.Contains(_filterDescription, StringComparison.OrdinalIgnoreCase)
 						|| (metaInfo != null && metaInfo!.Description.Contains(_filterDescription, StringComparison.OrdinalIgnoreCase))))
@@ -175,6 +176,7 @@ internal sealed partial class CharaDataHubUi
 	{
 		if (_charaDataManager.GetSharedWithYouTask == null)
 		{
+			var ownerFilter = _sharedWithYouOwnerFilter.Trim();
 			_filteredDict = _charaDataManager.SharedWithYouData
 				.SelectMany(k => k.Value)
 				.Where(k =>
@@ -187,7 +189,7 @@ internal sealed partial class CharaDataHubUi
 					if (note == null) return k.Key.AliasOrUID;
 					return $"{note} ({k.Key.AliasOrUID})";
 				}, k => k.ToList(), StringComparer.OrdinalIgnoreCase)
-				.Where(k => (string.IsNullOrEmpty(_sharedWithYouOwnerFilter) || k.Key.Contains(_sharedWithYouOwnerFilter, StringComparison.OrdinalIgnoreCase)))
+				.Where(k => (string.IsNullOrEmpty(ownerFilter) || k.Key.Contains(ownerFilter, StringComparison.OrdinalIgnoreCase)))
 				.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).ToDictionary();
 		}
 	}

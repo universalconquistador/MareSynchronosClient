@@ -621,11 +621,12 @@ internal sealed partial class CharaDataHubUi : WindowMediatorSubscriberBase
 
                 ImGuiHelpers.ScaledDummy(5);
                 ImGui.InputTextWithHint("##importCode", "Enter Data Code", ref _importCode, 100);
-                using (ImRaii.Disabled(string.IsNullOrEmpty(_importCode)))
+                var importCode = _importCode.Trim();
+                using (ImRaii.Disabled(string.IsNullOrEmpty(importCode)))
                 {
                     if (_uiSharedService.IconTextButton(FontAwesomeIcon.ArrowCircleDown, "Get Info from Code"))
                     {
-                        _charaDataManager.DownloadMetaInfo(_importCode);
+                        _charaDataManager.DownloadMetaInfo(importCode);
                     }
                 }
                 GposeMetaInfoAction((meta) =>
@@ -734,7 +735,7 @@ internal sealed partial class CharaDataHubUi : WindowMediatorSubscriberBase
                 DrawUpdateSharedDataButton();
 
                 int activeFilters = 0;
-                if (!string.IsNullOrEmpty(_sharedWithYouOwnerFilter)) activeFilters++;
+                if (!string.IsNullOrEmpty(_sharedWithYouOwnerFilter.Trim())) activeFilters++;
                 if (!string.IsNullOrEmpty(_sharedWithYouDescriptionFilter)) activeFilters++;
                 if (_sharedWithYouDownloadableFilter) activeFilters++;
                 string filtersText = activeFilters == 0 ? "Filters" : $"Filters ({activeFilters} active)";
@@ -757,6 +758,7 @@ internal sealed partial class CharaDataHubUi : WindowMediatorSubscriberBase
                     }
                 });
 
+                var ownerFilter = _sharedWithYouOwnerFilter.Trim();
                 if (_filteredDict == null && _charaDataManager.GetSharedWithYouTask == null)
                 {
                     _filteredDict = _charaDataManager.SharedWithYouData
@@ -766,7 +768,7 @@ internal sealed partial class CharaDataHubUi : WindowMediatorSubscriberBase
                             if (note == null) return k.Key.AliasOrUID;
                             return $"{note} ({k.Key.AliasOrUID})";
                         }, k => k.Value, StringComparer.OrdinalIgnoreCase)
-                        .Where(k => string.IsNullOrEmpty(_sharedWithYouOwnerFilter) || k.Key.Contains(_sharedWithYouOwnerFilter))
+                        .Where(k => string.IsNullOrEmpty(ownerFilter) || k.Key.Contains(ownerFilter))
                         .OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).ToDictionary();
                 }
 
@@ -777,7 +779,7 @@ internal sealed partial class CharaDataHubUi : WindowMediatorSubscriberBase
                 ImGuiHelpers.ScaledDummy(5);
                 foreach (var entry in _filteredDict ?? [])
                 {
-                    bool isFilteredAndHasToBeOpened = entry.Key.Contains(_sharedWithYouOwnerFilter) && _openDataApplicationShared;
+                    bool isFilteredAndHasToBeOpened = entry.Key.Contains(ownerFilter) && _openDataApplicationShared;
                     if (isFilteredAndHasToBeOpened)
                         ImGui.SetNextItemOpen(isFilteredAndHasToBeOpened);
                     UiSharedService.DrawTree($"{entry.Key} - [{entry.Value.Count} Character Data Sets]##{entry.Key}", () =>

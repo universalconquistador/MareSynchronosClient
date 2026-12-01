@@ -165,10 +165,11 @@ public partial class SettingsUi
             }
 
             ImGui.SetNextItemWidth(itemWidth);
-            ImGui.InputText("Vanity/Alias##uid_alias", ref _selectedAliasText, 15);
+            ImGui.InputText("Vanity/Alias##uid_alias", ref _selectedAliasText, 64);
 
-            bool canUpdate = !string.Equals(_selectedAliasText, _selectedAliasCurrent, StringComparison.OrdinalIgnoreCase) 
-                && AliasValidator.IsValidAlias(_selectedAliasText);
+            var alias = _selectedAliasText.Trim();
+            bool canUpdate = !string.Equals(alias, _selectedAliasCurrent, StringComparison.OrdinalIgnoreCase)
+                && AliasValidator.IsValidAlias(alias);
 
             using (ImRaii.Disabled(!canUpdate || (_uidUpdateTask is { IsCompleted: false })))
             {
@@ -176,7 +177,8 @@ public partial class SettingsUi
                 {
                     _uidResult = null;
                     _groupResult = null;
-                    _uidUpdateTask = _apiController.UpdateAlias(userData: new(selectedUidEntry.UID, _selectedAliasText));
+                    _selectedAliasText = alias;
+                    _uidUpdateTask = _apiController.UpdateAlias(userData: new(selectedUidEntry.UID, alias));
                 }
             }
 
@@ -259,11 +261,12 @@ public partial class SettingsUi
             }
 
             ImGui.SetNextItemWidth(itemWidth);
-            ImGui.InputText("Vanity/Alias##ss_alias", ref _selectedSyncshellAliasText, 15);
+            ImGui.InputText("Vanity/Alias##ss_alias", ref _selectedSyncshellAliasText, 64);
 
-            bool canUpdateGroup = selectedGroupEntry != null 
-                && !string.Equals(_selectedSyncshellAliasText, _selectedSyncshellAliasCurrent, StringComparison.OrdinalIgnoreCase) 
-                && AliasValidator.IsValidAlias(_selectedSyncshellAliasText);
+            var alias = _selectedSyncshellAliasText.Trim();
+            bool canUpdateGroup = selectedGroupEntry != null
+                && !string.Equals(alias, _selectedSyncshellAliasCurrent, StringComparison.OrdinalIgnoreCase)
+                && AliasValidator.IsValidAlias(alias);
 
             using (ImRaii.Disabled(!canUpdateGroup || (_groupUpdateTask is { IsCompleted: false })))
             {
@@ -271,7 +274,8 @@ public partial class SettingsUi
                 {
                     _uidResult = null;
                     _groupResult = null;
-                    _groupUpdateTask = _apiController.UpdateAlias(groupData: new(selectedGroupEntry!.GID, _selectedSyncshellAliasText));
+                    _selectedSyncshellAliasText = alias;
+                    _groupUpdateTask = _apiController.UpdateAlias(groupData: new(selectedGroupEntry!.GID, alias));
                 }
             }
 
