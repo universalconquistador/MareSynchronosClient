@@ -16,12 +16,14 @@ namespace PlayerSync.Services
     public class JsonDataTypeHandlerService : DisposableMediatorSubscriberBase, IHostedService
     {
         private readonly LifeStreamHandler _lifeStreamHandler;
+        private readonly MoodlesHandler _moodlesHandler;
 
         public JsonDataTypeHandlerService(ILogger<JsonDataTypeHandlerService> logger, MareMediator mediator, 
             MareConfigService mareConfigService, DalamudUtilService dalamudUtilService, PairManager pairManager,
             ApiController apiController, IpcManager ipcManager, IChatGui chatGui) : base(logger, mediator)
         {
             _lifeStreamHandler = new(logger, mediator, mareConfigService, dalamudUtilService, pairManager, apiController, ipcManager, chatGui);
+            _moodlesHandler = new(logger, mediator, ipcManager, pairManager);
         }
 
         public Task StartAsync(CancellationToken cancellationToken)
@@ -48,6 +50,10 @@ namespace PlayerSync.Services
             {
                 case JsonDataType.LifestreamLocationInvite:
                     _lifeStreamHandler.LifestreamLocationInviteHandler(dto);
+                    break;
+
+                case JsonDataType.MoodlesRemote:
+                    _moodlesHandler.MoodlesRemoteApplyHandler(dto);
                     break;
 
                 default:

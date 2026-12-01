@@ -403,8 +403,6 @@ namespace MareSynchronos.PlayerData.Handlers
                 Name = new SeStringBuilder().AddText("Pause").Build(),
                 OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Manual, PauseDuration.Indefinitely)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
-                PrefixColor = 17,
             });
 
             menuItems.Add(new MenuItem()
@@ -412,8 +410,6 @@ namespace MareSynchronos.PlayerData.Handlers
                 Name = new SeStringBuilder().AddText("Pause for 30 minutes").Build(),
                 OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Manual, PauseDuration.ThirtyMinutes)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
-                PrefixColor = 17,
             });
 
             menuItems.Add(new MenuItem()
@@ -421,8 +417,6 @@ namespace MareSynchronos.PlayerData.Handlers
                 Name = new SeStringBuilder().AddText("Pause for 4 hours").Build(),
                 OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Manual, PauseDuration.FourHours)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
-                PrefixColor = 17,
             });
 
             menuItems.Add(new MenuItem()
@@ -430,16 +424,21 @@ namespace MareSynchronos.PlayerData.Handlers
                 Name = new SeStringBuilder().AddText("Pause for 8 hours").Build(),
                 OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Manual, PauseDuration.EightHours)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
-                PrefixColor = 17,
             });
 
             menuItems.Add(new MenuItem()
             {
-                Name = new SeStringBuilder().AddText("Block Pairing").Build(),
-                OnClicked = (a) => Mediator.Publish(new UserPairStickyPauseAndRemoveMessage(pair.UserData)),
+                Name = new SeStringBuilder().AddText("Keep paused (set sticky)").Build(),
+                OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Permanent, PauseDuration.Indefinitely)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
+            });
+
+            menuItems.Add(new MenuItem()
+            {
+                Name = new SeStringBuilder().AddText("Add to Blocklist").Build(),
+                OnClicked = (a) => Mediator.Publish(new OpenBlockUserPopupMessage(pair.UserData)),
+                UseDefaultPrefix = false,
+                PrefixChar = 'X',
                 PrefixColor = 17,
             });
 

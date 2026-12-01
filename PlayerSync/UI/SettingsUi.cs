@@ -206,6 +206,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         Storage,
         Transfers,
         Service,
+        PrivacyAccess,
         Vanity,
         Help,
         Debug,
@@ -237,8 +238,9 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         ("Service", new List<UiNav.NavItem<SettingsNav>>
         {
             new(SettingsNav.Service, "Service Settings", DrawServiceSettings, FontAwesomeIcon.Server),
+            new(SettingsNav.PrivacyAccess, "Privacy & Access", DrawPrivacyAccessSettings, FontAwesomeIcon.UserShield),
             new(SettingsNav.Vanity, "Vanity/Alias", DrawVanitySettings, FontAwesomeIcon.PersonHalfDress),
-            new(SettingsNav.Help, "Guides/Help", OpenHelpUi, FontAwesomeIcon.PersonCircleQuestion),
+            new(SettingsNav.Help, "Troubleshooting", OpenHelpUi, FontAwesomeIcon.PersonCircleQuestion),
             new(SettingsNav.Debug, "Debug", DrawDebugSettings, FontAwesomeIcon.Bug),
             new(SettingsNav.About, "About", DrawAboutSettings, FontAwesomeIcon.QuestionCircle),
         }),
