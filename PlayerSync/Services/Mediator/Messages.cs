@@ -40,7 +40,7 @@ public record GposeEndMessage : MessageBase;
 public record CutsceneEndMessage : MessageBase;
 public record ResumeSyncMessage : MessageBase;
 public record ChangeFilterMessage : MessageBase;
-public record UnpauseByReasonMessage(PauseReason Reason) : MessageBase;
+public record UnpauseByReasonMessage(PauseReason Reason, PauseReason? OtherReason = null) : MessageBase;
 public record CutsceneFrameworkUpdateMessage : SameThreadMessage;
 public record ConnectedMessage(ConnectionDto Connection) : MessageBase;
 public record DisconnectedMessage : SameThreadMessage;
@@ -69,7 +69,7 @@ public record HaltScanMessage(string Source) : MessageBase;
 public record ResumeScanMessage(string Source) : MessageBase;
 public record NotificationMessage
     (string Title, string Message, NotificationType Type, TimeSpan? TimeShownOnScreen = null, string? UpdatedStageFilename = null, string? UpdatedStageId = null) : MessageBase;
-public record ReapplyCachedPairDataMessage(Pair Pair, bool Force = true) : MessageBase;
+public record ReapplyCachedPairDataMessage(Pair Pair, bool Force = true, bool RestoreThresholdFilter = false) : MessageBase;
 public record CreateCacheForObjectMessage(GameObjectHandler ObjectToCreateFor) : SameThreadMessage;
 public record CreateCacheForEverythingMessage() : MessageBase;
 public record ClearCacheForObjectMessage(GameObjectHandler ObjectToCreateFor) : SameThreadMessage;

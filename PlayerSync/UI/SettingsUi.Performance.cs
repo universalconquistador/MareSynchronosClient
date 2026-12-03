@@ -188,32 +188,45 @@ public partial class SettingsUi
         }
         ImGui.Dummy(new Vector2(10));
         bool autoPause = _playerPerformanceConfigService.Current.AutoPausePlayersExceedingThresholds;
+        bool filterPairData = _playerPerformanceConfigService.Current.FilterPairDataExceedingThresholds;
         bool autoPauseEveryone = _playerPerformanceConfigService.Current.AutoPausePlayersWithPreferredPermissionsExceedingThresholds;
         bool notifyOnPause = _playerPerformanceConfigService.Current.WarnOnPausedExceedingThresholds;
         if (ImGui.Checkbox("Automatically pause players exceeding thresholds", ref autoPause))
         {
             _playerPerformanceConfigService.Current.AutoPausePlayersExceedingThresholds = autoPause;
             _playerPerformanceConfigService.Save();
+            if (!autoPause)
+            {
+                foreach (var pair in _pairManager.GetOnlineUserPairs().Where(pair => pair.IsFilteredByThreshold))
+                {
+                    Mediator.Publish(new ReapplyCachedPairDataMessage(pair, Force: false, RestoreThresholdFilter: true));
+                }
+
+                Mediator.Publish(new UnpauseByReasonMessage(PauseReason.ThresholdVram, PauseReason.ThresholdTriangles));
+            }
         }
-        _uiShared.DrawHelpText("When enabled, it will automatically pause all players without preferred permissions that exceed the thresholds defined below." + Environment.NewLine
-            + "Will print a warning in chat when a player got paused automatically."
-            + UiSharedService.TooltipSeparator + "Warning: this will not automatically unpause those people again, you will have to do this manually.");
+        _uiShared.DrawHelpText("Applies the thresholds below to pairs without preferred permissions. Turn it off to restore pairs paused or filtered by these thresholds.");
         using (ImRaii.Disabled(!autoPause))
         {
             using var indent = ImRaii.PushIndent(2);
-            if (ImGui.Checkbox("Warn when automatically pausing a pair", ref notifyOnPause))
+            if (ImGui.Checkbox("Filter pair data vs fully pausing", ref filterPairData))
+            {
+                _playerPerformanceConfigService.Current.FilterPairDataExceedingThresholds = filterPairData;
+                _playerPerformanceConfigService.Save();
+            }
+            _uiShared.DrawHelpText("Filters appearance mod data while a pair exceeds either threshold. Other addons still sync. A later glam within thresholds will still apply.");
+            if (ImGui.Checkbox("Warn when an automatic performance threshold is triggered", ref notifyOnPause))
             {
                 _playerPerformanceConfigService.Current.WarnOnPausedExceedingThresholds = notifyOnPause;
                 _playerPerformanceConfigService.Save();
             }
-            _uiShared.DrawHelpText("PlayerSync will print a warning in chat when a player is paused for exceeding a threshold.");
-            if (ImGui.Checkbox("Automatically pause also players with preferred permissions", ref autoPauseEveryone))
+            _uiShared.DrawHelpText("PlayerSync will warn when a pair is automatically paused or starts being filtered.");
+            if (ImGui.Checkbox("Apply automatic thresholds to players with preferred permissions", ref autoPauseEveryone))
             {
                 _playerPerformanceConfigService.Current.AutoPausePlayersWithPreferredPermissionsExceedingThresholds = autoPauseEveryone;
                 _playerPerformanceConfigService.Save();
             }
-            _uiShared.DrawHelpText("When enabled, will automatically pause all players regardless of preferred permissions that exceed thresholds defined below." + UiSharedService.TooltipSeparator +
-                "Warning: this will not automatically unpause those people again, you will have to do this manually.");
+            _uiShared.DrawHelpText("Applies the selected action to pairs with preferred permissions as well.");
             var vramAuto = _playerPerformanceConfigService.Current.VRAMSizeAutoPauseThresholdMiB;
             var trisAuto = _playerPerformanceConfigService.Current.TrisAutoPauseThresholdThousands;
             ImGui.SetNextItemWidth(100 * ImGuiHelpers.GlobalScale);
@@ -224,8 +237,7 @@ public partial class SettingsUi
             }
             ImGui.SameLine();
             ImGui.Text("(MiB)");
-            _uiShared.DrawHelpText("When a loading in player and their VRAM usage exceeds this amount, automatically pauses the synced player." + UiSharedService.TooltipSeparator
-                + "Default: 550 MiB");
+            _uiShared.DrawHelpText("VRAM usage above this limit triggers the selected action." + UiSharedService.TooltipSeparator + "Default: 550 MiB");
             ImGui.SetNextItemWidth(100 * ImGuiHelpers.GlobalScale);
             if (ImGui.InputInt("Auto Pause Triangle threshold", ref trisAuto))
             {
@@ -234,8 +246,7 @@ public partial class SettingsUi
             }
             ImGui.SameLine();
             ImGui.Text("(thousand triangles)");
-            _uiShared.DrawHelpText("When a loading in player and their triangle count exceeds this amount, automatically pauses the synced player." + UiSharedService.TooltipSeparator
-                + "Default: 250 thousand");
+            _uiShared.DrawHelpText("Triangle count above this limit triggers the selected action." + UiSharedService.TooltipSeparator + "Default: 250 thousand");
         }
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         _uiShared.DrawCombo("Auto Pause Duration##autoPauseThreshold", [
@@ -256,11 +267,11 @@ public partial class SettingsUi
             _playerPerformanceConfigService.Current.PauseDurationAutoPauseExceedingThresholds = s;
             _playerPerformanceConfigService.Save();
         }, PauseDuration.Indefinitely);
-        _uiShared.DrawHelpText("Pairs paused indefinitely require a manual unpause unless unpaused via a Syncshell resume.");
+        _uiShared.DrawHelpText("Applies to fully paused pairs. Pairs paused indefinitely require a manual unpause.");
 
         ImGui.Dummy(new Vector2(10));
         _uiShared.BigText("Whitelisted UIDs");
-        UiSharedService.TextWrapped("The entries in the list below will be ignored for all warnings and auto pause operations.");
+        UiSharedService.TextWrapped("The entries below are exempt from performance warnings and automatic threshold actions.");
         ImGui.Dummy(new Vector2(10));
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         ImGui.InputText("##ignoreuid", ref _uidToAddForIgnore, 20);

@@ -6,6 +6,7 @@ using MareSynchronos.FileCache;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Configurations;
+using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Factories;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.Services;
@@ -33,6 +34,8 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         public required CharacterData CharacterData;
         public required long Sequence;
         public bool ForceApplyCustomization = false;
+        public bool FilterInsteadOfPausing;
+        public bool FilteredByThreshold;
         public Dictionary<ObjectKind, HashSet<PlayerChanges>> CharacterDataToUpdate = [];
         public bool UpdateManip => CharacterDataToUpdate.Values.Any(v => v.Any(p => p == PlayerChanges.ModManip));
         public bool UpdateModdedPaths => CharacterDataToUpdate.Values.Any(v => v.Any(p => p == PlayerChanges.ModFiles));
@@ -85,6 +88,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     private int _redrawOnNextApplication;
     private int _isRedrawVanillaRunning = 0;
     private bool _isVanillaEnforced;
+    private volatile bool _filteredByThreshold;
     private bool _isLocked = false;
     private long _currentVersion = -1;
     private long _pendingVersion = -1;
@@ -185,6 +189,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     public ConcurrentDictionary<string, string> MissingFiles { get; private set; } = new ConcurrentDictionary<string, string>();
     public long LastAppliedDataBytes { get; private set; }
     public long PendingDataSequenceNumber => Volatile.Read(ref _pendingVersion);
+    internal bool IsFilteredByThreshold => _filteredByThreshold;
     public DateTimeOffset? LastDataApplicationTime { get; private set; } = DateTimeOffset.MinValue;
     private Pair Pair { get; set; }
     private string PlayerName => Pair.PlayerName ?? string.Empty;
@@ -431,10 +436,15 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }
     }
 
-    public CharacterData? GetCopyOfPairCharacterData()
+    public CharacterData? GetCopyOfPairCharacterData(bool appliedOnly = false)
     {
         lock (_cachedDataLock)
         {
+            if (appliedOnly && _filteredByThreshold && _cachedData != null)
+            {
+                return WithoutAppearanceMods(_cachedData);
+            }
+
             return _cachedData?.DeepClone();
         }
     }
@@ -496,7 +506,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                             return;
                         }
                         UpdateCachedAddonData(plugin, charaData);
-                        if (isCharacterInvalid)
+                        if (isCharacterInvalid || _filteredByThreshold)
                         {
                             return;
                         }
@@ -588,18 +598,21 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(dataApplicationToken, topLevelToken);
         var linkedToken = linkedCts.Token;
 
+        var performanceConfig = _performanceConfig.Current;
         DataApplication dataApplication = new()
         {
             ApplicationBase = applicationBase,
             CharacterData = characterData,
             Sequence = sequence,
-            ForceApplyCustomization = forceApplyCustomization
+            ForceApplyCustomization = forceApplyCustomization,
+            FilterInsteadOfPausing = !_isVanillaEnforced && performanceConfig.AutoPausePlayersExceedingThresholds && performanceConfig.FilterPairDataExceedingThresholds
         };
 
-        await ValidatePairDataApplicationReadiness(dataApplication, linkedToken).ConfigureAwait(false);
+        var appliedData = GetCopyOfPairCharacterData(appliedOnly: true);
+        await ValidatePairDataApplicationReadiness(dataApplication, appliedData, linkedToken).ConfigureAwait(false);
 
-        // this is a shortcut for instances where only addon data has changed and we don't want to check mod files again
-        if (dataApplication.CharacterDataToUpdate.Count == 1 && dataApplication.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var playerChanges) && playerChanges.Count == 1)
+        if (!dataApplication.FilterInsteadOfPausing && !_filteredByThreshold && dataApplication.CharacterDataToUpdate.Count == 1
+            && dataApplication.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var playerChanges) && playerChanges.Count == 1)
         {
             var playerChange = playerChanges.First();
             if (_playerChangesToAddonPlugin.ContainsKey(playerChange))
@@ -617,19 +630,69 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }
 
         var moddedPaths = await DownloadAndVerifyCharacterModFilesAsync(dataApplication, linkedToken).ConfigureAwait(false);
-        if (moddedPaths == null)
+        linkedToken.ThrowIfCancellationRequested();
+
+        if ((moddedPaths != null || dataApplication.FilteredByThreshold) && !_playerPerformanceService.CheckForRspHeight(Pair, characterData))
         {
-            SetPairCharacterData(characterData);
-            _currentVersion = _pendingVersion;
-            LastDataApplicationTime = DateTimeOffset.UtcNow;
+            Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Cancelled, Pair.PlayerName,
+                Pair.UserData, nameof(ApplyCharacterDataAsync), EventSeverity.Warning, $"Pair {Pair.PairUIDName} exceeded height threshold.")));
+            throw new PairDataApplicationException(PairDataExceptionReason.ThresholdViolation, "Pair violates the height threshold.");
+        }
+
+        bool startedFiltering = dataApplication.FilteredByThreshold && !_filteredByThreshold;
+        if (dataApplication.FilteredByThreshold)
+        {
+            dataApplication.CharacterData = WithoutAppearanceMods(characterData);
+            var updates = dataApplication.CharacterData.CheckUpdatedData(applicationBase, appliedData, Logger, Pair.CachedPlayer!, forceApplyCustomization, forceApplyMods: false);
+            if (startedFiltering || forceApplyCustomization)
+            {
+                foreach (var kind in characterData.GlamourerData.Keys.Concat(_customizeIds.Keys).Append(ObjectKind.Player).Distinct())
+                {
+                    if (!updates.TryGetValue(kind, out var changes))
+                    {
+                        updates[kind] = changes = [];
+                    }
+                    changes.UnionWith([PlayerChanges.Glamourer, PlayerChanges.Customize]);
+                }
+                updates[ObjectKind.Player].UnionWith([PlayerChanges.ModFiles, PlayerChanges.ModManip, PlayerChanges.Heels, PlayerChanges.ForcedRedraw]);
+            }
+
+            dataApplication.CharacterDataToUpdate = updates;
+            moddedPaths = updates.Count == 0 ? null : [];
+        }
+
+        if (moddedPaths != null)
+        {
+            if (!dataApplication.FilteredByThreshold)
+            {
+                await ValidateCharacterModFilesAsync(dataApplication, moddedPaths, linkedToken).ConfigureAwait(false);
+            }
+
+            await ApplyDataApplicationAsync(dataApplication, moddedPaths, linkedToken).ConfigureAwait(false);
+        }
+        else
+        {
             Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Completed,
                 Pair.PlayerName, Pair.UserData, nameof(DownloadAndVerifyCharacterModFilesAsync), EventSeverity.Informational,
                 $"Pair {Pair.PairUIDName} has no updates to apply.")));
-
-            return;
         }
-        await ValidateCharacterModFilesAsync(dataApplication, moddedPaths, linkedToken).ConfigureAwait(false);
-        await ApplyDataApplicationAsync(dataApplication, moddedPaths, linkedToken).ConfigureAwait(false);
+
+        linkedToken.ThrowIfCancellationRequested();
+        SetPairCharacterData(characterData, dataApplication.FilteredByThreshold);
+        _currentVersion = sequence;
+        LastDataApplicationTime = DateTimeOffset.UtcNow;
+
+        if (dataApplication.FilteredByThreshold && !_performanceConfig.Current.AutoPausePlayersExceedingThresholds)
+        {
+            Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, Force: false, RestoreThresholdFilter: true));
+        }
+        else if (startedFiltering)
+        {
+            var message = $"Player {Pair.PlayerName} ({Pair.UserData.AliasOrUID}) exceeded a performance threshold. Their appearance has been filtered.";
+            Mediator.Publish(new EventMessage(new Event(Pair.PlayerName, Pair.UserData, nameof(PairDataApplicationHandler), EventSeverity.Warning, message)));
+            if (performanceConfig.WarnOnPausedExceedingThresholds)
+                Mediator.Publish(new NotificationMessage("Pair appearance filtered", message, NotificationType.Warning));
+        }
     }
 
     public async Task ApplyCachedCharacterDataASync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false)
@@ -645,16 +708,26 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         await ApplyCharacterDataAsync(applicationBase, charaData, _currentVersion, topLevelToken, forceApplyCustomization).ConfigureAwait(false);
     }
 
-    private void SetPairCharacterData(CharacterData? data)
+    private void SetPairCharacterData(CharacterData? data, bool filteredByThreshold = false)
     {
         lock (_cachedDataLock)
         {
+            // keep the full update for cached data and future threshold checks
             _cachedData = data?.DeepClone();
+            _filteredByThreshold = filteredByThreshold;
             _pendingData = null;
         }
     }
 
-    private Task ValidatePairDataApplicationReadiness(DataApplication dataApplication, CancellationToken cancellationToken)
+    private static CharacterData WithoutAppearanceMods(CharacterData data) => new()
+    {
+        HonorificData = data.HonorificData,
+        LociData = new(data.LociData),
+        MoodlesData = data.MoodlesData,
+        PetNamesData = data.PetNamesData
+    };
+
+    private Task ValidatePairDataApplicationReadiness(DataApplication dataApplication, CharacterData? cachedData, CancellationToken cancellationToken)
     {
         Logger.LogTrace("[BASE-{appBase}] {method} {pair}", dataApplication.ApplicationBase, nameof(ValidatePairDataApplicationReadiness), Pair.PairUIDName);
         cancellationToken.ThrowIfCancellationRequested();
@@ -667,7 +740,6 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             Pair.PlayerName, Pair.UserData, nameof(ValidatePairDataApplicationReadiness), EventSeverity.Informational,
             $"Preparing to start data application for {Pair.PairUIDName}")));
 
-        var cachedData = GetCopyOfPairCharacterData();
         characterData = RemoveNotSyncedFiles(characterData)!;
 
         // Check if we are in combat or performing and need to defer pair loading
@@ -727,7 +799,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             applicationBase, characterData.DataHash.Value, cachedData?.DataHash.Value ?? "NODATA");
 
         // Check if the pairs data is what we already expect, if we're not forcing it, just stop here
-        if (string.Equals(characterData.DataHash.Value, cachedData?.DataHash.Value ?? string.Empty, StringComparison.Ordinal) && !forceApplyCustomization)
+        if (!dataApplication.FilterInsteadOfPausing && !forceApplyCustomization && string.Equals(characterData.DataHash.Value, cachedData?.DataHash.Value ?? string.Empty, StringComparison.Ordinal))
         {
             _currentVersion = _pendingVersion;
             Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Completed, Pair.PlayerName, Pair.UserData, nameof(ValidatePairDataApplicationReadiness), EventSeverity.Informational,
@@ -790,7 +862,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
 
         Logger.LogDebug("[BASE-{appbase}] Downloading and applying character for {name}", applicationBase, this);
 
-        if (!updatedData.Any())
+        if (updatedData.Count == 0 && !dataApplication.FilterInsteadOfPausing)
         {
             Logger.LogDebug("[BASE-{appBase}] Nothing to update for {obj}", applicationBase, this);
 
@@ -848,19 +920,21 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                     numberOfFilesToDownload = toDownloadFiles.Count;
                 }
 
-                // basically check the meta data for each of the files before we even download them to see if it'll exceed thresholds
-                if (!await _playerPerformanceService.ComputeAndAutoPauseOnVRAMUsageThresholds(Pair, charaData, toDownloadFiles, cancellationToken).ConfigureAwait(false))
+                foreach (var (source, alternate) in compressionSubstitutions)
                 {
-                    _downloadManager.ClearDownload();
-
-                    Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Cancelled,
-                        Pair.PlayerName, Pair.UserData, nameof(DownloadAndVerifyCharacterModFilesAsync), EventSeverity.Warning,
-                        $"Pair {Pair.PairUIDName} exceeded performance thresholds.")));
-
-                    throw new PairDataApplicationException(PairDataExceptionReason.ThresholdViolation, "Pair vioalates the VRAM/triangle threshold.");
+                    ActiveCompressionRedirects[source] = alternate;
                 }
 
-                Mediator.Publish(new EventMessage(new Event(PlayerName, Pair.UserData, nameof(PairDataApplicationHandler), EventSeverity.Informational,
+                // basically check the meta data for each of the files before we even download them to see if it'll exceed thresholds
+                if (!await _playerPerformanceService.CheckVramUsageThresholds(Pair, charaData, toDownloadFiles, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false)
+                    || (dataApplication.FilterInsteadOfPausing && !await _playerPerformanceService.CheckTriangleUsageThresholds(Pair, charaData, filterInsteadOfPausing: true, cancellationToken: cancellationToken).ConfigureAwait(false)))
+                {
+                    _downloadManager.ClearDownload();
+                    HandlePerformanceThresholdViolation(dataApplication);
+                    return null;
+                }
+
+                Mediator.Publish(new EventMessage(new Event(PlayerName, Pair.UserData, nameof(PairDataApplicationHandler), EventSeverity.Informational, 
                     $"Starting download for {toDownloadReplacements.Count} files")));
 
                 // start download for needed files
@@ -936,26 +1010,14 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                 Logger.LogDebug("[BASE-{appBase}] Downloaded {count} file(s) in {attempts} total attempt(s) for {player}:{uid} in {elapsedMs}ms",
                 applicationBase, numberOfFilesToDownload, attempts, PlayerName, Pair.UserData.UID, stopwatch.ElapsedMilliseconds);
             }
+        }
 
-            // VRAM/Tris threshold checks
-            if (!await _playerPerformanceService.CheckBothThresholds(Pair, charaData).ConfigureAwait(false))
-            {
-                Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Cancelled, Pair.PlayerName,
-                    Pair.UserData, nameof(DownloadAndVerifyCharacterModFilesAsync), EventSeverity.Warning,
-                    $"Pair {Pair.PairUIDName} exceeded performance thresholds.")));
+        if ((dataApplication.UpdateModdedPaths || dataApplication.FilterInsteadOfPausing)
+            && !await _playerPerformanceService.CheckBothThresholds(Pair, charaData, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false))
+        {
+            HandlePerformanceThresholdViolation(dataApplication);
 
-                throw new PairDataApplicationException(PairDataExceptionReason.ThresholdViolation, "Pair vioalates the VRAM/triangle threshold.");
-            }
-
-            // height threshold check
-            if (!_playerPerformanceService.CheckForRspHeight(Pair, charaData))
-            {
-                Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Cancelled, Pair.PlayerName,
-                    Pair.UserData, nameof(DownloadAndVerifyCharacterModFilesAsync), EventSeverity.Warning,
-                    $"Pair {Pair.PairUIDName} exceeded height threshold.")));
-
-                throw new PairDataApplicationException(PairDataExceptionReason.ThresholdViolation, "Pair vioalates the height threshold.");
-            }
+            return null;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -964,7 +1026,23 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             Pair.UserData, nameof(DownloadAndVerifyCharacterModFilesAsync), EventSeverity.Informational,
             $"Finished file checks and downloads for {Pair.PairUIDName}")));
 
-        return moddedPaths;
+        return updatedData.Count == 0 ? null : moddedPaths;
+    }
+
+    private void HandlePerformanceThresholdViolation(DataApplication dataApplication)
+    {
+        if (dataApplication.FilterInsteadOfPausing)
+        {
+            dataApplication.FilteredByThreshold = true;
+
+            return;
+        }
+
+        Mediator.Publish(new EventMessage(new DataApplicationEvent(dataApplication.ApplicationBase, DataApplicationStatus.Cancelled,
+            Pair.PlayerName, Pair.UserData, nameof(DownloadAndVerifyCharacterModFilesAsync), EventSeverity.Warning,
+            $"Pair {Pair.PairUIDName} exceeded performance thresholds.")));
+
+        throw new PairDataApplicationException(PairDataExceptionReason.ThresholdViolation, "Pair violates the VRAM/triangle threshold.");
     }
 
     private static readonly string[] ExpansionNames = [
@@ -1094,16 +1172,6 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
 
         try
         {
-            // do height checking
-            if (!_playerPerformanceService.CheckForRspHeight(Pair, charaData))
-            {
-                Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Cancelled, Pair.PlayerName,
-                    Pair.UserData, nameof(ApplyDataApplicationAsync), EventSeverity.Warning,
-                        $"Pair {Pair.PairUIDName} exceeded height threshold.")));
-
-                throw new PairDataApplicationException(PairDataExceptionReason.ThresholdViolation, "Pair violates the height threshold.");
-            }
-
             Logger.LogDebug("[BASE-{applicationId}] Starting application task for {this}: {appId}", applicationBase, this, applicationId);
             Logger.LogDebug("[{applicationId}] Waiting for initial draw for for {handler}", applicationId, _charaHandler);
             var drawResult = await _dalamudUtil.WaitWhileCharacterIsDrawing(Logger, _charaHandler!, applicationId, 10000, cancellationToken).ConfigureAwait(false);
@@ -1190,10 +1258,6 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }
 
         Logger.LogDebug("[{applicationId}] Application finished", applicationId);
-
-        SetPairCharacterData(charaData);
-        _currentVersion = _pendingVersion;
-        LastDataApplicationTime = DateTimeOffset.UtcNow;
     }
 
     private async Task<bool> ApplyCustomizationDataAsync(DataApplication dataApplication, ObjectKind objectKind, Dictionary<string, string> moddedPathsData, bool penumbraApplied, CancellationToken cancellationToken)
@@ -1349,6 +1413,10 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                                             {
                                                 IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Glamourer.ApplyAllOnFramework(characterIndex, glamourerData, applicationId), out glamourerTime);
                                             }
+                                            else if (dataApplication.FilteredByThreshold)
+                                            {
+                                                IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Glamourer.RevertOnFramework(Logger, applicationId, characterAddress), out glamourerTime);
+                                            }
                                             _frameworkTimings[objectKind][change] = glamourerTime;
                                             break;
 
@@ -1366,7 +1434,14 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                                             break;
 
                                         case PlayerChanges.Heels:
-                                            IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Heels.SetOffsetForPlayerOnFramework(playerIndex, charaData.HeelsData), out heelsTime);
+                                            if (dataApplication.FilteredByThreshold)
+                                            {
+                                                IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Heels.RestoreOffsetForPlayerFromFramework(playerAddress), out heelsTime);
+                                            }
+                                            else
+                                            {
+                                                IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Heels.SetOffsetForPlayerOnFramework(playerIndex, charaData.HeelsData), out heelsTime);
+                                            }
                                             _frameworkTimings[objectKind][change] = heelsTime;
                                             break;
 

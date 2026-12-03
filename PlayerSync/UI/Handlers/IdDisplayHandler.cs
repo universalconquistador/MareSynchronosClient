@@ -99,7 +99,8 @@ public class IdDisplayHandler
         {
             ImGui.AlignTextToFramePadding();
 
-            var (usePairColor, pairColor) = _uiSharedService.GetPairNameColorForUiList(pair);
+            bool isAppearanceFiltered = pair.IsFilteredByThreshold;
+            var (usePairColor, pairColor) = isAppearanceFiltered ? (true, ImGui.GetColorU32(ImGuiCol.TextDisabled)) : _uiSharedService.GetPairNameColorForUiList(pair);
 
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
             using (ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor))
@@ -116,13 +117,17 @@ public class IdDisplayHandler
 
                 _lastMouseOverUid = id;
 
-                if (_popupTime > DateTime.UtcNow || !_mareConfigService.Current.ProfilesShow)
+                bool showProfile = _mareConfigService.Current.ProfilesShow && _popupTime < DateTime.UtcNow;
+                if (isAppearanceFiltered || !showProfile)
                 {
-                    ImGui.SetTooltip("Left click to switch between UID display and nick" + Environment.NewLine
-                        + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine
-                        + "Middle Mouse Button to open their profile in a separate window");
+                    ImGui.SetTooltip(isAppearanceFiltered
+                        ? "Appearance is being filtered"
+                        : "Left click to switch between UID display and nick" + Environment.NewLine
+                            + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine
+                            + "Middle Mouse Button to open their profile in a separate window");
                 }
-                else if (_popupTime < DateTime.UtcNow && !_popupShown)
+
+                if (showProfile && !_popupShown)
                 {
                     _popupShown = true;
                     _mediator.Publish(new ProfilePopoutToggle(pair));
