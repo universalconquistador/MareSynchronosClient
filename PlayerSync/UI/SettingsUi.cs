@@ -13,7 +13,7 @@ using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI;
@@ -46,6 +46,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly PairDataApplicationManager _dataManager;
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ZoneSyncConfigService _zoneSyncConfigService;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly UiSharedService _uiShared;
@@ -92,6 +93,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         PairDataApplicationManager dataManager,
         ServerConfigurationManager serverConfigurationManager,
         PlayerPerformanceConfigService playerPerformanceConfigService,
+        PerformanceConfigurationManager performanceConfigurationManager,
         MareMediator mediator, PerformanceCollectorService performanceCollector,
         ZoneSyncConfigService zoneSyncConfigService,
         FileUploadManager fileTransferManager,
@@ -109,6 +111,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _dataManager = dataManager;
         _serverConfigurationManager = serverConfigurationManager;
         _playerPerformanceConfigService = playerPerformanceConfigService;
+        _performanceConfigurationManager = performanceConfigurationManager;
         _zoneSyncConfigService = zoneSyncConfigService;
         _performanceCollector = performanceCollector;
         _fileTransferManager = fileTransferManager;

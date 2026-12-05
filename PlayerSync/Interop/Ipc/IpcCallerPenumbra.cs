@@ -338,8 +338,11 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
             return;
         }
         string modKey = uid == null ? "MareChara_Files" : $"PS_{uid}_Files";
-        _penumbraRemoveTemporaryMod.Invoke(modKey, collId, 0);
-        var result = _penumbraAddTemporaryMod.Invoke(modKey, collId, modPaths, string.Empty, 0);
+        var result = _penumbraRemoveTemporaryMod.Invoke(modKey, collId, 0);
+        if (modPaths.Count > 0)
+        {
+            result = _penumbraAddTemporaryMod.Invoke(modKey, collId, modPaths, string.Empty, 0);
+        }
         logger.LogTrace("[{applicationId}] Setting temp files mod for {collId}, Success: {result}", applicationId, collId, result);
     }
 
@@ -357,8 +360,8 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
 
         string modKey = uid == null ? "MareChara_Meta" : $"PS_{uid}_Meta";
 
-        var retAdd = _penumbraAddTemporaryMod.Invoke(modKey, collId, [], manipulationData, 0);
-        logger.LogTrace("[{applicationId}] Setting temp meta mod for {collId}, Success: {ret}", applicationId, collId, retAdd);
+        var result = string.IsNullOrEmpty(manipulationData) ? _penumbraRemoveTemporaryMod.Invoke(modKey, collId, 0) : _penumbraAddTemporaryMod.Invoke(modKey, collId, [], manipulationData, 0);
+        logger.LogTrace("[{applicationId}] Setting temp meta mod for {collId}, Success: {ret}", applicationId, collId, result);
     }
 
     private void RedrawEvent(IntPtr objectAddress, int objectTableIndex)

@@ -7,7 +7,7 @@ using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Factories;
 using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 
@@ -50,6 +50,14 @@ public class Pair
     public bool IsPaired => IndividualPairStatus == IndividualPairStatus.Bidirectional || UserPair.Groups.Any();
     public bool IsZoneSyncOnlyPair => IndividualPairStatus != IndividualPairStatus.Bidirectional && UserPair.Groups.All(g => g.StartsWith(Constants.GroupZoneSyncPrefix));
     public bool IsPaused => UserPair.OwnPermissions.IsPaused();
+    public bool IsFilteredByThreshold => DataHandler?.IsFilteredByThreshold ?? false;
+    public bool IsFilteredByAdaptiveVisibility => DataHandler?.IsFilteredByAdaptiveVisibility ?? false;
+    public bool IsAppearanceFiltered => AppearanceFilterReasons != AppearanceFilterReason.None;
+    public AppearanceFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? AppearanceFilterReason.None;
+    public bool CanForceLoadAppearance => IsAppearanceFiltered && IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
+    public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
+    public bool IsVanillaAppearanceEnforced => DataHandler?.IsVanillaAppearanceEnforced == true;
+    internal long AdaptiveAppearanceBytes = -1;
     public bool IsVisible => CachedPlayer?.IsVisible ?? false;
     public bool CanApplyModdedData => HasCachedPlayer && HasDataHandler && IsVisible && IsModelReady && !HasDataApplicationTaskRunning &&
         DateTimeOffset.UtcNow - LastDataApplicationTime > TimeSpan.FromMilliseconds(250);
@@ -158,9 +166,9 @@ public class Pair
         return DataHandler?.GetPairPlayerChanges() ?? [];
     }
 
-    public CharacterData? GetCopyOfPairCharacterData()
+    public CharacterData? GetCopyOfPairCharacterData(bool includePending = false)
     {
-        return DataHandler?.GetCopyOfPairCharacterData();
+        return DataHandler?.GetCopyOfPairCharacterData(includePending: includePending);
     }
 
     public Task<Dictionary<ObjectKind, List<FileReplacementData>>?> TryGetMissingFileReplacementData()
@@ -192,7 +200,7 @@ public class Pair
         _ = DataHandler.HandleOptionalPluginDataAsync(data.AddonPlugin!.Value, data.CharaData);
     }
 
-    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false)
+    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false, bool filterAppearance = false, bool forceLoad = false)
     {
         if (CachedPlayer == null || DataHandler == null)
         {
@@ -201,7 +209,7 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, $"Cannot apply data for {PairUIDName}, no cached player exists!");
         }
 
-        return DataHandler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced);
+        return DataHandler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, filterAppearance, forceLoad);
     }
 
     public void ReapplyCachedData(bool forced = false)
@@ -212,7 +220,30 @@ public class Pair
         }
     }
 
-    public Task ApplyCachedDataAync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false)
+    public void ForceLoadAppearance()
+    {
+        if (!CanForceLoadAppearance)
+        {
+            return;
+        }
+
+        var filters = AppearanceFilterReasons;
+        if (filters.HasFlag(AppearanceFilterReason.Filtering) && !_configService.Current.UIDsToOverrideFilter.Contains(UserData.UID, StringComparer.OrdinalIgnoreCase))
+        {
+            _configService.Current.UIDsToOverrideFilter = [.. _configService.Current.UIDsToOverrideFilter, UserData.UID];
+            _configService.Save();
+        }
+
+        DataHandler?.AddPerformanceFilterOverrides(filters);
+        _mediator.Publish(new ReapplyCachedPairDataMessage(this, ForceLoadEvenIfFiltered: true));
+    }
+
+    public Task UnlockVanillaStateAsync(Guid applicationBase, CancellationToken cancellationToken)
+    {
+        return DataHandler?.RemoveVanillaAppearanceFilterAsync(applicationBase, cancellationToken) ?? Task.CompletedTask;
+    }
+
+    public Task ApplyCachedDataAync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false, bool filterAppearance = false, bool forceLoad = false)
     {
         if (CachedPlayer == null || DataHandler == null)
         {
@@ -221,7 +252,7 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Pair was in an invalid state during cached data application");
         }
 
-        return DataHandler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization);
+        return DataHandler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, filterAppearance, forceLoad);
     }
 
     public bool SetOnlinePlayerDto(OnlineUserIdentDto? dto = null)

@@ -13,7 +13,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace MareSynchronos.Services.ServerConfiguration;
+namespace MareSynchronos.Services.Configuration;
 
 public class ServerConfigurationManager
 {

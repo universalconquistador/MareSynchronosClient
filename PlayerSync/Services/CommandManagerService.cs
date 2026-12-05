@@ -4,7 +4,7 @@ using MareSynchronos.FileCache;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI;
 using MareSynchronos.WebAPI;
 using System.Collections.ObjectModel;
@@ -26,6 +26,7 @@ public sealed class CommandManagerService : IDisposable
     private readonly CacheMonitor _cacheMonitor;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly ZoneSyncConfigService _zoneSyncConfigService;
+    private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
 
     private readonly IChatGui _chat;
     private readonly IPluginLog _log;
@@ -44,6 +45,7 @@ public sealed class CommandManagerService : IDisposable
         MareMediator mediator,
         MareConfigService mareConfigService,
         ZoneSyncConfigService zoneSyncConfigService,
+        PlayerPerformanceConfigService playerPerformanceConfigService,
         IChatGui chat,
         IPluginLog log)
     {
@@ -55,6 +57,7 @@ public sealed class CommandManagerService : IDisposable
         _mediator = mediator;
         _mareConfigService = mareConfigService;
         _zoneSyncConfigService = zoneSyncConfigService;
+        _playerPerformanceConfigService = playerPerformanceConfigService;
         _chat = chat;
         _log = log;
 
@@ -116,6 +119,8 @@ public sealed class CommandManagerService : IDisposable
         $"\t {alias} broadcast on|off - Enables or disables the Syncshell Broadcast feature" + Environment.NewLine +
         $"\t {alias} zonesync - Toggles the ZoneSync feature" + Environment.NewLine +
         $"\t {alias} zonesync on|off - Enables or disables the ZoneSync feature" + Environment.NewLine +
+        $"\t {alias} apv - Toggles Adaptive Pair Visibility" + Environment.NewLine +
+        $"\t {alias} apv on|off - Enables or disables Adaptive Pair Visibility" + Environment.NewLine +
         $"\t {alias} settings - Opens the PlayerSync Settings window";
 
     // Build the help string for the secondary if both commands are available
@@ -298,6 +303,24 @@ public sealed class CommandManagerService : IDisposable
         }
 
 
+        else if (string.Equals(splitArgs[0], "apv", StringComparison.OrdinalIgnoreCase))
+        {
+            var config = _playerPerformanceConfigService.Current;
+            bool enabled = splitArgs.ElementAtOrDefault(1) switch
+            {
+                "on" => true,
+                "off" => false,
+                _ => !config.EnableAdaptivePairVisibility,
+            };
+            if (enabled != config.EnableAdaptivePairVisibility)
+            {
+                config.EnableAdaptivePairVisibility = enabled;
+                _playerPerformanceConfigService.Save();
+                _mediator.Publish(new AdaptiveVisibilityChangedMessage());
+            }
+
+            _chat.Print($"[PlayerSync] Adaptive Pair Visibility is {(enabled ? "on" : "off")}");
+        }
         else if (string.Equals(splitArgs[0], "settings", StringComparison.OrdinalIgnoreCase))
         {
             _mediator.Publish(new UiToggleMessage(typeof(SettingsUi)));

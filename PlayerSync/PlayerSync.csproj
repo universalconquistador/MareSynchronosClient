@@ -3,7 +3,7 @@
   <PropertyGroup>
     <Authors></Authors>
     <Company></Company>
-    <Version>1.15.6.4</Version>
+    <Version>1.15.6.5</Version>
     <Description></Description>
     <Copyright></Copyright>
     <PackageProjectUrl>https://github.com/MareSynchronos/client</PackageProjectUrl>
@@ -61,6 +61,7 @@
     <PackageReference Include="Stagehand.Api" Version="0.5.5" />
     <PackageReference Include="Stagehand.Definitions" Version="0.5.5" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.22.0" />
+    <PackageReference Include="Vortice.DXGI" Version="3.8.3" />
   </ItemGroup>
 
   <PropertyGroup>

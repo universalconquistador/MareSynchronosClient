@@ -8,7 +8,7 @@ using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Factories;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Utils;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
@@ -71,7 +71,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         Mediator.Subscribe<ZoneSwitchStartMessage>(this, (_) => _isZoning = true);
         Mediator.Subscribe<CutsceneEndMessage>(this, (_) => ReapplyPairData());
         Mediator.Subscribe<ChangeFilterMessage>(this, (_) => ReapplyPairData());
-        Mediator.Subscribe<UnpauseByReasonMessage>(this, (msg) => _ = UnpauseByReasonAsync(msg.Reason));
+        Mediator.Subscribe<UnpauseByReasonMessage>(this, (msg) => _ = UnpauseByReasonAsync(msg.Reason, msg.OtherReason));
 
         _directPairsInternal = DirectPairsLazy();
         _groupPairsInternal = GroupPairsLazy();
@@ -538,26 +538,36 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         }
     }
 
-    private async Task UnpauseByReasonAsync(PauseReason reason)
+    private async Task UnpauseByReasonAsync(PauseReason reason, PauseReason? additionalReason)
     {
-        var pairsToUnPause = _allClientPairs.Select(k => k.Value)
-            .Where(p => p.IsPaused && _serverConfigurationManager.GetPauseReasonForUid(p.UserData.UID) == reason)
-            .Select(p => p.UserData)
-            .ToList();
-
         var feature = reason switch
         {
             PauseReason.ThresholdHeight => "Auto height pausing",
-            _ => "Auto pausing"
+            _ => "Auto pausing/filtering"
         };
         Mediator.Publish(new NotificationMessage("Auto Unpause", $"{feature} disabled", NotificationType.Info));
 
-        foreach (var userData in pairsToUnPause)
+        foreach (var pair in _allClientPairs.Values)
         {
-            Logger.LogDebug("Automatically removing paused status for UID: {uid} (reason: {reason})", userData.UID, reason);
+            if (!pair.IsPaused)
+            {
+                continue;
+            }
+
+            var userData = pair.UserData;
+            var pauseReason = _serverConfigurationManager.GetPauseReasonForUid(userData.UID);
+            if (pauseReason != reason && pauseReason != additionalReason)
+            {
+                continue;
+            }
+
+            Logger.LogDebug("Automatically removing paused status for UID: {uid} (reason: {reason})", userData.UID, pauseReason);
+
             _serverConfigurationManager.RemovePauseReasonForUid(userData.UID);
             _serverConfigurationManager.RemovePendingPauseForUid(userData.UID);
+
             Mediator.Publish(new UnPauseMessage(userData, false));
+
             await Task.Delay(250).ConfigureAwait(false);
         }
     }
