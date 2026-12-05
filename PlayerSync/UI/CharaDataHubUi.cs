@@ -12,7 +12,7 @@ using MareSynchronos.Services;
 using MareSynchronos.Services.CharaData;
 using MareSynchronos.Services.CharaData.Models;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.Utils;
 using Microsoft.Extensions.Logging;

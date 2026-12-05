@@ -5,7 +5,7 @@ using MareSynchronos.Interop;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services.CharaData.Models;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using Microsoft.Extensions.Logging;
 using System.Numerics;
 

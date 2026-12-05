@@ -7,7 +7,7 @@ using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.PlayerData.Pairs;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.API.Data;
 using System.Numerics;
 

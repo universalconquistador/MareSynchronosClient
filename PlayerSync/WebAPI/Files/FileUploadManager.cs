@@ -5,7 +5,7 @@ using MareSynchronos.API.Routes;
 using MareSynchronos.FileCache;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI.Files.Models;

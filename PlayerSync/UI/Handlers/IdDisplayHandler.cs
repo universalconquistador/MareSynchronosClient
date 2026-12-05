@@ -6,7 +6,7 @@ using MareSynchronos.API.Dto.Group;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI;
 
 namespace MareSynchronos.UI.Handlers;
@@ -99,7 +99,8 @@ public class IdDisplayHandler
         {
             ImGui.AlignTextToFramePadding();
 
-            bool isAppearanceFiltered = pair.IsFilteredByThreshold;
+            var filterReasons = pair.AppearanceFilterReasons;
+            bool isAppearanceFiltered = filterReasons != AppearanceFilterReason.None;
             var (usePairColor, pairColor) = isAppearanceFiltered ? (true, ImGui.GetColorU32(ImGuiCol.TextDisabled)) : _uiSharedService.GetPairNameColorForUiList(pair);
 
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
@@ -121,7 +122,7 @@ public class IdDisplayHandler
                 if (isAppearanceFiltered || !showProfile)
                 {
                     ImGui.SetTooltip(isAppearanceFiltered
-                        ? "Appearance is being filtered"
+                        ? $"Appearance is being filtered ({filterReasons})"
                         : "Left click to switch between UID display and nick" + Environment.NewLine
                             + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine
                             + "Middle Mouse Button to open their profile in a separate window");
