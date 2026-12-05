@@ -50,7 +50,6 @@ public record PenumbraInitializedMessage : MessageBase;
 public record PenumbraDisposedMessage : MessageBase;
 public record PenumbraRedrawMessage(IntPtr Address, int ObjTblIdx, bool WasRequested) : SameThreadMessage;
 public record GlamourerChangedMessage(ObjectKind? ObjectKind) : MessageBase;
-public record PlayerDrawEndMessage(string PlayerName) : MessageBase;
 public record HeelsOffsetMessage : MessageBase;
 public record PenumbraResourceLoadMessage(IntPtr GameObject, string GamePath, string FilePath) : SameThreadMessage;
 public record PenumbraSoundResourceLoadMessage(ulong ContentId, string FilePath) : SameThreadMessage;
@@ -69,7 +68,8 @@ public record HaltScanMessage(string Source) : MessageBase;
 public record ResumeScanMessage(string Source) : MessageBase;
 public record NotificationMessage
     (string Title, string Message, NotificationType Type, TimeSpan? TimeShownOnScreen = null, string? UpdatedStageFilename = null, string? UpdatedStageId = null) : MessageBase;
-public record ReapplyCachedPairDataMessage(Pair Pair, bool Force = true, bool RestoreThresholdFilter = false) : MessageBase;
+public record AdaptiveVisibilityChangedMessage : MessageBase;
+public record ReapplyCachedPairDataMessage(Pair Pair, bool ForceApplyMods = true, bool DoAppearanceChecking = false, bool ForceLoadEvenIfFiltered = false) : MessageBase;
 public record CreateCacheForObjectMessage(GameObjectHandler ObjectToCreateFor) : SameThreadMessage;
 public record CreateCacheForEverythingMessage() : MessageBase;
 public record ClearCacheForObjectMessage(GameObjectHandler ObjectToCreateFor) : SameThreadMessage;

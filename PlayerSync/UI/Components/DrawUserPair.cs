@@ -14,7 +14,7 @@ using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Models;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.Handlers;
 using MareSynchronos.WebAPI;
 
@@ -134,6 +134,14 @@ public class DrawUserPair
             }
             UiSharedService.AttachToolTip("Opens the profile for this user in a new window");
         }
+        if (_stageConfigService.Current.EnableStageFeatures)
+        {
+            if (_uiSharedService.IconTextButton(FontAwesomeIcon.MapMarkedAlt, "Find Stages", _menuWidth, true))
+            {
+                _mediator.Publish(new ShowStagesForUserMessage(_pair.UserPair.User.UID));
+            }
+            UiSharedService.AttachToolTip("Opens the stage search window to find this user's visible stages");
+        }
         if (_pair.IsVisible)
         {
             if (_uiSharedService.IconTextButton(FontAwesomeIcon.Sync, "Reload last data", _menuWidth, true))
@@ -143,19 +151,20 @@ public class DrawUserPair
             }
             UiSharedService.AttachToolTip("This reapplies the last received character data to this character");
         }
-        if (_stageConfigService.Current.EnableStageFeatures)
-        {
-            if (_uiSharedService.IconTextButton(FontAwesomeIcon.MapMarkedAlt, "Find Stages", _menuWidth, true))
-            {
-                _mediator.Publish(new ShowStagesForUserMessage(_pair.UserPair.User.UID));
-            }
-            UiSharedService.AttachToolTip("Opens the stage search window to find this user's visible stages");
-        }
 
         if (_uiSharedService.IconTextButton(FontAwesomeIcon.PlayCircle, "Cycle pause state", _menuWidth, true))
         {
             _ = _apiController.CyclePauseAsync(_pair.UserData);
             ImGui.CloseCurrentPopup();
+        }
+        if (_pair.CanForceLoadAppearance)
+        {
+            if (_uiSharedService.IconTextButton(FontAwesomeIcon.Download, "Force load", _menuWidth, true))
+            {
+                _pair.ForceLoadAppearance();
+                ImGui.CloseCurrentPopup();
+            }
+            UiSharedService.AttachToolTip("Loads this pair's appearance and adds the applicable filter overrides");
         }
         ImGui.Separator();
 

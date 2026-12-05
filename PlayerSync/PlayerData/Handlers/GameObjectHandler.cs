@@ -28,6 +28,7 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
     private int _disposed;
     private ushort _objectIndex = ushort.MaxValue;
     private bool _gameObjectPresent;
+    private bool _skipNextDraw;
     private volatile bool _isRedrawing;
     private long _redrawTimeStart = -1;
 
@@ -115,6 +116,7 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
     // do not use this
     public IntPtr Address { get; private set; } = IntPtr.Zero;
     public ulong ContentId { get; }
+    public event Action<ushort>? DrawCompleted;
     public DrawCondition CurrentDrawCondition { get; set; } = DrawCondition.None;
     public bool ModelReady
     {
@@ -172,6 +174,7 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
     {
         Address = IntPtr.Zero;
         _gameObjectPresent = false;
+        _skipNextDraw = false;
         _objectIndex = ushort.MaxValue;
         ModelReady = false;
         PlayerCharacterId = 0;
@@ -248,7 +251,7 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
         return _getAddress();
     }
 
-    private unsafe void CheckAndUpdateObject(CharacterDrawState drawState, nint address)
+    private unsafe bool CheckAndUpdateObject(CharacterDrawState drawState, nint address)
     {
         bool hadGameObject = _gameObjectPresent;
         bool haveGameObject = address != nint.Zero && drawState.State == DrawState.Ready && ModelReady;
@@ -267,14 +270,14 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
                 Mediator.Publish(new ClearCacheForObjectMessage(this));
             }
 
-            return;
+            return false;
         }
 
         if (_haltProcessing)
         {
             _gameObjectPresent = false;
 
-            return;
+            return false;
         }
 
         _gameObjectPresent = true;
@@ -312,7 +315,7 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
         }
         if (equipDiff && !_isOwnedObject)
         {
-            return;
+            return changedObject;
         }
         bool customizeDiff;
         if (((DrawObject*)drawObjectAddress)->Object.GetObjectType() == ObjectType.CharacterBase
@@ -328,6 +331,8 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
         {
             Mediator.Publish(new CreateCacheForObjectMessage(this));
         }
+
+        return changedObject;
     }
 
     private unsafe bool CompareAndUpdateCustomizeData(Span<byte> customizeData)
@@ -423,7 +428,24 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
             {
                 address = nint.Zero;
             }
-            CheckAndUpdateObject(drawState, address);
+            if (CheckAndUpdateObject(drawState, address))
+            {
+                if (_skipNextDraw)
+                {
+                    _skipNextDraw = false;
+                }
+                else if (DrawCompleted is Action<ushort> drawCompleted)
+                {
+                    drawCompleted(_objectIndex);
+
+                    // refreshing the appearance can start another draw for the same character
+                    if (!_gameObjectPresent || _dalamudUtil.GetCharacterDrawStateFromFramework(address).State != DrawState.Ready)
+                    {
+                        _gameObjectPresent = false;
+                        _skipNextDraw = true;
+                    }
+                }
+            }
         }
         catch (Exception ex)
         {

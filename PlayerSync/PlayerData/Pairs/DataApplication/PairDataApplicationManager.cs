@@ -6,7 +6,7 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Utils;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
@@ -14,11 +14,14 @@ using System.Diagnostics;
 
 namespace MareSynchronos.PlayerData.Pairs;
 
-public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBase
+public sealed partial class PairDataApplicationManager : DisposableMediatorSubscriberBase
 {
     private sealed record CharacterDataApplication(OnlineUserCharaDataDto Dto, long DataApplicationSequence);
 
     private readonly MareConfigService _configurationService;
+    private readonly PlayerPerformanceConfigService _performanceConfig;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
+    private readonly PlayerPerformanceService _playerPerformanceService;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly PairManager _pairManager;
     private readonly DalamudUtilService _dalamudUtilService;
@@ -30,7 +33,7 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
     private readonly object _deferredApplicationLock = new();
     private readonly ConcurrentDictionary<Pair, CharacterDataApplication> _deferredPairDataApplications = [];
     private readonly HashSet<Pair> _runningApplyDataTasks = [];
-    private readonly HashSet<Pair> _pendingThresholdRestores = [];
+    private readonly Dictionary<Pair, (bool Force, bool Filter, bool ForceLoad)> _pendingAppearanceReapplies = [];
 
     private CancellationTokenSource? _deferredApplicationCts;
     private CancellationTokenSource? _dataApplicationManagerCts;
@@ -45,25 +48,30 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
     private bool _isPlayerIdle = false;
 
     public PairDataApplicationManager(ILogger<PairDataApplicationManager> logger, DalamudUtilService dalamudUtilService, IpcManager ipcManager,
-                MareConfigService configurationService, ServerConfigurationManager serverConfigurationManager, MareMediator mediator, PairManager pairManager)
+                MareConfigService configurationService, ServerConfigurationManager serverConfigurationManager, MareMediator mediator, PairManager pairManager,
+                PlayerPerformanceConfigService performanceConfig, PerformanceConfigurationManager performanceConfigurationManager, PlayerPerformanceService playerPerformanceService)
         : base(logger, mediator)
     {
         _configurationService = configurationService;
+        _performanceConfig = performanceConfig;
+        _performanceConfigurationManager = performanceConfigurationManager;
+        _playerPerformanceService = playerPerformanceService;
         _serverConfigurationManager = serverConfigurationManager;
         _dalamudUtilService = dalamudUtilService;
         _ipcManager = ipcManager;
         _pairManager = pairManager;
         _maxConcurrentApplyData = _configurationService.Current.MaxConcurrentApplications < 1 ? 1 : _configurationService.Current.MaxConcurrentApplications;
 
+        Mediator.Subscribe<AdaptiveVisibilityChangedMessage>(this, _ => RefreshAdaptiveVisibility());
         Mediator.Subscribe<ReapplyCachedPairDataMessage>(this, (msg) =>
         {
-            if (msg.RestoreThresholdFilter)
+            if (msg.ForceLoadEvenIfFiltered || msg.DoAppearanceChecking || IsAdaptiveVisibilityEnabled)
             {
-                QueueThresholdRestore(msg.Pair);
+                QueueAppearanceReapply(msg.Pair, msg.ForceApplyMods, forceLoad: msg.ForceLoadEvenIfFiltered);
             }
             else
             {
-                _ = ReapplyCachedPairData(msg.Pair, msg.Force);
+                _ = ReapplyCachedPairData(msg.Pair, msg.ForceApplyMods);
             }
         });
         Mediator.Subscribe<DisconnectedMessage>(this, (_) =>
@@ -76,7 +84,7 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
         {
             _isZoning = true;
             _dataApplicationPipelineTopLevelCts = _dataApplicationPipelineTopLevelCts.CancelRecreate();
-            ClearDataApplicationQueues(clearThresholdRestores: false);
+            ClearDataApplicationQueues(clearAppearanceReapplies: false);
         });
         Mediator.Subscribe<DalamudLogoutMessage>(this, (_) =>
         {
@@ -94,7 +102,8 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
             _deferredPairDataApplications.TryRemove(msg.Pair, out _);
             lock (_applyDataLock)
             {
-                _pendingThresholdRestores.Remove(msg.Pair);
+                _pendingAppearanceReapplies.Remove(msg.Pair);
+                _loadedPairs.Remove(msg.Pair);
             }
         });
         Mediator.Subscribe<ConnectedMessage>(this, (_) => _isConnected = true);
@@ -192,16 +201,24 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
         }
     }
 
-    private void ClearDataApplicationQueues(bool clearThresholdRestores = true)
+    private void ClearDataApplicationQueues(bool clearAppearanceReapplies = true)
     {
+        ResetAdaptiveVisibility();
         lock (_applyDataLock)
         {
             _applyDataQueue.Clear();
             _applyQueuedDataQueue.Clear();
             _runningApplyDataTasks.Clear();
-            if (clearThresholdRestores)
+            if (clearAppearanceReapplies)
             {
-                _pendingThresholdRestores.Clear();
+                _pendingAppearanceReapplies.Clear();
+            }
+            else
+            {
+                foreach (var pair in _pendingAppearanceReapplies.Where(entry => entry.Value.Filter).Select(entry => entry.Key).ToArray())
+                {
+                    _pendingAppearanceReapplies.Remove(pair);
+                }
             }
         }
 
@@ -282,6 +299,7 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
                 stopwatch.Stop();
                 if (started)
                 {
+                    AdaptiveAppearanceApplicationEnd(pair);
                     pair.EndDataApplication(applicationBase);
                 }
 
@@ -295,26 +313,28 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
         }
     }
 
-    private void QueueThresholdRestore(Pair pair)
+    private void QueueAppearanceReapply(Pair pair, bool force = false, bool filterAppearance = false, bool forceLoad = false)
     {
         lock (_applyDataLock)
         {
-            if (pair.IsFilteredByThreshold)
+            if (_isConnected && pair.IsOnline && (pair.HasCachedData || forceLoad))
             {
-                _pendingThresholdRestores.Add(pair);
+                var pending = _pendingAppearanceReapplies.GetValueOrDefault(pair);
+                _pendingAppearanceReapplies[pair] = (force || forceLoad || pending.Force, filterAppearance || pending.Filter, forceLoad || pending.ForceLoad);
             }
         }
     }
 
-    private void QueueOrRequeueDeferredData(Pair pair, CharacterDataApplication? incomingQueuedData)
+    private void QueueOrRequeueDeferredData(Pair pair, CharacterDataApplication? incomingQueuedData, bool force = false, bool filterAppearance = false, bool forceLoad = false)
     {
+        if (incomingQueuedData == null || filterAppearance || forceLoad)
+        {
+            QueueAppearanceReapply(pair, force, filterAppearance, forceLoad);
+        }
         if (incomingQueuedData == null)
         {
-            QueueThresholdRestore(pair);
-
             return;
         }
-
         lock (_deferredApplicationLock)
         {
             // handle requeue of data when data application is in progress
@@ -450,6 +470,15 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
             {
                 while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
                 {
+                    try
+                    {
+                        await UpdateAdaptiveVisibilityAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Logger.LogWarning(ex, "[ADAPTIVE] Could not update pair visibility or device statistics!");
+                    }
+
                     if (!_isConnected || _isZoning)
                     {
                         await Task.Delay(150, cancellationToken).ConfigureAwait(false);
@@ -457,64 +486,9 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
                         continue;
                     }
 
-                    List<(Pair, CharacterDataApplication?)> dataToApply = [];
-
-                    lock (_applyDataLock)
+                    foreach (var (pair, queuedData, force, filter, forceLoad) in GetAvailableAndReadyDataApplications())
                     {
-                        while (_applyDataQueue.Count > 0 && (_maxConcurrentApplyData == 0 || _runningApplyDataTasks.Count < _maxConcurrentApplyData))
-                        {
-                            // find the next pair in the queu that is not already running
-                            var index = _applyDataQueue.FindIndex(pair => !_runningApplyDataTasks.Contains(pair));
-
-                            if (index < 0)
-                            {
-                                break;
-                            }
-
-                            var pair = _applyDataQueue[index];
-                            _applyDataQueue.RemoveAt(index);
-
-                            if (!_applyQueuedDataQueue.Remove(pair, out var queuedData))
-                            {
-                                continue;
-                            }
-
-                            _runningApplyDataTasks.Add(pair);
-                            dataToApply.Add((pair, queuedData));
-                        }
-
-                        if (_pendingThresholdRestores.Count > 0 && !DeferringDataApplications)
-                        {
-                            foreach (var pair in _pendingThresholdRestores.ToArray())
-                            {
-                                if (!pair.IsFilteredByThreshold)
-                                {
-                                    _pendingThresholdRestores.Remove(pair);
-
-                                    continue;
-                                }
-
-                                if (_maxConcurrentApplyData != 0 && _runningApplyDataTasks.Count >= _maxConcurrentApplyData)
-                                {
-                                    break;
-                                }
-
-                                if (pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused() || !pair.CanApplyModdedData 
-                                    || _deferredPairDataApplications.ContainsKey(pair) || !_runningApplyDataTasks.Add(pair))
-                                {
-                                    continue;
-                                }
-
-                                _pendingThresholdRestores.Remove(pair);
-                                dataToApply.Add((pair, null));
-                            }
-                        }
-                    }
-
-                    foreach (var pairToDto in dataToApply)
-                    {
-                        // each task will remove its pair in the finally clause
-                        _ = ApplyPairDataAsync(pairToDto.Item1, pairToDto.Item2);
+                        _ = ApplyPairDataAsync(pair, queuedData, force, filter, forceLoad);
                     }
                 }
             }
@@ -525,8 +499,67 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
         }
     }
 
+    private List<(Pair Pair, CharacterDataApplication? Data, bool Force, bool Filter, bool ForceLoad)> GetAvailableAndReadyDataApplications()
+    {
+        List<(Pair, CharacterDataApplication?, bool, bool, bool)> applications = [];
+        lock (_applyDataLock)
+        {
+            bool adaptive = IsAdaptiveVisibilityEnabled;
+            bool deferring = DeferringDataApplications || _dalamudUtilService.IsSyncPausedByDuty || _dalamudUtilService.IsSyncPausedByPvP;
+            foreach (var pair in _pendingAppearanceReapplies.Where(entry => !entry.Key.IsOnline || (!entry.Key.HasCachedData && !entry.Value.ForceLoad)).Select(entry => entry.Key).ToArray())
+            {
+                _pendingAppearanceReapplies.Remove(pair);
+            }
+
+            if (_runningApplyDataTasks.Count >= _maxConcurrentApplyData)
+            {
+
+                return applications;
+            }
+
+            var ready = _applyDataQueue.Concat(_pendingAppearanceReapplies.Keys).Distinct().Where(pair => !_runningApplyDataTasks.Contains(pair) 
+                && ((!adaptive && _applyQueuedDataQueue.ContainsKey(pair)) 
+                || (!deferring && pair.IsOnline && !pair.IsPaused 
+                && !pair.UserPair.OtherPermissions.IsPaused() 
+                && pair.CanApplyModdedData 
+                && !_deferredPairDataApplications.ContainsKey(pair))));
+            if (adaptive)
+            {
+                ready = ready.OrderByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).ForceLoad)
+                    .ThenByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).Filter).ThenBy(GetAdaptivePriority);
+            }
+
+            foreach (var pair in ready.ToArray())
+            {
+                if (_runningApplyDataTasks.Count >= _maxConcurrentApplyData)
+                {
+                    break;
+                }
+
+                bool hasDto = _applyQueuedDataQueue.TryGetValue(pair, out var data);
+                var (force, filter, forceLoad) = _pendingAppearanceReapplies.GetValueOrDefault(pair);
+                if (!hasDto && !pair.HasCachedData)
+                {
+                    continue;
+                }
+                if (adaptive && !hasDto && !force && !filter && pair.IsFilteredByAdaptiveVisibility && !BypassAdaptiveFiltering(pair) && !CanLoadAdaptiveAppearance(pair, checkEstimatedBytes: true))
+                {
+                    continue;
+                }
+
+                _applyQueuedDataQueue.Remove(pair);
+                _applyDataQueue.Remove(pair);
+                _pendingAppearanceReapplies.Remove(pair);
+                _runningApplyDataTasks.Add(pair);
+                applications.Add((pair, data, force, filter, forceLoad));
+            }
+        }
+
+        return applications;
+    }
+
     // This handles running and awaiting the data application pipeline
-    private async Task ApplyPairDataAsync(Pair pair, CharacterDataApplication? queuedData)
+    private async Task ApplyPairDataAsync(Pair pair, CharacterDataApplication? queuedData, bool force, bool filterAppearance, bool forceLoad)
     {
         Stopwatch? stopwatch = null;
         bool hadErrors = false;
@@ -535,16 +568,17 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
 
         try
         {
-            _dataApplicationPipelineTopLevelCts!.Token.ThrowIfCancellationRequested();
+            var cancellationToken = _dataApplicationPipelineTopLevelCts!.Token;
+            cancellationToken.ThrowIfCancellationRequested();
 
-            if (queuedData == null && !pair.IsFilteredByThreshold)
+            if (queuedData == null && (!pair.IsOnline || !pair.HasCachedData))
             {
                 return;
             }
 
-            if (!pair.CanApplyModdedData || DeferringDataApplications || (queuedData == null && (_isZoning || pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused())))
+            if (!pair.CanApplyModdedData || DeferringDataApplications || ((queuedData == null || forceLoad) && (_isZoning || pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused())))
             {
-                QueueOrRequeueDeferredData(pair, queuedData);
+                QueueOrRequeueDeferredData(pair, queuedData, force, filterAppearance, forceLoad);
 
                 return;
             }
@@ -561,21 +595,37 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
             Logger.LogDebug("[BASE-{appBase}] Starting queued data application for {pair}", applicationBase, pair.PairUIDName);
             // The entire pipeline chains a Task so we know when it's finished (or fails)
             // If a pair is no longer valid by the time it gets through the queue, the pipeline will throw and requeue the data application
+            if (forceLoad)
+            {
+                await pair.UnlockVanillaStateAsync(applicationBase, cancellationToken).ConfigureAwait(false);
+            }
+
+            bool filtered = await FilterAdaptiveAppearanceAsync(pair, queuedData?.Dto.CharaData, force, filterAppearance, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (forceLoad && filtered)
+            {
+                if (_isConnected && !_isZoning && pair.IsVisible && _performanceConfigurationManager.AddVisibilityOverride(pair.UserData.UID))
+                {
+                    RefreshAdaptiveVisibility();
+                }
+
+                filtered = false;
+            }
             if (queuedData == null)
             {
-                await pair.ApplyCachedDataAync(applicationBase, _dataApplicationPipelineTopLevelCts!.Token).ConfigureAwait(false);
+                await pair.ApplyCachedDataAync(applicationBase, cancellationToken, force, filtered, forceLoad).ConfigureAwait(false);
             }
             else
             {
-                await pair.ApplyDataAsync(applicationBase, queuedData.Dto, queuedData.DataApplicationSequence, _dataApplicationPipelineTopLevelCts!.Token).ConfigureAwait(false);
+                await pair.ApplyDataAsync(applicationBase, queuedData.Dto, queuedData.DataApplicationSequence, cancellationToken, force, filtered, forceLoad).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
         {
             hadErrors = true;
-            if (queuedData == null && _isConnected)
+            if ((queuedData == null || forceLoad) && _isConnected)
             {
-                QueueThresholdRestore(pair);
+                QueueAppearanceReapply(pair, force, filterAppearance, forceLoad);
             }
 
             Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Cancelled, pair.PlayerName,
@@ -598,7 +648,7 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
                     pair.UserData, nameof(ApplyPairDataAsync), EventSeverity.Error, $"Requeueing failed data application for {pair.PairUIDName}, {ex.Reason}")));
 
                 Logger.LogDebug("[BASE-{appBase}] Requeueing failed data application for {pair} due to {reason}", applicationBase, pair.PairUIDName, ex.Reason);
-                QueueOrRequeueDeferredData(pair, queuedData);
+                QueueOrRequeueDeferredData(pair, queuedData, force, filterAppearance, forceLoad);
             }
         }
         catch (Exception ex)
@@ -614,6 +664,7 @@ public sealed class PairDataApplicationManager : DisposableMediatorSubscriberBas
         {
             if (hasStarted)
             {
+                AdaptiveAppearanceApplicationEnd(pair);
                 pair.EndDataApplication(applicationBase); // release the gate
                 stopwatch?.Stop();
                 if (hadErrors)

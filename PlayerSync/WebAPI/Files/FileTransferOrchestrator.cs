@@ -1,4 +1,6 @@
 ﻿using MareSynchronos.API.Data;
+using MareSynchronos.API.Dto.Files;
+using MareSynchronos.API.Routes;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.WebAPI.Files.Models;
@@ -7,7 +9,6 @@ using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Reflection;
 
 namespace MareSynchronos.WebAPI.Files;
 
@@ -192,6 +193,33 @@ public class FileTransferOrchestrator : DisposableMediatorSubscriberBase
         }
 
         return result.Task;
+    }
+
+    public async Task<List<DownloadFileDto>> FilesGetSizes(List<string> hashes, int storeId, CancellationToken ct)
+    {
+        int maxRetries = 3;
+        int staggerSeconds = 4;
+        int delayBySeconds = 1;
+        var cdnUri = FilesCdnUri ?? throw new InvalidOperationException("FileTransferManager is not initialized");
+        var requestUri = MareFiles.ServerFilesGetSizesFullPath(cdnUri, TimeZoneUtcOffsetMinutes, storeId);
+
+        for (var retry = 0; ; retry++)
+        {
+            try
+            {
+                using var response = await SendRequestAsync(HttpMethod.Get, requestUri, hashes, ct).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+
+                return await response.Content.ReadFromJsonAsync<List<DownloadFileDto>>(cancellationToken: ct).ConfigureAwait(false) ?? [];
+            }
+            // catch 3 times then let it explode
+            catch (HttpRequestException ex) when (retry < maxRetries && ex.StatusCode is null && !ct.IsCancellationRequested)
+            {
+                Logger.LogDebug("Retrying {method} {retry}/{maxRetries}", nameof(FilesGetSizes), retry + 1, maxRetries);
+                await Task.Delay(TimeSpan.FromSeconds(delayBySeconds), ct).ConfigureAwait(false);
+                delayBySeconds += staggerSeconds;
+            }
+        }
     }
 
     public async Task<HttpResponseMessage> SendRequestAsync(HttpMethod method, Uri uri,

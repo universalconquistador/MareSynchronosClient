@@ -10,6 +10,7 @@ using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Factories;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.Services;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Utils;
@@ -35,7 +36,12 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         public required long Sequence;
         public bool ForceApplyCustomization = false;
         public bool FilterInsteadOfPausing;
+        public bool ForceLoad;
         public bool FilteredByThreshold;
+        public bool FilteredByAdaptiveVisibility;
+        public AppearanceFilterReason FilterReasons => (FilteredByAdaptiveVisibility ? AppearanceFilterReason.APV : AppearanceFilterReason.None)
+            | (FilteredByThreshold ? AppearanceFilterReason.Threshold : AppearanceFilterReason.None);
+        public bool IsAppearanceFiltered => FilterReasons != AppearanceFilterReason.None;
         public Dictionary<ObjectKind, HashSet<PlayerChanges>> CharacterDataToUpdate = [];
         public bool UpdateManip => CharacterDataToUpdate.Values.Any(v => v.Any(p => p == PlayerChanges.ModManip));
         public bool UpdateModdedPaths => CharacterDataToUpdate.Values.Any(v => v.Any(p => p == PlayerChanges.ModFiles));
@@ -63,6 +69,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     private readonly PlayerPerformanceService _playerPerformanceService;
     private readonly PluginWarningNotificationService _pluginWarningNotificationManager;
     private readonly PlayerPerformanceConfigService _performanceConfig;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly MareConfigService _configService;
     private readonly ZoneSyncConfigService _zoneSyncConfig;
     private readonly IHostApplicationLifetime _lifetime;
@@ -86,15 +93,16 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     private CancellationTokenSource? _dataApplicationCancellationTokenSource = new();
     private bool _forceApplyMods = false;
     private int _redrawOnNextApplication;
-    private int _isRedrawVanillaRunning = 0;
-    private bool _isVanillaEnforced;
-    private volatile bool _filteredByThreshold;
-    private bool _isLocked = false;
+    private volatile bool _keepVanillaAppearance;
     private long _currentVersion = -1;
     private long _pendingVersion = -1;
     private bool _isPairValid = false;
     private Guid? _runningApplicationId = null;
     private bool _initialized;
+    private volatile bool _isVanillaEnforced;
+    private volatile AppearanceFilterReason _appliedAppearanceFilters;
+    private volatile AppearanceFilterReason _applyingAppearanceFilters;
+    private volatile bool _hasAppliedUnfilteredAppearance;
 
     public PairDataApplicationHandler(ILogger<PairDataApplicationHandler> logger, Pair pair,
         GameObjectHandlerFactory gameObjectHandlerFactory,
@@ -106,6 +114,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         ICompressedAlternateManager compressedAlternateManager,
         MareConfigService configService,
         PlayerPerformanceConfigService performanceConfig,
+        PerformanceConfigurationManager performanceConfigurationManager,
         ZoneSyncConfigService zoneSyncConfig,
         IDataManager dataManager
         ) : base(logger, mediator)
@@ -121,10 +130,12 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         _playerPerformanceService = playerPerformanceService;
         _compressedAlternateManager = compressedAlternateManager;
         _performanceConfig = performanceConfig;
+        _performanceConfigurationManager = performanceConfigurationManager;
         _dataManager = dataManager;
         _configService = configService;
         _zoneSyncConfig = zoneSyncConfig;
         _isVanillaEnforced = IsVanillaEnforced();
+        _keepVanillaAppearance = _isVanillaEnforced;
 
         Mediator.Subscribe<PenumbraInitializedMessage>(this, (_) =>
         {
@@ -149,14 +160,6 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             {
                 Logger.LogTrace("Removing deferred pair data for {uid} after IDLE has become ACTIVE.", Pair.UserData.UID);
                 SetPairCharacterData(null);
-            }
-        });
-
-        Mediator.Subscribe<PlayerDrawEndMessage>(this, (msg) =>
-        {
-            if (msg.PlayerName == Pair.PlayerName && _isVanillaEnforced)
-            {
-                CheckForVanillaLoadingOfPair();
             }
         });
 
@@ -189,7 +192,13 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     public ConcurrentDictionary<string, string> MissingFiles { get; private set; } = new ConcurrentDictionary<string, string>();
     public long LastAppliedDataBytes { get; private set; }
     public long PendingDataSequenceNumber => Volatile.Read(ref _pendingVersion);
-    internal bool IsFilteredByThreshold => _filteredByThreshold;
+    public bool IsFilteredByThreshold => _appliedAppearanceFilters.HasFlag(AppearanceFilterReason.Threshold);
+    public bool IsFilteredByAdaptiveVisibility => _appliedAppearanceFilters.HasFlag(AppearanceFilterReason.APV);
+    public bool IsVanillaAppearanceEnforced => _isVanillaEnforced;
+    private bool IsAppearanceFiltered => _appliedAppearanceFilters != AppearanceFilterReason.None;
+    public AppearanceFilterReason AppearanceFilterReasons => _applyingAppearanceFilters | _appliedAppearanceFilters
+        | (_isVanillaEnforced ? AppearanceFilterReason.Filtering : AppearanceFilterReason.None);
+    public bool HasAppliedUnfilteredAppearance => _hasAppliedUnfilteredAppearance && !_isVanillaEnforced;
     public DateTimeOffset? LastDataApplicationTime { get; private set; } = DateTimeOffset.MinValue;
     private Pair Pair { get; set; }
     private string PlayerName => Pair.PlayerName ?? string.Empty;
@@ -205,6 +214,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         _charaHandler = charaHandler;
         await _dalamudUtil.RunOnFrameworkThread(() =>
         {
+            charaHandler.DrawCompleted += OnCharacterDrawCompleted;
             _penumbraCollection ??= _ipcManager.Penumbra.CreateTemporaryCollectionOnFramework(Logger, Pair.UserData.UID);
             var visibility = _dalamudUtil.GetFrameworkCharacterVisibilityByContentId(Pair.ContendId);
             if (visibility?.Ready == true)
@@ -212,6 +222,10 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                 _dalamudUtil.TryActOnFramework(Pair.ContendId, (chara, _) =>
                 {
                     _ipcManager.Penumbra.AssignTemporaryCollection(Logger, _penumbraCollection.Value, chara.ObjectIndex);
+                    if (charaHandler.ModelReady)
+                    {
+                        OnCharacterDrawCompleted(chara.ObjectIndex);
+                    }
                 }, out _);
             }
         }).ConfigureAwait(false);
@@ -318,7 +332,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             {
                 Logger.LogDebug("Pair {pair} has cached data {data}", Pair.PairUIDName, HasCachedData);
                 // this is OK because it is not a SameThreadMessage
-                Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, Force: true));
+                Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, ForceApplyMods: true));
             }
         }
     }
@@ -388,6 +402,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             }
 
             Logger.LogTrace("Start for data application Id: {id} Overwrite: {overwrite}", appId, overwriteRunningApplication);
+            _applyingAppearanceFilters = AppearanceFilterReason.None;
             _runningApplicationId = appId;
 
             return true;
@@ -401,6 +416,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             if (_runningApplicationId == appId)
             {
                 Logger.LogTrace("End for data application {id}", appId);
+                _applyingAppearanceFilters = AppearanceFilterReason.None;
                 _runningApplicationId = null;
             }
             else
@@ -436,16 +452,16 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }
     }
 
-    public CharacterData? GetCopyOfPairCharacterData(bool appliedOnly = false)
+    public CharacterData? GetCopyOfPairCharacterData(bool appliedOnly = false, bool includePending = false)
     {
         lock (_cachedDataLock)
         {
-            if (appliedOnly && _filteredByThreshold && _cachedData != null)
+            if (appliedOnly && (IsAppearanceFiltered || (_keepVanillaAppearance && !_isVanillaEnforced)) && _cachedData != null)
             {
                 return WithoutAppearanceMods(_cachedData);
             }
 
-            return _cachedData?.DeepClone();
+            return (_cachedData ?? (includePending ? _pendingData : null))?.DeepClone();
         }
     }
 
@@ -506,7 +522,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                             return;
                         }
                         UpdateCachedAddonData(plugin, charaData);
-                        if (isCharacterInvalid || _filteredByThreshold)
+                        if (isCharacterInvalid || IsAppearanceFiltered)
                         {
                             return;
                         }
@@ -575,7 +591,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }).ConfigureAwait(false);
     }
 
-    public async Task ApplyCharacterDataAsync(Guid applicationBase, CharacterData characterData, long sequence, CancellationToken topLevelToken, bool forceApplyCustomization = false)
+    public async Task ApplyCharacterDataAsync(Guid applicationBase, CharacterData characterData, long sequence, CancellationToken topLevelToken, bool forceApplyCustomization = false, bool filterAppearance = false, bool forceLoad = false)
     {
         if (characterData == null)
         {
@@ -605,14 +621,19 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             CharacterData = characterData,
             Sequence = sequence,
             ForceApplyCustomization = forceApplyCustomization,
+            ForceLoad = forceLoad,
             FilterInsteadOfPausing = !_isVanillaEnforced && performanceConfig.AutoPausePlayersExceedingThresholds && performanceConfig.FilterPairDataExceedingThresholds
         };
 
         var appliedData = GetCopyOfPairCharacterData(appliedOnly: true);
         await ValidatePairDataApplicationReadiness(dataApplication, appliedData, linkedToken).ConfigureAwait(false);
 
-        if (!dataApplication.FilterInsteadOfPausing && !_filteredByThreshold && dataApplication.CharacterDataToUpdate.Count == 1
-            && dataApplication.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var playerChanges) && playerChanges.Count == 1)
+        dataApplication.FilteredByAdaptiveVisibility = filterAppearance && _performanceConfigurationManager.IsAdaptiveVisibilityEnabled(_dalamudUtil.IsInInstancedContent) 
+            && !_isVanillaEnforced && !_performanceConfigurationManager.BypassAdaptiveFiltering(Pair.UserData, Pair.IsDirectlyPaired);
+        dataApplication.FilteredByThreshold = dataApplication.FilteredByAdaptiveVisibility && dataApplication.FilterInsteadOfPausing && IsFilteredByThreshold;
+
+        if (!dataApplication.FilterInsteadOfPausing && !dataApplication.IsAppearanceFiltered && !IsAppearanceFiltered && !_keepVanillaAppearance 
+            && dataApplication.CharacterDataToUpdate.Count == 1 && dataApplication.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var playerChanges) && playerChanges.Count == 1)
         {
             var playerChange = playerChanges.First();
             if (_playerChangesToAddonPlugin.ContainsKey(playerChange))
@@ -629,22 +650,24 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             }
         }
 
-        var moddedPaths = await DownloadAndVerifyCharacterModFilesAsync(dataApplication, linkedToken).ConfigureAwait(false);
+        var moddedPaths = dataApplication.FilteredByAdaptiveVisibility ? null : await DownloadAndVerifyCharacterModFilesAsync(dataApplication, linkedToken).ConfigureAwait(false);
         linkedToken.ThrowIfCancellationRequested();
 
-        if ((moddedPaths != null || dataApplication.FilteredByThreshold) && !_playerPerformanceService.CheckForRspHeight(Pair, characterData))
+        if ((moddedPaths != null || dataApplication.IsAppearanceFiltered) && !_playerPerformanceService.CheckForRspHeight(Pair, characterData))
         {
             Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Cancelled, Pair.PlayerName,
                 Pair.UserData, nameof(ApplyCharacterDataAsync), EventSeverity.Warning, $"Pair {Pair.PairUIDName} exceeded height threshold.")));
             throw new PairDataApplicationException(PairDataExceptionReason.ThresholdViolation, "Pair violates the height threshold.");
         }
 
-        bool startedFiltering = dataApplication.FilteredByThreshold && !_filteredByThreshold;
-        if (dataApplication.FilteredByThreshold)
+        bool startedThresholdFiltering = dataApplication.FilteredByThreshold && !IsFilteredByThreshold;
+        bool startedAppearanceFiltering = dataApplication.IsAppearanceFiltered && (!IsAppearanceFiltered || !_keepVanillaAppearance);
+        if (dataApplication.IsAppearanceFiltered)
         {
+            _applyingAppearanceFilters = dataApplication.FilterReasons;
             dataApplication.CharacterData = WithoutAppearanceMods(characterData);
             var updates = dataApplication.CharacterData.CheckUpdatedData(applicationBase, appliedData, Logger, Pair.CachedPlayer!, forceApplyCustomization, forceApplyMods: false);
-            if (startedFiltering || forceApplyCustomization)
+            if (startedAppearanceFiltering || forceApplyCustomization)
             {
                 foreach (var kind in characterData.GlamourerData.Keys.Concat(_customizeIds.Keys).Append(ObjectKind.Player).Distinct())
                 {
@@ -660,10 +683,20 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             dataApplication.CharacterDataToUpdate = updates;
             moddedPaths = updates.Count == 0 ? null : [];
         }
+        else if (_keepVanillaAppearance && !_isVanillaEnforced)
+        {
+            // keep the vanilla locked until the player's replacement data is ready
+            if (!dataApplication.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var changes))
+            {
+                dataApplication.CharacterDataToUpdate[ObjectKind.Player] = changes = [];
+            }
+            changes.Add(PlayerChanges.Glamourer);
+            moddedPaths ??= [];
+        }
 
         if (moddedPaths != null)
         {
-            if (!dataApplication.FilteredByThreshold)
+            if (!dataApplication.IsAppearanceFiltered)
             {
                 await ValidateCharacterModFilesAsync(dataApplication, moddedPaths, linkedToken).ConfigureAwait(false);
             }
@@ -678,15 +711,23 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }
 
         linkedToken.ThrowIfCancellationRequested();
-        SetPairCharacterData(characterData, dataApplication.FilteredByThreshold);
+        bool adaptiveChanged = IsFilteredByAdaptiveVisibility != dataApplication.FilteredByAdaptiveVisibility;
+        SetPairCharacterData(characterData, dataApplication.FilterReasons);
         _currentVersion = sequence;
         LastDataApplicationTime = DateTimeOffset.UtcNow;
 
-        if (dataApplication.FilteredByThreshold && !_performanceConfig.Current.AutoPausePlayersExceedingThresholds)
+        if (adaptiveChanged)
         {
-            Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, Force: false, RestoreThresholdFilter: true));
+            Logger.LogDebug("[ADAPTIVE] Applied appearance for {pair} filtered: {filtered}.", Pair.PairUIDName, dataApplication.FilteredByAdaptiveVisibility);
         }
-        else if (startedFiltering)
+
+        if ((dataApplication.FilteredByThreshold && !_performanceConfig.Current.AutoPausePlayersExceedingThresholds) || (dataApplication.FilteredByAdaptiveVisibility 
+            && (!_performanceConfigurationManager.IsAdaptiveVisibilityEnabled(_dalamudUtil.IsInInstancedContent)
+            || _performanceConfigurationManager.BypassAdaptiveFiltering(Pair.UserData, Pair.IsDirectlyPaired))))
+        {
+            Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, ForceApplyMods: false, DoAppearanceChecking: true));
+        }
+        else if (startedThresholdFiltering)
         {
             var message = $"Player {Pair.PlayerName} ({Pair.UserData.AliasOrUID}) exceeded a performance threshold. Their appearance has been filtered.";
             Mediator.Publish(new EventMessage(new Event(Pair.PlayerName, Pair.UserData, nameof(PairDataApplicationHandler), EventSeverity.Warning, message)));
@@ -695,9 +736,9 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }
     }
 
-    public async Task ApplyCachedCharacterDataASync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false)
+    public async Task ApplyCachedCharacterDataASync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false, bool filterAppearance = false, bool forceLoad = false)
     {
-        var charaData = GetCopyOfPairCharacterData() ?? _pendingData;
+        var charaData = GetCopyOfPairCharacterData(includePending: true);
         if (charaData == null)
         {
             Logger.LogWarning("[BASE-{appId}] Called to apply cached data for {pair} but no cached or pending data exists", applicationBase, Pair.PairUIDName);
@@ -705,16 +746,17 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             return; // probably don't just return, throw or something; to think about later
         }
 
-        await ApplyCharacterDataAsync(applicationBase, charaData, _currentVersion, topLevelToken, forceApplyCustomization).ConfigureAwait(false);
+        await ApplyCharacterDataAsync(applicationBase, charaData, _currentVersion, topLevelToken, forceApplyCustomization, filterAppearance, forceLoad).ConfigureAwait(false);
     }
 
-    private void SetPairCharacterData(CharacterData? data, bool filteredByThreshold = false)
+    private void SetPairCharacterData(CharacterData? data, AppearanceFilterReason filters = AppearanceFilterReason.None)
     {
         lock (_cachedDataLock)
         {
             // keep the full update for cached data and future threshold checks
             _cachedData = data?.DeepClone();
-            _filteredByThreshold = filteredByThreshold;
+            _appliedAppearanceFilters = filters;
+            _hasAppliedUnfilteredAppearance = data != null && filters == AppearanceFilterReason.None;
             _pendingData = null;
         }
     }
@@ -776,13 +818,6 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
 
         // Reset pair upload status
         SetUploading(isUploading: false);
-
-        // Check pair data if we are filtering
-        if (_isVanillaEnforced && !_isLocked)
-        {
-            _isLocked = true;
-            CheckForVanillaLoadingOfPair();
-        }
 
         // We don't apply data to vanilla pairs (when we're filtering them)
         if (_isVanillaEnforced)
@@ -926,11 +961,13 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                 }
 
                 // basically check the meta data for each of the files before we even download them to see if it'll exceed thresholds
-                if (!await _playerPerformanceService.CheckVramUsageThresholds(Pair, charaData, toDownloadFiles, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false)
-                    || (dataApplication.FilterInsteadOfPausing && !await _playerPerformanceService.CheckTriangleUsageThresholds(Pair, charaData, filterInsteadOfPausing: true, cancellationToken: cancellationToken).ConfigureAwait(false)))
+                bool meetsThresholds = await _playerPerformanceService.CheckVramUsageThresholds(Pair, charaData, toDownloadFiles, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false)
+                    && (!dataApplication.FilterInsteadOfPausing || await _playerPerformanceService.CheckTriangleUsageThresholds(Pair, charaData, filterInsteadOfPausing: true, cancellationToken: cancellationToken).ConfigureAwait(false));
+                if (!meetsThresholds && !TryOverrideAppearanceThreshold(dataApplication))
                 {
                     _downloadManager.ClearDownload();
                     HandlePerformanceThresholdViolation(dataApplication);
+
                     return null;
                 }
 
@@ -1013,7 +1050,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }
 
         if ((dataApplication.UpdateModdedPaths || dataApplication.FilterInsteadOfPausing)
-            && !await _playerPerformanceService.CheckBothThresholds(Pair, charaData, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false))
+            && !await _playerPerformanceService.CheckBothThresholds(Pair, charaData, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false) && !TryOverrideAppearanceThreshold(dataApplication))
         {
             HandlePerformanceThresholdViolation(dataApplication);
 
@@ -1027,6 +1064,18 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             $"Finished file checks and downloads for {Pair.PairUIDName}")));
 
         return updatedData.Count == 0 ? null : moddedPaths;
+    }
+
+    private bool TryOverrideAppearanceThreshold(DataApplication dataApplication)
+    {
+        if (!dataApplication.ForceLoad || !dataApplication.FilterInsteadOfPausing)
+        {
+            return false;
+        }
+
+        _performanceConfigurationManager.AddThresholdOverride(Pair.UserData.UID);
+
+        return true;
     }
 
     private void HandlePerformanceThresholdViolation(DataApplication dataApplication)
@@ -1409,14 +1458,28 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                                     switch (change)
                                     {
                                         case PlayerChanges.Glamourer:
-                                            if (glamourerData != null)
+                                            bool isPlayer = objectKind == ObjectKind.Player;
+                                            if (isPlayer && dataApplication.IsAppearanceFiltered)
                                             {
-                                                IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Glamourer.ApplyAllOnFramework(characterIndex, glamourerData, applicationId), out glamourerTime);
+                                                _keepVanillaAppearance = true;
+                                                IIpcCaller.GetIPCTimeToCompletion(() => UpdateVanillaAppearanceOnFramework(characterIndex, applicationId), out glamourerTime);
                                             }
-                                            else if (dataApplication.FilteredByThreshold)
+                                            else
                                             {
-                                                IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Glamourer.RevertOnFramework(Logger, applicationId, characterAddress), out glamourerTime);
+                                                bool wasKeepingVanilla = isPlayer && _keepVanillaAppearance;
+                                                bool applied = !string.IsNullOrEmpty(glamourerData) && IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Glamourer.ApplyAllOnFramework(characterIndex, glamourerData, applicationId), out glamourerTime);
+                                                if (!applied && (dataApplication.IsAppearanceFiltered || wasKeepingVanilla))
+                                                {
+                                                    IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Glamourer.RevertOnFramework(Logger, applicationId, characterAddress), out var revertTime);
+                                                    glamourerTime += revertTime;
+                                                }
+
+                                                if (wasKeepingVanilla)
+                                                {
+                                                    _keepVanillaAppearance = false;
+                                                }
                                             }
+
                                             _frameworkTimings[objectKind][change] = glamourerTime;
                                             break;
 
@@ -1434,7 +1497,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                                             break;
 
                                         case PlayerChanges.Heels:
-                                            if (dataApplication.FilteredByThreshold)
+                                            if (dataApplication.IsAppearanceFiltered)
                                             {
                                                 IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Heels.RestoreOffsetForPlayerFromFramework(playerAddress), out heelsTime);
                                             }
@@ -1944,6 +2007,12 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     {
         base.Dispose(disposing);
 
+        var charaHandler = Pair.CachedPlayer?.CharacterHandler;
+        if (charaHandler != null)
+        {
+            charaHandler.DrawCompleted -= OnCharacterDrawCompleted;
+        }
+
         Stopwatch stopwatch = Stopwatch.StartNew();
         SetUploading(isUploading: false);
         var name = Pair.PlayerName;
@@ -1977,16 +2046,24 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                     }).GetAwaiter().GetResult();
                 }
 
-                if (!Pair.IsVisible)
+                bool isVisible = Pair.IsVisible;
+                var fileReplacements = _cachedData?.FileReplacements ?? _pendingData?.FileReplacements ?? [];
+                if (!isVisible || (_keepVanillaAppearance && !fileReplacements.ContainsKey(ObjectKind.Player)))
                 {
                     Logger.LogDebug("[{applicationId}] Restoring Glamourer for {name} ({user})", applicationId, name, Pair.UserPair);
                     _dalamudUtil.RunOnFrameworkThread(() =>
                     {
-                        _ipcManager.Glamourer.RevertByNameOnFramework(Logger, name, applicationId);
-
+                        if (isVisible && _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out _))
+                        {
+                            _ipcManager.Glamourer.RevertOnFramework(Logger, applicationId, address);
+                        }
+                        else
+                        {
+                            _ipcManager.Glamourer.RevertByNameOnFramework(Logger, name, applicationId);
+                        }
                     }).GetAwaiter().GetResult();
                 }
-                else
+                if (isVisible)
                 {
                     using var cts = new CancellationTokenSource();
                     cts.CancelAfter(TimeSpan.FromSeconds(60));
@@ -1994,12 +2071,12 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                     Logger.LogInformation("[{applicationId}] CachedData is null {isNull}, contains things: {contains}",
                         applicationId, _cachedData == null, _cachedData?.FileReplacements.Any() ?? false);
 
-                    foreach (KeyValuePair<ObjectKind, List<FileReplacementData>> item in _cachedData?.FileReplacements ?? _pendingData?.FileReplacements ?? [])
+                    foreach (var objectKind in fileReplacements.Keys)
                     {
                         try
                         {
                             // NOTE: THIS CAN FREEZE THE GAME - Archon, can you give me any details on this comment?
-                            RevertCustomizationDataAsync(item.Key, name, applicationId, cts.Token).GetAwaiter().GetResult();
+                            RevertCustomizationDataAsync(objectKind, name, applicationId, cts.Token).GetAwaiter().GetResult();
                         }
                         catch (InvalidOperationException ex)
                         {
@@ -2025,49 +2102,48 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }
     }
 
-    private async Task ReloadAndLockVanillaState(Guid applicationBase)
+    public void AddPerformanceFilterOverrides(AppearanceFilterReason filters)
     {
-        if (Interlocked.Exchange(ref _isRedrawVanillaRunning, 1) == 1)
+        if (filters.HasFlag(AppearanceFilterReason.Threshold))
+        {
+            _performanceConfigurationManager.AddThresholdOverride(Pair.UserData.UID);
+        }
+
+        if (filters.HasFlag(AppearanceFilterReason.APV) && _performanceConfigurationManager.AddVisibilityOverride(Pair.UserData.UID))
+        {
+            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
+        }
+    }
+
+    public async Task RemoveVanillaAppearanceFilterAsync(Guid applicationBase, CancellationToken cancellationToken)
+    {
+        if (!_isVanillaEnforced || IsVanillaEnforced())
         {
             return;
         }
 
         await _dalamudUtil.RunOnFrameworkThread(() =>
         {
-            try
+            cancellationToken.ThrowIfCancellationRequested();
+            _isVanillaEnforced = false;
+            _keepVanillaAppearance = false;
+            if (_dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out _))
             {
-                if (!_dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out var index))
-                {
-                    return;
-                }
                 _ipcManager.Glamourer.RevertOnFramework(Logger, applicationBase, address);
-                var charState = _ipcManager.Glamourer.GetCharacterCustomizationOnFramework(index);
-                _ipcManager.Glamourer.ApplyAllOnFramework(index, charState, Guid.NewGuid());
             }
-            catch (Exception ex)
-            {
-                Logger.LogWarning(ex, "[BASE-{appbase}] Filter task failed for {player}", applicationBase, this);
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _isRedrawVanillaRunning, 0);
-            }
-        }).ConfigureAwait(false);
+        }).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    // this is old and needs updating
-    private void CheckForVanillaLoadingOfPair()
+    private void OnCharacterDrawCompleted(ushort characterIndex) => UpdateVanillaAppearanceOnFramework(characterIndex, Guid.Empty);
+
+    private void UpdateVanillaAppearanceOnFramework(ushort characterIndex, Guid applicationId)
     {
-        if (!Pair.IsVisible)
+        if (!_keepVanillaAppearance || !_ipcManager.Glamourer.APIAvailable || _dalamudUtil.IsZoning || _dalamudUtil.IsInCutscene || _dalamudUtil.IsOccupiedInCutSceneEvent || _dalamudUtil.IsInGpose)
         {
-            Logger.LogTrace("Vanilla check pair not visible");
+            return;
         }
 
-        var applicationBase = Guid.NewGuid();
-
-        Logger.LogInformation("[BASE-{appbase}] Filtering enabled; scheduling penumbra/glamourer apply for {player}", applicationBase, this);
-
-        _ = ReloadAndLockVanillaState(applicationBase);
+        _ipcManager.Glamourer.TryLockVanillaAppearanceOnFramework(characterIndex, applicationId);
     }
 
     private bool IsVanillaEnforced()

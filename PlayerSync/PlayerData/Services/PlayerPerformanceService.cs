@@ -5,9 +5,12 @@ using MareSynchronos.Interop.Meta;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
+using MareSynchronos.Services.VramTools;
 using MareSynchronos.UI;
+using MareSynchronos.WebAPI.Files;
 using MareSynchronos.WebAPI.Files.Models;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
@@ -18,43 +21,140 @@ public class PlayerPerformanceService
 {
     private readonly FileCacheManager _fileCacheManager;
     private readonly XivDataAnalyzer _xivDataAnalyzer;
+    private readonly IVramSystemMonitor _vramMonitor;
+    private readonly FileTransferOrchestrator _fileTransferOrchestrator;
     private readonly ILogger<PlayerPerformanceService> _logger;
     private readonly MareMediator _mediator;
     private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ConcurrentDictionary<string, bool> _warnedForPlayers = new(StringComparer.Ordinal);
+    private ConcurrentDictionary<string, long> _adaptiveFileSizes = new(StringComparer.OrdinalIgnoreCase);
 
     public PlayerPerformanceService(ILogger<PlayerPerformanceService> logger, MareMediator mediator,
-        PlayerPerformanceConfigService playerPerformanceConfigService, FileCacheManager fileCacheManager,
-        XivDataAnalyzer xivDataAnalyzer)
+        PlayerPerformanceConfigService playerPerformanceConfigService, PerformanceConfigurationManager performanceConfigurationManager, FileCacheManager fileCacheManager,
+        XivDataAnalyzer xivDataAnalyzer, IVramSystemMonitor vramMonitor, FileTransferOrchestrator fileTransferOrchestrator)
     {
         _logger = logger;
         _mediator = mediator;
         _playerPerformanceConfigService = playerPerformanceConfigService;
+        _performanceConfigurationManager = performanceConfigurationManager;
         _fileCacheManager = fileCacheManager;
         _xivDataAnalyzer = xivDataAnalyzer;
+        _vramMonitor = vramMonitor;
+        _fileTransferOrchestrator = fileTransferOrchestrator;
+    }
+
+    // APV should have it's own class here, but this is good enough for now
+
+    public void ClearAdaptiveFileSizes()
+    {
+        Volatile.Write(ref _adaptiveFileSizes, new(StringComparer.OrdinalIgnoreCase));
+    }
+
+    public Task<VramSystemData?> CheckAdaptiveMemoryAsync(CancellationToken cancellationToken) => _vramMonitor.GetSystemDataAsync(cancellationToken);
+
+    public (bool OverLimit, long AvailableBytes) GetAdaptiveMemoryAllottedValues(VramSystemData memory)
+    {
+        var (dedicatedPercent, sharedPercent, ramPercent) = _performanceConfigurationManager.GetAdaptiveMemoryPercentages();
+        long dedicated = memory.DedicatedTotalBytes * dedicatedPercent / 100 - memory.DedicatedUsedBytes;
+        long sharedLimit = memory.SharedTotalBytes * sharedPercent / 100;
+        long shared = sharedLimit - memory.SharedUsedBytes; // system RAM used by the GPU, Windows default to 50% (I think)
+        long ram = memory.AvailablePhysicalBytes - memory.TotalPhysicalBytes * ramPercent / 100;
+        bool overLimit = dedicated < 0 || (sharedLimit > 0 && shared < 0) || ram < 0;
+        long spillover = dedicatedPercent == 100 && sharedLimit > 0 ? Math.Max(0, Math.Min(shared, ram)) : 0;
+
+        return (overLimit, overLimit ? 0 : dedicated + spillover);
+    }
+
+    // This gets bytes based on local file caches and will ask the server for the meta data for what we don't know about locally
+    public async Task<(long? TotalBytes, long? AdditionalBytes)> GetAdaptiveAppearanceBytesAsync(CharacterData data, CharacterData? applied, CancellationToken cancellationToken)
+    {
+        var sizes = Volatile.Read(ref _adaptiveFileSizes);
+        var hashes = GetAdaptiveModHashes(data);
+        var appliedHashes = GetAdaptiveModHashes(applied);
+        var missing = hashes.Where(hash => !sizes.ContainsKey(hash)).ToList();
+        if (missing.Count > 0)
+        {
+            // check local first
+            var filesFromLocalCache = await _fileCacheManager.GetFirstFileCacheEntitiesByHashes(missing, cancellationToken).ConfigureAwait(false);
+            foreach (var (hash, file) in filesFromLocalCache)
+            {
+                if (file?.Size > 0)
+                {
+                    sizes.TryAdd(hash, file.Size);
+                }
+            }
+            missing.RemoveAll(sizes.ContainsKey);
+        }
+
+        if (missing.Count > 0)
+        {
+            try
+            {
+                // anything we don't know about, check the server, etc.
+                foreach (var file in await _fileTransferOrchestrator.FilesGetSizes(missing, 0, cancellationToken).ConfigureAwait(false))
+                {
+                    if (file.IsForbidden || file.RawSize > 0)
+                    {
+                        sizes.TryAdd(file.Hash, file.IsForbidden ? 0 : file.RawSize);
+                    }
+                }
+            }
+            catch (HttpRequestException ex)
+            {
+                _logger.LogDebug(ex, "[ADAPTIVE] Could not read appearance file sizes!");
+
+                return (null, null);
+            }
+        }
+
+        long total = 0;
+        long additional = 0;
+        foreach (var hash in hashes)
+        {
+            if (!sizes.TryGetValue(hash, out long size))
+            {
+                return (null, null);
+            }
+
+            total += size;
+            if (!appliedHashes.Contains(hash))
+            {
+                additional += size;
+            }
+        }
+
+        return (total, additional);
+    }
+
+    private static HashSet<string> GetAdaptiveModHashes(CharacterData? data)
+    {
+        // we only care about things that'll be a big hit to our VRAM, don't waste time getting scd just to filter them out, etc.
+        return data == null ? [] : data.FileReplacements.Values.SelectMany(files => files)
+            .Where(file => string.IsNullOrWhiteSpace(file.FileSwapPath) && !string.IsNullOrWhiteSpace(file.Hash) && file.GamePaths.Any(path => path.EndsWith(".tex", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".atex", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
+            .Select(file => file.Hash)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     public async Task<bool> CheckBothThresholds(Pair pair, CharacterData charaData, bool filterInsteadOfPausing, CancellationToken cancellationToken)
     {
         var config = _playerPerformanceConfigService.Current;
-        if (!await CheckVramUsageThresholds(pair, charaData, [], filterInsteadOfPausing, cancellationToken).ConfigureAwait(false)
+        if (!await CheckVramUsageThresholds(pair, charaData, [], filterInsteadOfPausing, cancellationToken).ConfigureAwait(false) 
             || !await CheckTriangleUsageThresholds(pair, charaData, filterInsteadOfPausing, cancellationToken).ConfigureAwait(false))
+        {
             return false;
+        }
 
-        if (config.UIDsToIgnore
-            .Exists(uid => string.Equals(uid, pair.UserData.Alias, StringComparison.Ordinal) || string.Equals(uid, pair.UserData.UID, StringComparison.Ordinal)))
+        if (config.UIDsToIgnore.Exists(uid => string.Equals(uid, pair.UserData.Alias, StringComparison.Ordinal) || string.Equals(uid, pair.UserData.UID, StringComparison.Ordinal)))
+        {
             return true;
-
+        }
 
         var vramUsage = pair.LastAppliedApproximateVRAMBytes;
         var triUsage = pair.LastAppliedDataTris;
-
         bool isPrefPerm = pair.UserPair.OwnPermissions.HasFlag(API.Data.Enum.UserPermissions.Sticky);
-
-        bool exceedsTris = CheckForThreshold(config.WarnOnExceedingThresholds, config.TrisWarningThresholdThousands * 1000,
-            triUsage, config.WarnOnPreferredPermissionsExceedingThresholds, isPrefPerm);
-        bool exceedsVram = CheckForThreshold(config.WarnOnExceedingThresholds, config.VRAMSizeWarningThresholdMiB * 1024 * 1024,
-            vramUsage, config.WarnOnPreferredPermissionsExceedingThresholds, isPrefPerm);
+        bool exceedsTris = CheckForThreshold(config.WarnOnExceedingThresholds, config.TrisWarningThresholdThousands * 1000, triUsage, config.WarnOnPreferredPermissionsExceedingThresholds, isPrefPerm);
+        bool exceedsVram = CheckForThreshold(config.WarnOnExceedingThresholds, config.VRAMSizeWarningThresholdMiB * 1024 * 1024, vramUsage, config.WarnOnPreferredPermissionsExceedingThresholds, isPrefPerm);
 
         if (_warnedForPlayers.TryGetValue(pair.UserData.UID, out bool hadWarning) && hadWarning)
         {

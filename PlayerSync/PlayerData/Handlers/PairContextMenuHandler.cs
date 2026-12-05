@@ -7,7 +7,7 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI;
@@ -54,13 +54,14 @@ namespace MareSynchronos.PlayerData.Handlers
         private readonly ServerConfigurationManager _serverConfigurationManager;
         private readonly PairInviteManager _inviteManager;
         private readonly PlayerPerformanceConfigService _performanceConfigService;
+        private readonly PerformanceConfigurationManager _performanceConfigurationManager;
         private readonly IpcManager _ipcManager;
 
         public PairContextMenuHandler(ILogger<PairContextMenuHandler> logger, MareMediator mediator, IContextMenu dalamudContextMenu,
             MareConfigService mareConfigService, DalamudUtilService dalamudUtilService, PairManager pairManager,
             ApiController apiController, ServerConfigurationManager serverConfigurationManager,
             PairInviteManager pairInviteManager, PlayerPerformanceConfigService playerPerformanceConfigService,
-            IpcManager ipcManager) : base(logger, mediator)
+            PerformanceConfigurationManager performanceConfigurationManager, IpcManager ipcManager) : base(logger, mediator)
         {
             _dalamudContextMenu = dalamudContextMenu;
             _dalamudUtilService = dalamudUtilService;
@@ -70,6 +71,7 @@ namespace MareSynchronos.PlayerData.Handlers
             _serverConfigurationManager = serverConfigurationManager;
             _inviteManager = pairInviteManager;
             _performanceConfigService = playerPerformanceConfigService;
+            _performanceConfigurationManager = performanceConfigurationManager;
             _ipcManager = ipcManager;
         }
 
@@ -102,17 +104,39 @@ namespace MareSynchronos.PlayerData.Handlers
             if (string.Equals(args.AddonName, "ChatLog", StringComparison.OrdinalIgnoreCase))
                 AddUserPairChatContextMenu(args);
 
-            var target = _dalamudUtilService.SoftTargetAddress != nint.Zero ? _dalamudUtilService.SoftTargetAddress : _dalamudUtilService.TargetAddress;
-            if (target == nint.Zero) return;
-            var pairs = _pairManager.GetVisiblePairs();
-            var currentTargetPair = pairs.SingleOrDefault(u => u.Address == target);
+            if (args.Target is not MenuTargetDefault target || target.TargetObjectId == 0)
+            {
+
+                return;
+            }
+
+            ulong targetId = target.TargetObjectId;
+            var targetAddress = target.TargetObject?.Address ?? nint.Zero;
+            var currentTargetPair = _pairManager.GetVisiblePairs().SingleOrDefault(pair => targetAddress != nint.Zero ? pair.Address == targetAddress : pair.PlayerCharacterId == targetId);
             if (currentTargetPair != null)
+            {
                 AddContextMenu(currentTargetPair, args);
+            }
         }
 
         private void AddContextMenu(Pair pair, IMenuOpenedArgs args)
         {
-            if (!pair.HasCachedPlayer || (args.Target is not MenuTargetDefault target) || target.TargetObjectId != pair.PlayerCharacterId || pair.IsPaused) return;
+            if (!pair.HasCachedPlayer || pair.IsPaused)
+            {
+                return;
+            }
+
+            if (pair.CanForceLoadAppearance)
+            {
+                args.AddMenuItem(new MenuItem()
+                {
+                    Name = new SeStringBuilder().AddText("Force load").Build(),
+                    OnClicked = _ => pair.ForceLoadAppearance(),
+                    UseDefaultPrefix = false,
+                    PrefixChar = 'P',
+                    PrefixColor = 530,
+                });
+            }
 
             for (int ss = 0; ss < _configurationService.Current.ContextMenuOrder.Length; ss++)
             {
@@ -330,6 +354,19 @@ namespace MareSynchronos.PlayerData.Handlers
 
             menuItems.Add(new MenuItem()
             {
+                Name = new SeStringBuilder().AddText("Override Visibility").Build(),
+                IsEnabled = !_performanceConfigurationManager.HasVisibilityOverride(pair.UserData),
+                OnClicked = _ =>
+                {
+                    if (!_performanceConfigurationManager.HasVisibilityOverride(pair.UserData) && _performanceConfigurationManager.AddVisibilityOverride(pairUID))
+                    {
+                        Mediator.Publish(new AdaptiveVisibilityChangedMessage());
+                    }
+                }
+            });
+
+            menuItems.Add(new MenuItem()
+            {
                 Name = new SeStringBuilder().AddText("Mod Filtering").Build(),
                 OnClicked = _ =>
                 {
@@ -361,10 +398,8 @@ namespace MareSynchronos.PlayerData.Handlers
                 Name = new SeStringBuilder().AddText("Auto Threshold Pausing").Build(),
                 OnClicked = _ =>
                 {
-                    if (!_performanceConfigService.Current.UIDsToIgnore.Contains(pairUID, StringComparer.Ordinal))
+                    if (_performanceConfigurationManager.AddThresholdOverride(pairUID))
                     {
-                        _performanceConfigService.Current.UIDsToIgnore.Add(pairUID);
-                        _performanceConfigService.Save();
                         Mediator.Publish(new CyclePauseMessage(pair.UserData));
                     }
                 }
