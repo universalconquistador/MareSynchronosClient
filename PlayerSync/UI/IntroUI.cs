@@ -11,7 +11,7 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.WebAPI;
 using MareSynchronos.WebAPI.SignalR;

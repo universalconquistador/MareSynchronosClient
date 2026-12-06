@@ -53,17 +53,19 @@ internal class EventViewerUI : WindowMediatorSubscriberBase
 
     private Lazy<List<Event>> RecreateFilter()
     {
+        var freeText = _filterFreeText.Trim();
+        var uid = _filterUid.Trim();
         return new(() =>
             CurrentEvents.Where(f =>
-                (string.IsNullOrEmpty(_filterFreeText)
-                || (f.EventSource.Contains(_filterFreeText, StringComparison.OrdinalIgnoreCase)
-                    || f.Character.Contains(_filterFreeText, StringComparison.OrdinalIgnoreCase)
-                    || f.UID.Contains(_filterFreeText, StringComparison.OrdinalIgnoreCase)
-                    || f.Message.Contains(_filterFreeText, StringComparison.OrdinalIgnoreCase)
+                (string.IsNullOrEmpty(freeText)
+                || (f.EventSource.Contains(freeText, StringComparison.OrdinalIgnoreCase)
+                    || f.Character.Contains(freeText, StringComparison.OrdinalIgnoreCase)
+                    || f.UID.Contains(freeText, StringComparison.OrdinalIgnoreCase)
+                    || f.Message.Contains(freeText, StringComparison.OrdinalIgnoreCase)
                 ))
                 &&
-                (string.IsNullOrEmpty(_filterUid)
-                    || (f.UID.Contains(_filterUid, StringComparison.OrdinalIgnoreCase))
+                (string.IsNullOrEmpty(uid)
+                    || (f.UID.Contains(uid, StringComparison.OrdinalIgnoreCase))
                 )
                 &&
                 (string.IsNullOrEmpty(_filterSource)
@@ -197,6 +199,7 @@ internal class EventViewerUI : WindowMediatorSubscriberBase
                 ImGui.TableNextColumn();
                 ImGui.AlignTextToFramePadding();
                 ImGui.TextUnformatted(string.IsNullOrEmpty(ev.UID) ? "--" : ev.UID);
+                UiSharedService.CopyUidOnClick(ev.UID);
                 ImGui.TableNextColumn();
                 ImGui.AlignTextToFramePadding();
                 ImGui.TextUnformatted(string.IsNullOrEmpty(ev.Character) ? "--" : ev.Character);

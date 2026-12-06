@@ -11,7 +11,7 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.Components;
 using MareSynchronos.UI.Handlers;
 using MareSynchronos.WebAPI;
@@ -610,13 +610,14 @@ public class CompactUi : WindowMediatorSubscriberBase
 
         var allPairs = _pairManager.PairsWithGroups
             .ToDictionary(k => k.Key, k => k.Value);
+        var filter = _tabMenu.Filter.Trim();
         var filteredPairs = allPairs
             .Where(p =>
             {
-                if (_tabMenu.Filter.IsNullOrEmpty()) return true;
-                return p.Key.UserData.AliasOrUID.Contains(_tabMenu.Filter, StringComparison.OrdinalIgnoreCase) ||
-                       (p.Key.GetNote()?.Contains(_tabMenu.Filter, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                       (p.Key.PlayerName?.Contains(_tabMenu.Filter, StringComparison.OrdinalIgnoreCase) ?? false);
+                if (filter.IsNullOrEmpty()) return true;
+                return p.Key.UserData.AliasOrUID.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                       (p.Key.GetNote()?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                       (p.Key.PlayerName?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false);
             })
             .ToDictionary(k => k.Key, k => k.Value);
 

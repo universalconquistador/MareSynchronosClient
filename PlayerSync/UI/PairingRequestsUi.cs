@@ -7,7 +7,7 @@ using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.PlayerData.Pairs;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.API.Data;
 using System.Numerics;
 
@@ -123,17 +123,17 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(requestorUid);
-            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            if (ImGui.IsItemClicked())
-            {
-                ImGui.SetClipboardText(requestorUid);
-            }
+            UiSharedService.CopyUidOnClick(requestorUid);
             UiSharedService.AttachToolTip("Click to copy");
 
             // Name
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(requestorName);
+            if (string.Equals(requestorName, requestorUid, StringComparison.Ordinal))
+            {
+                UiSharedService.CopyUidOnClick(requestorUid);
+            }
 
             // Actions
             ImGui.TableNextColumn();
@@ -163,7 +163,7 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
                 _userClickedSomething = true;
             }
             UiSharedService.AttachToolTip("Ignoring a player will block their requests to you." + UiSharedService.TooltipSeparator +
-                "Unblock requests in Settings -> Sync Settings -> Pair Requests.");
+                "Manage ignored UIDs in Settings -> Service -> Privacy & Access -> Account Preferences -> Pair Requests.");
 
             if (TableHelper.SRowhovered(rowStartHeightStart, ImGui.GetCursorPosY()))
             {
@@ -199,12 +199,11 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(requestorName);
-            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            if (ImGui.IsItemClicked())
+            if (!string.IsNullOrEmpty(requestorUid))
             {
-                ImGui.SetClipboardText(invite.Group.AliasOrGID);
+                UiSharedService.CopyUidOnClick(requestorUid);
+                UiSharedService.AttachToolTip("Click to copy UID");
             }
-            UiSharedService.AttachToolTip("Click to copy");
 
             // Actions
             ImGui.TableNextColumn();
@@ -234,7 +233,7 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
                 _userClickedSomething = true;
             }
             UiSharedService.AttachToolTip("Ignoring a player will block their requests to you." + UiSharedService.TooltipSeparator +
-                "Unblock requests in Settings -> Sync Settings -> Pair Requests.");
+                "Manage ignored UIDs in Settings -> Service -> Privacy & Access -> Account Preferences -> Pair Requests.");
 
             if (TableHelper.SRowhovered(rowStartHeightStart, ImGui.GetCursorPosY()))
             {

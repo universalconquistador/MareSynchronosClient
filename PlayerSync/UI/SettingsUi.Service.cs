@@ -27,8 +27,7 @@ public partial class SettingsUi
     private IReadOnlyList<UiNav.Tab<ServiceTabs>> ServiceTabsList => _serviceTabs ??=
     [
         new(ServiceTabs.Service, "Service", DrawService),
-        new(ServiceTabs.Service, "Connection", DrawServiceConnection),
-        new(ServiceTabs.Permissions, "Permissions", DrawServicePermissions),
+        new(ServiceTabs.Connection, "Connection", DrawServiceConnection),
         new(ServiceTabs.Account, "Account", DrawServiceAccount),
     ];
 
@@ -36,7 +35,6 @@ public partial class SettingsUi
     {
         Service,
         Connection,
-        Permissions,
         Account,
     }
 
@@ -54,7 +52,6 @@ public partial class SettingsUi
     private int _lastSelectedServerIndex = -1;
     private Task<(bool Success, bool PartialSuccess, string Result)>? _secretKeysConversionTask = null;
     private CancellationTokenSource _secretKeysConversionCts = new CancellationTokenSource();
-    private ServerStorage _selectedServer = null;
 
     private async Task<(bool Success, bool partialSuccess, string Result)> ConvertSecretKeysToUIDs(ServerStorage serverStorage, CancellationToken token)
     {
@@ -150,7 +147,6 @@ public partial class SettingsUi
         ImGuiHelpers.ScaledDummy(new Vector2(10, 10));
 
         var selectedServer = _serverConfigurationManager.GetServerByIndex(idx);
-        _selectedServer = selectedServer;
         if (selectedServer == _serverConfigurationManager.CurrentServer)
         {
             UiSharedService.ColorTextWrapped("For any changes to be applied to the current service you need to reconnect to the service.", ImGuiColors.DalamudYellow);
@@ -619,83 +615,6 @@ public partial class SettingsUi
         if (_hasConnectionChanges)
         {
             ImGui.TextColored(ImGuiColors.DalamudYellow, "You must reconnect for changes to take effect.");
-        }
-    }
-
-    private void DrawServicePermissions()
-    {
-        _uiShared.BigText("Default Permission Settings");
-        ImGuiHelpers.ScaledDummy(2);
-        if (_selectedServer == _serverConfigurationManager.CurrentServer && _apiController.IsConnected)
-        {
-            UiSharedService.TextWrapped("Note: The default permissions settings here are not applied retroactively to existing pairs or joined Syncshells.");
-            UiSharedService.TextWrapped("Note: The default permissions settings here are sent and stored on the connected service.");
-            ImGuiHelpers.ScaledDummy(5f);
-            var perms = _apiController.DefaultPermissions!;
-            bool individualIsSticky = perms.IndividualIsSticky;
-            bool disableIndividualSounds = perms.DisableIndividualSounds;
-            bool disableIndividualAnimations = perms.DisableIndividualAnimations;
-            bool disableIndividualVFX = perms.DisableIndividualVFX;
-            if (ImGui.Checkbox("Individually set permissions become preferred permissions", ref individualIsSticky))
-            {
-                perms.IndividualIsSticky = individualIsSticky;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("The preferred attribute means that the permissions to that user will never change through any of your permission changes to Syncshells " +
-                "(i.e. if you have paused one specific user in a Syncshell and they become preferred permissions, then pause and unpause the same Syncshell, the user will remain paused - " +
-                "if a user does not have preferred permissions, it will follow the permissions of the Syncshell and be unpaused)." + Environment.NewLine + Environment.NewLine +
-                "This setting means:" + Environment.NewLine +
-                "  - All new individual pairs get their permissions defaulted to preferred permissions." + Environment.NewLine +
-                "  - All individually set permissions for any pair will also automatically become preferred permissions. This includes pairs in Syncshells." + Environment.NewLine + Environment.NewLine +
-                "It is possible to remove or set the preferred permission state for any pair at any time." + Environment.NewLine + Environment.NewLine +
-                "If unsure, leave this setting off.");
-            ImGuiHelpers.ScaledDummy(3f);
-
-            if (ImGui.Checkbox("Disable individual pair sounds", ref disableIndividualSounds))
-            {
-                perms.DisableIndividualSounds = disableIndividualSounds;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable sound sync for all new individual pairs.");
-            if (ImGui.Checkbox("Disable individual pair animations", ref disableIndividualAnimations))
-            {
-                perms.DisableIndividualAnimations = disableIndividualAnimations;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable animation sync for all new individual pairs.");
-            if (ImGui.Checkbox("Disable individual pair VFX", ref disableIndividualVFX))
-            {
-                perms.DisableIndividualVFX = disableIndividualVFX;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable VFX sync for all new individual pairs.");
-            ImGuiHelpers.ScaledDummy(5f);
-            bool disableGroundSounds = perms.DisableGroupSounds;
-            bool disableGroupAnimations = perms.DisableGroupAnimations;
-            bool disableGroupVFX = perms.DisableGroupVFX;
-            if (ImGui.Checkbox("Disable Syncshell pair sounds", ref disableGroundSounds))
-            {
-                perms.DisableGroupSounds = disableGroundSounds;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable sound sync for all non-sticky pairs in newly joined syncshells.");
-            if (ImGui.Checkbox("Disable Syncshell pair animations", ref disableGroupAnimations))
-            {
-                perms.DisableGroupAnimations = disableGroupAnimations;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable animation sync for all non-sticky pairs in newly joined syncshells.");
-            if (ImGui.Checkbox("Disable Syncshell pair VFX", ref disableGroupVFX))
-            {
-                perms.DisableGroupVFX = disableGroupVFX;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable VFX sync for all non-sticky pairs in newly joined syncshells.");
-        }
-        else
-        {
-            UiSharedService.ColorTextWrapped("Default Permission Settings unavailable for this service. " +
-                "You need to connect to this service to change the default permissions since they are stored on the service.", ImGuiColors.DalamudYellow);
         }
     }
 

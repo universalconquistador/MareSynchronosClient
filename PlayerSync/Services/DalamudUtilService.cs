@@ -256,6 +256,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     public bool IsZoning => _condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51];
     public bool IsBoundByDuty { get; set; } = false;
     public bool IsBoundByPvP { get; set; } = false;
+    internal bool IsInInstancedContent => IsBoundByDuty || IsBoundByPvP;
     public bool IsPvPExcludingDen => _clientState.IsPvPExcludingDen;
     public bool IsSyncPausedByDuty => IsBoundByDuty && _configService.Current.DisableSyncDuringDuty;
     public bool IsSyncPausedByPvP => IsBoundByPvP && _configService.Current.DisableSyncDuringPvP;
@@ -1048,6 +1049,40 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         EnsureIsOnFramework();
 
         return _playersSeenThisFrame.Select(contentId => _frameworkCharacters[contentId].Ident).ToArray();
+    }
+
+    internal unsafe List<(string Ident, int Priority, float Distance)> GetVisiblePairLoadingInfoOnFramework()
+    {
+        EnsureIsOnFramework();
+        List<(string Ident, int Priority, float Distance)> players = [];
+        var localPlayer = _objectTable.LocalPlayer;
+        if (localPlayer == null || IsZoning)
+        {
+
+            return players;
+        }
+
+        var localPosition = localPlayer.Position;
+        for (int i = 0; i < 200; i += 2) // only scanning players
+        {
+            if (_objectTable[i] is not IBattleChara chara || chara.ObjectKind != Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Pc || !chara.IsValid() || chara.Address == nint.Zero)
+            {
+                continue;
+            }
+
+            var pc = (BattleChara*)chara.Address;
+            ulong contentId = pc->Character.ContentId;
+            if (_playersSeenThisFrame.Contains(contentId) && _frameworkCharacters.TryGetValue(contentId, out var player))
+            {
+                // we get the distance from our character to theirs for proximity based sortation
+                float distance = Vector3.Distance(localPosition, chara.Position);
+                // direct pairs always load, then friendslist -> party members -> alliance members -> everyone else (distance)
+                int priority = ((Character*)pc)->IsFriend ? 0 : pc->IsPartyMember || pc->IsAllianceMember ? 1 : 2;
+                players.Add((player.Ident, priority, distance));
+            }
+        }
+
+        return players;
     }
 
     internal unsafe List<string> GetVisibleAllianceAndPartyMembers()

@@ -1,5 +1,6 @@
 ﻿using Dalamud.Plugin;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using Glamourer.Api.Enums;
 using Glamourer.Api.Helpers;
 using Glamourer.Api.IpcSubscribers;
 using MareSynchronos.MareConfiguration.Models;
@@ -98,22 +99,48 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         }
     }
 
-    public void ApplyAllOnFramework(ushort index, string customization, Guid applicationId)
+    public bool ApplyAllOnFramework(ushort index, string? customization, Guid applicationId, ApplyFlag flags = ApplyFlagEx.StateDefault)
     {
         if (!APIAvailable || string.IsNullOrEmpty(customization) || _dalamudUtil.IsZoning)
         {
-            return;
+
+            return false;
         }
 
         try
         {
-            _glamourerApplyAll!.Invoke(customization, index, LockCode);
+            return _glamourerApplyAll!.Invoke(customization, index, LockCode, flags) == GlamourerApiEc.Success;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[{appid}] Failed to apply Glamourer data", applicationId);
+
+            return false;
         }
     }
+
+    public bool TryLockVanillaAppearanceOnFramework(ushort index, Guid applicationId)
+    {
+        try
+        {
+            var revert = _glamourerRevert.Invoke(index, LockCode);
+            if (revert != GlamourerApiEc.Success && revert != GlamourerApiEc.NothingDone)
+            {
+                return false;
+            }
+
+            var (result, customization) = _glamourerGetAllCustomization!.Invoke(index, LockCode);
+
+            return result == GlamourerApiEc.Success && ApplyAllOnFramework(index, customization, applicationId, ApplyFlagEx.StateDefault | ApplyFlag.Once);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[{appid}] Failed to lock vanilla Glamourer state", applicationId);
+
+            return false;
+        }
+    }
+
     public string GetCharacterCustomizationOnFramework(ushort index)
     {
         if (!APIAvailable)

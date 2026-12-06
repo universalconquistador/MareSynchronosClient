@@ -11,7 +11,6 @@ using Microsoft.Extensions.Logging;
 using PlayerSync.FileCache;
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -336,7 +335,7 @@ public partial class FileDownloadManager : DisposableMediatorSubscriberBase
 
         List<DownloadFileDto> downloadFileInfoFromService =
         [
-            .. await FilesGetSizes(fileHashes, storeId, ct).ConfigureAwait(false),
+            .. await _orchestrator.FilesGetSizes(fileHashes, storeId, ct).ConfigureAwait(false),
         ];
 
         Logger.LogDebug("Files with size 0 or less: {files}", string.Join(", ", downloadFileInfoFromService.Where(f => f.Size <= 0).Select(f => f.Hash)));
@@ -562,32 +561,6 @@ public partial class FileDownloadManager : DisposableMediatorSubscriberBase
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Logger.LogWarning(ex, "Could not delete temporary download file {path}", path);
-        }
-    }
-
-    private async Task<List<DownloadFileDto>> FilesGetSizes(List<string> hashes, int storeId, CancellationToken ct)
-    {
-        int maxRetries = 3;
-        int staggerSeconds = 4;
-        int delayBySecodns = 1;
-        var cdnUri = _orchestrator.FilesCdnUri ?? throw new InvalidOperationException("FileTransferManager is not initialized");
-        var requestUri = MareFiles.ServerFilesGetSizesFullPath(cdnUri, _orchestrator.TimeZoneUtcOffsetMinutes, storeId);
-
-        for (var retry = 0; ; retry++)
-        {
-            try
-            {
-                using var response = await _orchestrator.SendRequestAsync(HttpMethod.Get, requestUri, hashes, ct).ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-                return await response.Content.ReadFromJsonAsync<List<DownloadFileDto>>(cancellationToken: ct).ConfigureAwait(false) ?? [];
-            }
-            // catch 3 times then let it explode
-            catch (HttpRequestException ex) when (retry < maxRetries && ex.StatusCode is null && !ct.IsCancellationRequested)
-            {
-                Logger.LogDebug("Retrying {method} {retry}/{maxRetries}", nameof(FilesGetSizes), retry + 1, maxRetries);
-                await Task.Delay(TimeSpan.FromSeconds(delayBySecodns), ct).ConfigureAwait(false);
-                delayBySecodns += staggerSeconds;
-            }
         }
     }
 

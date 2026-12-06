@@ -2,6 +2,8 @@
 using MareSynchronos.API.Dto;
 using MareSynchronos.API.Dto.Group;
 using MareSynchronos.API.Dto.User;
+using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.Services.Mediator;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
 using System.Text;
@@ -131,6 +133,34 @@ public partial class ApiController
 
     public async Task UserMakePairRequest(UserPairRequestDto request)
     {
+        if (!IsConnected)
+        {
+            return;
+        }
+
+        if (request.UserData != null)
+        {
+            var (blockedPairs, isUnavailable) = BlockedPairs;
+            if (blockedPairs == null)
+            {
+                var message = isUnavailable ? "Blocklist load failed. Reconnect before sending a pair request."
+                    : "Wait for the blocklist to finish loading before sending a pair request.";
+                Mediator.Publish(new NotificationMessage("Pair Request", message, NotificationType.Error));
+
+                return;
+            }
+
+            var target = request.UserData.UID;
+            var blockedPair = string.IsNullOrEmpty(target) ? null : blockedPairs.FirstOrDefault(pair => string.Equals(pair.User.UID, target, StringComparison.Ordinal) 
+                || string.Equals(pair.User.Alias, target, StringComparison.Ordinal));
+            if (blockedPair != null)
+            {
+                Mediator.Publish(new NotificationMessage("Pair Request", $"Unable to send pair request, UID {blockedPair.User.UID} is blocked.", NotificationType.Error));
+
+                return;
+            }
+        }
+
         if (request.RequestTargetIdent != null)
         {
             var name = _dalamudUtil.FindPlayerByNameHash(request.RequestTargetIdent);

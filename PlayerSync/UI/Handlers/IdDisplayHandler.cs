@@ -6,7 +6,7 @@ using MareSynchronos.API.Dto.Group;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI;
 
 namespace MareSynchronos.UI.Handlers;
@@ -99,14 +99,14 @@ public class IdDisplayHandler
         {
             ImGui.AlignTextToFramePadding();
 
-            var highlighter = _uiSharedService.ShouldHighlightOnHover(pair);
+            var filterReasons = pair.AppearanceFilterReasons;
+            bool isAppearanceFiltered = filterReasons != AppearanceFilterReason.None;
+            var (usePairColor, pairColor) = isAppearanceFiltered ? (true, ImGui.GetColorU32(ImGuiCol.TextDisabled)) : _uiSharedService.GetPairNameColorForUiList(pair);
 
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
+            using (ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor))
             {
-                using (ImRaii.PushColor(ImGuiCol.Text, UiSharedService.Color(highlighter.Item2), highlighter.Item1))
-                {
-                    ImGui.TextUnformatted(playerText);
-                }
+                ImGui.TextUnformatted(playerText);
             }
 
             if (ImGui.IsItemHovered())
@@ -118,13 +118,17 @@ public class IdDisplayHandler
 
                 _lastMouseOverUid = id;
 
-                if (_popupTime > DateTime.UtcNow || !_mareConfigService.Current.ProfilesShow)
+                bool showProfile = _mareConfigService.Current.ProfilesShow && _popupTime < DateTime.UtcNow;
+                if (isAppearanceFiltered || !showProfile)
                 {
-                    ImGui.SetTooltip("Left click to switch between UID display and nick" + Environment.NewLine
-                        + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine
-                        + "Middle Mouse Button to open their profile in a separate window");
+                    ImGui.SetTooltip(isAppearanceFiltered
+                        ? $"Appearance is being filtered ({filterReasons})"
+                        : "Left click to switch between UID display and nick" + Environment.NewLine
+                            + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine
+                            + "Middle Mouse Button to open their profile in a separate window");
                 }
-                else if (_popupTime < DateTime.UtcNow && !_popupShown)
+
+                if (showProfile && !_popupShown)
                 {
                     _popupShown = true;
                     _mediator.Publish(new ProfilePopoutToggle(pair));

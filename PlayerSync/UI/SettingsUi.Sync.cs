@@ -13,8 +13,6 @@ namespace MareSynchronos.UI;
 
 public partial class SettingsUi
 {
-    private string _uidToAddForIgnorePairRequest = string.Empty;
-    private int _selectedIgnoreEntry = -1;
     private UiNav.Tab<SyncTabs>? _selectedTabSync;
 
     private IReadOnlyList<UiNav.Tab<SyncTabs>>? _syncTabs;
@@ -23,20 +21,16 @@ public partial class SettingsUi
         new(SyncTabs.Zone, "ZoneSync", DrawSyncZone),
         new(SyncTabs.Broadcast, "Broadcasts", DrawSyncBroadcast),
         new(SyncTabs.PairLoading, "Pair Loading", DrawPairLoading),
-        new(SyncTabs.Pairs, "Pair Requests", DrawPairRequests),
         new(SyncTabs.Duty, "Sync Pause", DrawDutyPause),
         new(SyncTabs.Filter, "Filtering", DrawSyncFilter),
-        new(SyncTabs.Permissions, "Permissions", GoToPermissions),
     ];
 
     private enum SyncTabs
     {
         Zone,
         Broadcast,
-        Pairs,
         Duty,
         Filter,
-        Permissions,
         PairLoading
     }
 
@@ -243,7 +237,7 @@ public partial class SettingsUi
 
         ImGuiHelpers.ScaledDummy(5f);
         UiSharedService.TextWrapped("ZoneSync Synchshell permissions are based on your Default Permission Settings.");
-        UiSharedService.TextWrapped("Permissions can be found under Settings > Service Settings > Permission Settings.");
+        UiSharedService.TextWrapped("Permissions can be found under Settings > Service > Privacy & Access > Permissions.");
 
         ImGui.EndDisabled();
     }
@@ -269,76 +263,6 @@ public partial class SettingsUi
                 ? "Click to turn OFF broadcast features." + UiSharedService.TooltipSeparator + "Stops showing nearby Syncshell broadcasts."
                 : "Click to turn ON broadcast features." + UiSharedService.TooltipSeparator + "Shows Syncshells broadcasting in your location for easy joining."
         );
-    }
-
-    private void DrawPairRequests()
-    {
-        _uiShared.BigText("Pair Requests");
-        ImGuiHelpers.ScaledDummy(2);
-
-        UiSharedService.TextWrapped("This setting will allow other PlayerSync users to send you a requst to pair directly.");
-        UiSharedService.TextWrapped("If this setting is disabled, you can still pair normally by entering their UID/Vanity code.");
-        ImGuiHelpers.ScaledDummy(5f);
-
-        if (_apiController.IsConnected)
-        {
-            var pref = _apiController.UserPreferences!;
-            var prefEnablePairRequests = pref.IsEnablePairRequests;
-            if (ImGui.Checkbox("Allow Pair Requests", ref prefEnablePairRequests))
-            {
-                pref.IsEnablePairRequests = prefEnablePairRequests;
-                _ = _apiController.UserUpdatePreferences(pref);
-            }
-            ImGuiHelpers.ScaledDummy(5f);
-
-            _uiShared.BigText("Ignored UIDs");
-            UiSharedService.TextWrapped("You will not be notified of pair requests for ignored UIDs.");
-            ImGui.Dummy(new Vector2(10));
-            ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-            ImGui.InputText("##ignoreuid", ref _uidToAddForIgnorePairRequest, 20);
-            ImGui.SameLine();
-            using (ImRaii.Disabled(string.IsNullOrEmpty(_uidToAddForIgnorePairRequest)))
-            {
-                if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID to ignore list"))
-                {
-                    if (!_serverConfigurationManager.IsUidBlacklistedForPairRequest(_uidToAddForIgnorePairRequest))
-                    {
-                        _serverConfigurationManager.AddPairingRequestBlacklistUid(_uidToAddForIgnorePairRequest);
-                    }
-                    _uidToAddForIgnorePairRequest = string.Empty;
-                }
-            }
-            _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-            var ignoreUidList = _serverConfigurationManager.GetAllBlacklistUidForPairRequest();
-            ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-            using (var lb = ImRaii.ListBox("Pair Request Ignore List"))
-            {
-                if (lb)
-                {
-                    for (int i = 0; i < ignoreUidList.Count; i++)
-                    {
-                        bool shouldBeSelected = _selectedIgnoreEntry == i;
-                        if (ImGui.Selectable(ignoreUidList[i] + "##" + i, shouldBeSelected))
-                        {
-                            _selectedIgnoreEntry = i;
-                        }
-                    }
-                }
-            }
-            using (ImRaii.Disabled(_selectedIgnoreEntry == -1))
-            {
-                if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
-                {
-                    _serverConfigurationManager.RemovePairingRequestBlacklistUid(ignoreUidList[_selectedIgnoreEntry]);
-                    _selectedIgnoreEntry = -1;
-                }
-            }
-        }
-        else
-        {
-            UiSharedService.ColorTextWrapped("Pair Requests Settings unavailable for this service. " +
-                "You need to connect to this service to change these settings since they are stored on the service.", ImGuiColors.DalamudYellow);
-        }
     }
 
     private void DrawDutyPause()
@@ -490,21 +414,22 @@ public partial class SettingsUi
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         ImGui.InputText("##filteroverrideuids", ref _uidToAddForOverrideFilter, 20);
         ImGui.SameLine();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(_uidToAddForOverrideFilter)))
+        var uidToAdd = _uidToAddForOverrideFilter.Trim();
+        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
             {
-                if (!_configService.Current.UIDsToOverrideFilter.Contains(_uidToAddForOverrideFilter, StringComparer.Ordinal))
+                if (!_configService.Current.UIDsToOverrideFilter.Contains(uidToAdd, StringComparer.Ordinal))
                 {
-                    var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, _uidToAddForOverrideFilter, StringComparison.OrdinalIgnoreCase) 
-                        || string.Equals(u.UserData.Alias, _uidToAddForOverrideFilter, StringComparison.OrdinalIgnoreCase));
+                    var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, uidToAdd, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(u.UserData.Alias, uidToAdd, StringComparison.OrdinalIgnoreCase));
 
                     if (pairToCycle != null && pairToCycle.IsVisible)
                     {
                         _ = _apiController.CyclePauseAsync(pairToCycle.UserData);
                     }
 
-                    _configService.Current.UIDsToOverrideFilter.Add(_uidToAddForOverrideFilter);
+                    _configService.Current.UIDsToOverrideFilter.Add(uidToAdd);
                     _configService.Save();
                 }
                 _uidToAddForOverrideFilter = string.Empty;
@@ -545,14 +470,6 @@ public partial class SettingsUi
                 _configService.Save();
             }
         }
-    }
-
-    private void GoToPermissions()
-    {
-        _selectedTabSync = null;
-        _selectedNavItem = new(SettingsNav.Service, "Service Settings", DrawServiceSettings, FontAwesomeIcon.Server);
-        DrawService();
-        _selectedTabService = new(ServiceTabs.Permissions, "Permissions", DrawServicePermissions);
     }
 
     private void DrawPairLoading()

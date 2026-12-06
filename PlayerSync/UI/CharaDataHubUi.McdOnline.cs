@@ -633,13 +633,14 @@ internal sealed partial class CharaDataHubUi
                 ImGui.Dummy(new(0, 0));
 
 
+                var codeFilter = _createCodeFilter.Trim();
                 foreach (var entry in _charaDataManager.OwnCharaData.Values
                     .Where(v =>
                     {
                         bool show = true;
-                        if (!string.IsNullOrWhiteSpace(_createCodeFilter))
+                        if (!string.IsNullOrEmpty(codeFilter))
                         {
-                            show &= v.FullId.Contains(_createCodeFilter, StringComparison.OrdinalIgnoreCase);
+                            show &= v.FullId.Contains(codeFilter, StringComparison.OrdinalIgnoreCase);
                         }
                         if (!string.IsNullOrWhiteSpace(_createDescFilter))
                         {
@@ -802,12 +803,13 @@ internal sealed partial class CharaDataHubUi
                     InputComboHybrid("##AliasToAdd", "##AliasToAddPicker", ref _specificIndividualAdd, _pairManager.PairsWithGroups.Keys,
                         static pair => (pair.UserData.UID, pair.UserData.Alias, pair.UserData.AliasOrUID, pair.GetNote()));
                     ImGui.SameLine();
-                    using (ImRaii.Disabled(string.IsNullOrEmpty(_specificIndividualAdd)
-                        || updateDto.UserList.Any(f => string.Equals(f.UID, _specificIndividualAdd, StringComparison.Ordinal) || string.Equals(f.Alias, _specificIndividualAdd, StringComparison.Ordinal))))
+                    var individualToAdd = _specificIndividualAdd.Trim();
+                    using (ImRaii.Disabled(string.IsNullOrEmpty(individualToAdd)
+                        || updateDto.UserList.Any(f => string.Equals(f.UID, individualToAdd, StringComparison.Ordinal) || string.Equals(f.Alias, individualToAdd, StringComparison.Ordinal))))
                     {
                         if (_uiSharedService.IconButton(FontAwesomeIcon.Plus))
                         {
-                            updateDto.AddUserToList(_specificIndividualAdd);
+                            updateDto.AddUserToList(individualToAdd);
                             _specificIndividualAdd = string.Empty;
                         }
                     }
@@ -871,12 +873,13 @@ internal sealed partial class CharaDataHubUi
                     InputComboHybrid("##GroupAliasToAdd", "##GroupAliasToAddPicker", ref _specificGroupAdd, _pairManager.Groups.Keys,
                         group => (group.GID, group.Alias, group.AliasOrGID, _serverConfigurationManager.GetNoteForGid(group.GID)));
                     ImGui.SameLine();
-                    using (ImRaii.Disabled(string.IsNullOrEmpty(_specificGroupAdd)
-                        || updateDto.GroupList.Any(f => string.Equals(f.GID, _specificGroupAdd, StringComparison.Ordinal) || string.Equals(f.Alias, _specificGroupAdd, StringComparison.Ordinal))))
+                    var groupToAdd = _specificGroupAdd.Trim();
+                    using (ImRaii.Disabled(string.IsNullOrEmpty(groupToAdd)
+                        || updateDto.GroupList.Any(f => string.Equals(f.GID, groupToAdd, StringComparison.Ordinal) || string.Equals(f.Alias, groupToAdd, StringComparison.Ordinal))))
                     {
                         if (_uiSharedService.IconButton(FontAwesomeIcon.Plus))
                         {
-                            updateDto.AddGroupToList(_specificGroupAdd);
+                            updateDto.AddGroupToList(groupToAdd);
                             _specificGroupAdd = string.Empty;
                         }
                     }
@@ -949,14 +952,14 @@ internal sealed partial class CharaDataHubUi
             return;
         }
 
+        var trimmedValue = value.Trim();
         if (_openComboHybridEntries is null || !string.Equals(_openComboHybridId, comboId, StringComparison.Ordinal))
         {
-            var valueSnapshot = value;
             _openComboHybridEntries = comboEntries
                 .Select(parseEntry)
-                .Where(entry => entry.Id.Contains(valueSnapshot, StringComparison.OrdinalIgnoreCase)
-                    || (entry.Alias is not null && entry.Alias.Contains(valueSnapshot, StringComparison.OrdinalIgnoreCase))
-                    || (entry.Note is not null && entry.Note.Contains(valueSnapshot, StringComparison.OrdinalIgnoreCase)))
+                .Where(entry => entry.Id.Contains(trimmedValue, StringComparison.OrdinalIgnoreCase)
+                    || (entry.Alias is not null && entry.Alias.Contains(trimmedValue, StringComparison.OrdinalIgnoreCase))
+                    || (entry.Note is not null && entry.Note.Contains(trimmedValue, StringComparison.OrdinalIgnoreCase)))
                 .OrderBy(entry => entry.Note is null ? entry.AliasOrId : $"{entry.Note} ({entry.AliasOrId})", StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             _openComboHybridId = comboId;
@@ -967,8 +970,8 @@ internal sealed partial class CharaDataHubUi
         var width = ComponentWidth - 2 * ImGui.GetStyle().FramePadding.X - (_openComboHybridEntries.Length > 8 ? ImGui.GetStyle().ScrollbarSize : 0);
         foreach (var (id, alias, aliasOrId, note) in _openComboHybridEntries)
         {
-            var selected = !string.IsNullOrEmpty(value)
-                && (string.Equals(id, value, StringComparison.Ordinal) || string.Equals(alias, value, StringComparison.Ordinal));
+            var selected = !string.IsNullOrEmpty(trimmedValue)
+                && (string.Equals(id, trimmedValue, StringComparison.Ordinal) || string.Equals(alias, trimmedValue, StringComparison.Ordinal));
             using var font = ImRaii.PushFont(UiBuilder.MonoFont, note is null);
             if (ImGui.Selectable(note is null ? aliasOrId : $"{note} ({aliasOrId})", selected, ImGuiSelectableFlags.None, new(width, 0)))
             {

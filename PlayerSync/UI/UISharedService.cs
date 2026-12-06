@@ -19,7 +19,7 @@ using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI;
@@ -168,6 +168,17 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         ImGui.SetNextWindowPos(center, firstTimeOnly ? ImGuiCond.FirstUseEver : ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
     }
 
+    public static void CopyUidOnClick(string? uid)
+    {
+        if (string.IsNullOrEmpty(uid)) return;
+
+        if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+        if (ImGui.IsItemClicked())
+        {
+            ImGui.SetClipboardText(uid);
+        }
+    }
+
     public static void AttachToolTip(string text)
     {
         if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
@@ -288,6 +299,19 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         return (shouldHighlight, highlightColor);
     }
 
+    public (bool Enabled, uint Color) GetPairNameColorForUiList(Pair pair)
+    {
+        var (shouldHighlight, highlightColor) = ShouldHighlightOnHover(pair);
+        if (shouldHighlight)
+        {
+            return (true, Color(highlightColor));
+        }
+
+        var usePairColor = pair.IsDirectlyPaired && _configService.Current.ColorCodeDirectPairNames;
+        var pairColor = _configService.Current.DirectPairNameColor.Foreground | 0xFF000000u;
+        return (usePairColor, pairColor);
+    }
+
     public static bool CtrlPressed() => (GetKeyState(0xA2) & 0x8000) != 0 || (GetKeyState(0xA3) & 0x8000) != 0;
 
     public static void DrawGrouped(Action imguiDrawAction, float rounding = 5f, float? expectedWidth = null)
@@ -378,9 +402,10 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         drawList.AddText(textPos, fontColor, text);
     }
 
-    public static void DrawTree(string leafName, Action drawOnOpened, ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags.None)
+    public static void DrawTree(string leafName, Action drawOnOpened, ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags.None, string? uid = null)
     {
         using var tree = ImRaii.TreeNode(leafName, flags);
+        CopyUidOnClick(uid);
         if (tree)
         {
             drawOnOpened();
@@ -647,6 +672,17 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
             _configService.Save();
         }
         DrawHelpText("The storage is automatically governed by PlayerSync. It will clear itself automatically once it reaches the set capacity by removing the oldest unused files. You typically do not need to clear it yourself.");
+    }
+
+    public string? DrawPauseReasonFilter(string id)
+    {
+        ImGui.SetNextItemWidth(260f * ImGuiHelpers.GlobalScale);
+        var reason = DrawCombo(
+            $"Pause reason###{id}",
+            PauseReasonText.FilterOptions,
+            static reason => reason ?? PauseReasonText.AllPauseReasons,
+            initialSelectedItem: PauseReasonText.AllPauseReasons);
+        return string.Equals(reason, PauseReasonText.AllPauseReasons, StringComparison.Ordinal) ? null : reason;
     }
 
     public T? DrawCombo<T>(string comboName, IEnumerable<T> comboItems, Func<T?, string> toName,

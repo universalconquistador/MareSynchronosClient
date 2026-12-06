@@ -262,18 +262,20 @@ public class MyStagesWindow : WindowMediatorSubscriberBase
             doSearch = true;
         }
 
-        if (doSearch && _findText != "")
+        var findText = _findText.Trim();
+        if (doSearch && !string.IsNullOrEmpty(findText))
         {
+            _findText = findText;
             switch (_selectedFindType)
             {
                 case FindType.Stage:
-                    FindByStageId(_findText);
+                    FindByStageId(findText);
                     break;
                 case FindType.User:
-                    FindByUserId(_findText);
+                    FindByUserId(findText);
                     break;
                 case FindType.Group:
-                    FindByGroupId(_findText);
+                    FindByGroupId(findText);
                     break;
             }
         }

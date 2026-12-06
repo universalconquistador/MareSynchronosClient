@@ -72,6 +72,8 @@ public partial class SettingsUi
         var targetOnPairHover = _configService.Current.TargetPairsOnHover;
         var onHoverTargetType = _configService.Current.OnHoverTargetType;
         var singleClickPairPause = _configService.Current.NoPauseSubmenuForPairsOnMainUi;
+        var colorCodeDirectPairs = _configService.Current.ColorCodeDirectPairNames;
+        var directPairColor = _configService.Current.DirectPairNameColor;
 
         _uiShared.BigText("PlayerSync UI");
         ImGuiHelpers.ScaledDummy(2);
@@ -109,6 +111,23 @@ public partial class SettingsUi
                 _configService.Save();
             }
             if (!showAnalysisOnUi) ImGui.EndDisabled();
+        }
+
+        if (ImGui.Checkbox("Color Code Direct Pairs", ref colorCodeDirectPairs))
+        {
+            _configService.Current.ColorCodeDirectPairNames = colorCodeDirectPairs;
+            _configService.Save();
+        }
+        _uiShared.DrawHelpText("Use a different color for direct pairs in the pair lists.");
+
+        using (ImRaii.PushIndent(2))
+        using (ImRaii.Disabled(!colorCodeDirectPairs))
+        {
+            if (InputColorPicker("Pair Color", ref directPairColor, showGlow: false))
+            {
+                _configService.Current.DirectPairNameColor = directPairColor;
+                _configService.Save();
+            }
         }
 
         if (ImGui.Checkbox("Target players in game when moused over in the UI list", ref targetOnPairHover))
@@ -507,6 +526,24 @@ public partial class SettingsUi
         }
         _uiShared.DrawHelpText("This will open a popup that allows you to set the notes for a user after successfully adding them to your individual pairs.");
 
+        var openPopupOnPause = _configService.Current.OpenPopupOnPause;
+        if (ImGui.Checkbox("Open Notes Popup on user pause", ref openPopupOnPause))
+        {
+            _configService.Current.OpenPopupOnPause = openPopupOnPause;
+            _configService.Save();
+        }
+
+        using (ImRaii.PushIndent(2))
+        using (ImRaii.Disabled(!openPopupOnPause))
+        {
+            var addNotesForTimedPauses = _configService.Current.AddNotesForTimedPauses;
+            if (ImGui.Checkbox("Also add notes for timed pauses", ref addNotesForTimedPauses))
+            {
+                _configService.Current.AddNotesForTimedPauses = addNotesForTimedPauses;
+                _configService.Save();
+            }
+        }
+
         var autoPopulateNotes = _configService.Current.AutoPopulateEmptyNotesFromCharaName;
         if (ImGui.Checkbox("Automatically populate notes using player names", ref autoPopulateNotes))
         {
@@ -524,7 +561,6 @@ public partial class SettingsUi
         var onlineNotifs = _configService.Current.ShowOnlineNotifications;
         var onlineNotifsPairsOnly = _configService.Current.ShowOnlineNotificationsOnlyForIndividualPairs;
         var onlineNotifsNamedOnly = _configService.Current.ShowOnlineNotificationsOnlyForNamedPairs;
-        var lifestreamInvitesDirectPairsOnly = _configService.Current.LifestreamInvitesDirectPairsOnly;
         var notifyCannotSyncFiles = _configService.Current.ShowFileUnableToSyncNotification;
 
         _uiShared.BigText("Notifications");
@@ -655,33 +691,6 @@ public partial class SettingsUi
             _configService.Save();
         }
         _uiShared.DrawHelpText("Enabling this will only show online notifications (type: Info) for pairs where you have set an individual note.");
-        ident?.Dispose();
-        disabled?.Dispose();
-
-        if (_apiController.IsConnected)
-        {
-            var pref = _apiController.UserPreferences!;
-            var prefAllowLifestreamInvites = pref.IsEnableLifestreamInvites;
-            if (ImGui.Checkbox("Allow Lifestream Invites", ref prefAllowLifestreamInvites))
-            {
-                pref.IsEnableLifestreamInvites = prefAllowLifestreamInvites;
-                _ = _apiController.UserUpdatePreferences(pref);
-            }
-            _uiShared.DrawHelpText("This setting has no meaningful effect if you don't have Lifestream installed.");
-
-            using var ident2 = ImRaii.PushIndent(2);
-            using var disabled2 = ImRaii.Disabled(!prefAllowLifestreamInvites);
-
-            if (ImGui.Checkbox("Only allow invites from direct pairs.", ref lifestreamInvitesDirectPairsOnly))
-            {
-                _configService.Current.LifestreamInvitesDirectPairsOnly = lifestreamInvitesDirectPairsOnly;
-                _configService.Save();
-            }
-            _uiShared.DrawHelpText("Enabling this will only show Lifestream invites from users who are paired directly.");
-
-            ident2?.Dispose();
-            disabled2?.Dispose();
-        }
     }
 
     private void DrawInterfaceContext()
