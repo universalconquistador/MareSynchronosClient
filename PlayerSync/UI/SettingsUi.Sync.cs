@@ -106,7 +106,7 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("3) No nuisance behavior (crashing people, taking up entire screen, etc.)");
         UiSharedService.TextWrapped("4) All player actions are subject to the PlayerSync Terms of Service.");
         ImGuiHelpers.ScaledDummy(5f);
-        UiSharedService.ColorTextWrapped("Absolutely no kitten mods, underage looking characters, bestiality, or politically/racially offensive mods in ZoneSync.", ImGuiColors.DalamudRed);
+        UiSharedService.ColorTextWrapped("Absolutely no kitten mods, underage looking characters, bestiality, or politically/racially offensive mods in ZoneSync.", UiSharedService.ColorRGBWave());
         ImGuiHelpers.ScaledDummy(5f);
 
         bool warningConfirmed = !_zoneSyncConfigService.Current.UserHasConfirmedWarning;
