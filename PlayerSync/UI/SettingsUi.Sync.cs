@@ -105,7 +105,9 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("2) Pause unwanted user pairs as needed.");
         UiSharedService.TextWrapped("3) No nuisance behavior (crashing people, taking up entire screen, etc.)");
         UiSharedService.TextWrapped("4) All player actions are subject to the PlayerSync Terms of Service.");
-        ImGuiHelpers.ScaledDummy(10f);
+        ImGuiHelpers.ScaledDummy(5f);
+        UiSharedService.ColorTextWrapped("Absolutely no kitten mods, underage looking characters, bestiality, or politically/racially offensive mods in ZoneSync.", ImGuiColors.DalamudRed);
+        ImGuiHelpers.ScaledDummy(5f);
 
         bool warningConfirmed = !_zoneSyncConfigService.Current.UserHasConfirmedWarning;
         ImGui.BeginDisabled(warningConfirmed);
@@ -144,48 +146,59 @@ public partial class SettingsUi
         bool enablePvpSync = _zoneSyncConfigService.Current.EnablePvpSync;
         
         var zoneSyncBlockStart = ImGui.GetCursorScreenPos();
-        using (ImRaii.Disabled(_globalControlCountdown > 0 && zoneSyncEnabled))
+        var style = ImGui.GetStyle();
+        using (ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(style.IndentSpacing * 0.5f, style.CellPadding.Y)))
         {
-            if (ImGui.Checkbox("Open Fields", ref enableFieldSync))
+            using var areas = ImRaii.Table("##ZoneSyncAllowedAreas", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoHostExtendX | ImGuiTableFlags.NoPadOuterX | ImGuiTableFlags.NoSavedSettings);
+            if (areas)
             {
-                _zoneSyncConfigService.Current.EnableFieldSync = enableFieldSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                using var disabled = ImRaii.Disabled(_globalControlCountdown > 0 && zoneSyncEnabled);
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("Open Fields", ref enableFieldSync))
+                {
+                    _zoneSyncConfigService.Current.EnableFieldSync = enableFieldSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("Outdoor zones in the game.");
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("Residential", ref enableResidentialSync))
+                {
+                    _zoneSyncConfigService.Current.EnableResidentialSync = enableResidentialSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("Any area inside or containing player housing.");
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("Towns", ref enableTownSync))
+                {
+                    _zoneSyncConfigService.Current.EnableTownSync = enableTownSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("All major towns in the game.");
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("Dungeons", ref enableDungeonSync))
+                {
+                    _zoneSyncConfigService.Current.EnableDungeonSync = enableDungeonSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("Dungeons, Trials, Raids, etc...");
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("PvP", ref enablePvpSync))
+                {
+                    _zoneSyncConfigService.Current.EnablePvpSync = enablePvpSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("Frontlines, Rival Wings, and Crystalline Conflict.");
             }
-            _uiShared.DrawHelpText("Outdoor zones in the game.");
-            if (ImGui.Checkbox("Residential", ref enableResidentialSync))
-            {
-                _zoneSyncConfigService.Current.EnableResidentialSync = enableResidentialSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
-            }
-            _uiShared.DrawHelpText("Any area inside or containing player housing.");
-            if (ImGui.Checkbox("Towns", ref enableTownSync))
-            {
-                _zoneSyncConfigService.Current.EnableTownSync = enableTownSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
-            }
-            _uiShared.DrawHelpText("All major towns in the game.");
-            if (ImGui.Checkbox("Dungeons", ref enableDungeonSync))
-            {
-                _zoneSyncConfigService.Current.EnableDungeonSync = enableDungeonSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
-            }
-            _uiShared.DrawHelpText("Dungeons, Trials, Raids, etc...");
-            if (ImGui.Checkbox("PvP", ref enablePvpSync))
-            {
-                _zoneSyncConfigService.Current.EnablePvpSync = enablePvpSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
-            }
-            _uiShared.DrawHelpText("Frontlines, Rival Wings, and Crystalline Conflict.");
         }
         if (_globalControlCountdown != 0 && zoneSyncEnabled &&
             ImGui.IsMouseHoveringRect(zoneSyncBlockStart, new Vector2(zoneSyncBlockStart.X + ImGui.GetContentRegionAvail().X, ImGui.GetCursorScreenPos().Y)))
@@ -209,19 +222,11 @@ public partial class SettingsUi
         ImGui.TextWrapped("ZoneSync filters apply to ZoneSync-only pairs (not direct pairs or pairs from Syncshells.)");
         UiSharedService.ColorTextWrapped("Changing these options will redraw all visible pairs around you.", ImGuiColors.DalamudRed);
 
-        bool filerAnimations = _zoneSyncConfigService.Current.ZoneSyncFilterAnimations;
         bool filterSounds = _zoneSyncConfigService.Current.ZoneSyncFilterSounds;
         bool filterVfx = _zoneSyncConfigService.Current.ZoneSyncFilterVfx;
+        bool filterAnimations = _zoneSyncConfigService.Current.ZoneSyncFilterAnimations;
 
-        if (ImGui.Checkbox("Filter Animations", ref filerAnimations))
-        {
-            _zoneSyncConfigService.Current.ZoneSyncFilterAnimations = filerAnimations;
-            _zoneSyncConfigService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
-        }
-        _uiShared.DrawHelpText("Prevent the loading of modded animations for players only paired via ZoneSync.");
-
-        if (ImGui.Checkbox("Filter Sounds", ref filterSounds))
+        if (ImGui.Checkbox("Filter out modded sounds##ZoneSync", ref filterSounds))
         {
             _zoneSyncConfigService.Current.ZoneSyncFilterSounds = filterSounds;
             _zoneSyncConfigService.Save();
@@ -229,13 +234,21 @@ public partial class SettingsUi
         }
         _uiShared.DrawHelpText("Prevent the loading of modded sounds for players only paired via ZoneSync.");
 
-        if (ImGui.Checkbox("Filter Vfx", ref filterVfx))
+        if (ImGui.Checkbox("Filter out modded vfx##ZoneSync", ref filterVfx))
         {
             _zoneSyncConfigService.Current.ZoneSyncFilterVfx = filterVfx;
             _zoneSyncConfigService.Save();
             Mediator.Publish(new ChangeFilterMessage());
         }
         _uiShared.DrawHelpText("Prevent the loading of modded VFX for players only paired via ZoneSync.");
+
+        if (ImGui.Checkbox("Filter out modded animations##ZoneSync", ref filterAnimations))
+        {
+            _zoneSyncConfigService.Current.ZoneSyncFilterAnimations = filterAnimations;
+            _zoneSyncConfigService.Save();
+            Mediator.Publish(new ChangeFilterMessage());
+        }
+        _uiShared.DrawHelpText("Prevent the loading of modded animations for players only paired via ZoneSync.");
 
         ImGuiHelpers.ScaledDummy(5f);
         UiSharedService.TextWrapped("ZoneSync Synchshell permissions are based on your Default Permission Settings.");
