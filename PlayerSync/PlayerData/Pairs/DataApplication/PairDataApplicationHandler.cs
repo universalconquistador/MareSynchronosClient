@@ -1280,13 +1280,24 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
 
             if (dataApplication.UpdateModdedPaths)
             {
-                LastAppliedDataBytes = -1;
-                foreach (var path in moddedPathsData.Values.Distinct(StringComparer.OrdinalIgnoreCase).Select(v => new FileInfo(v)).Where(p => p.Exists))
+                long appliedDataBytes = await Task.Run(() =>
                 {
-                    if (LastAppliedDataBytes == -1) LastAppliedDataBytes = 0;
+                    long totalBytes = -1;
+                    foreach (var path in moddedPathsData.Values.Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var file = new FileInfo(path);
+                        if (file.Exists)
+                        {
+                            totalBytes = Math.Max(0, totalBytes) + file.Length;
+                        }
+                    }
 
-                    LastAppliedDataBytes += path.Length;
-                }
+                    return totalBytes;
+                }, cancellationToken).ConfigureAwait(false);
+
+                cancellationToken.ThrowIfCancellationRequested();
+                LastAppliedDataBytes = appliedDataBytes;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
