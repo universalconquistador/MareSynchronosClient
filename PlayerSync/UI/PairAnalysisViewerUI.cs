@@ -668,9 +668,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
         UiSharedService.TextWrapped("Players may be paused manually, or automatically from exceeding performance thresholds.");
         ImGuiHelpers.ScaledDummy(2f);
 
-        ImGui.SetNextItemWidth(280f * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("Filter##pausedPairs", ref _pausedPairFilter, 128);
-        var selectedReason = _uiSharedService.DrawPauseReasonFilter("pairAnalysisPausedReasonFilter");
+        var selectedReason = _uiSharedService.DrawPausedPairFilters("pairAnalysisPausedReasonFilter", ref _pausedPairFilter);
         ImGuiHelpers.ScaledDummy(2f);
 
         var available = ImGui.GetContentRegionAvail();

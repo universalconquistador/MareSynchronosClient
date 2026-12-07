@@ -86,6 +86,8 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
     public string AuthFailureMessage { get; private set; } = string.Empty;
 
+    public DateTime? AuthTokenValidUntilUtc => _tokenProvider.CurrentTokenValidUntilUtc;
+
     public Version CurrentClientVersion => _connectionDto?.CurrentClientVersion ?? new Version(0, 0, 0);
 
     public DefaultPermissionsDto? DefaultPermissions => _connectionDto?.DefaultPreferredPermissions ?? null;
@@ -604,6 +606,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
     public async Task<ConnectionDto> GetConnectionDtoAsync(bool publishConnected)
     {
+        var connectionToken = _connectionCancellationTokenSource.Token;
         var dto = await _mareHub!.InvokeAsync<ConnectionDto>(nameof(GetConnectionDto)).ConfigureAwait(false);
         lock (_blockedPairsLock)
         {
@@ -612,7 +615,16 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             _blockedPairsListTask = null;
         }
 
-        if (publishConnected) Mediator.Publish(new ConnectedMessage(dto));
+        if (!connectionToken.IsCancellationRequested)
+        {
+            _termsOfServiceRequest = FetchTermsOfServiceAsync(_serverManager.RealApiUrl, connectionToken);
+        }
+
+        if (publishConnected)
+        {
+            Mediator.Publish(new ConnectedMessage(dto));
+        }
+
         return dto;
     }
 

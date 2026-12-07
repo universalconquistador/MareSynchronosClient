@@ -674,14 +674,23 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         DrawHelpText("The storage is automatically governed by PlayerSync. It will clear itself automatically once it reaches the set capacity by removing the oldest unused files. You typically do not need to clear it yourself.");
     }
 
-    public string? DrawPauseReasonFilter(string id)
+    public string? DrawPausedPairFilters(string id, ref string filter)
     {
-        ImGui.SetNextItemWidth(260f * ImGuiHelpers.GlobalScale);
+        const string filterLabel = "Filter";
+        var style = ImGui.GetStyle();
+        var labelAndSpacingWidth = ImGui.CalcTextSize(filterLabel).X + style.ItemInnerSpacing.X + style.ItemSpacing.X;
+        var width = MathF.Max(1f, MathF.Min(260f * ImGuiHelpers.GlobalScale, (ImGui.GetContentRegionAvail().X - labelAndSpacingWidth) / 2f));
+        ImGui.SetNextItemWidth(width);
         var reason = DrawCombo(
-            $"Pause reason###{id}",
+            $"###{id}",
             PauseReasonText.FilterOptions,
             static reason => reason ?? PauseReasonText.AllPauseReasons,
             initialSelectedItem: PauseReasonText.AllPauseReasons);
+
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(width);
+        ImGui.InputText($"{filterLabel}##pausedPairs", ref filter, 128);
+
         return string.Equals(reason, PauseReasonText.AllPauseReasons, StringComparison.Ordinal) ? null : reason;
     }
 
