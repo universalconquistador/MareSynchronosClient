@@ -25,10 +25,11 @@ public class DrawFolderGroup : DrawFolderBase
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly StageConfigService _stageConfigService;
     private readonly IBroadcastManager _broadcastManager;
+    private readonly TopTabMenu _tabMenu;
 
     public DrawFolderGroup(string id, GroupFullInfoDto groupFullInfoDto, ApiController apiController,
         IImmutableList<DrawUserPair> drawPairs, IImmutableList<Pair> allPairs, TagHandler tagHandler, IdDisplayHandler idDisplayHandler,
-        MareMediator mareMediator, PairManager pairManager, ServerConfigurationManager serverConfigurationManager, UiSharedService uiSharedService, StageConfigService stageConfigService, IBroadcastManager broadcastManager) :
+        MareMediator mareMediator, PairManager pairManager, ServerConfigurationManager serverConfigurationManager, UiSharedService uiSharedService, StageConfigService stageConfigService, IBroadcastManager broadcastManager, TopTabMenu tabMenu) :
         base(id, drawPairs, allPairs, tagHandler, uiSharedService)
     {
         _groupFullInfoDto = groupFullInfoDto;
@@ -39,6 +40,7 @@ public class DrawFolderGroup : DrawFolderBase
         _serverConfigurationManager = serverConfigurationManager;
         _stageConfigService = stageConfigService;
         _broadcastManager = broadcastManager;
+        _tabMenu = tabMenu;
     }
 
     protected override bool RenderIfEmpty => true;
@@ -285,8 +287,9 @@ public class DrawFolderGroup : DrawFolderBase
     {
         var spacingX = ImGui.GetStyle().ItemSpacing.X;
 
-        FontAwesomeIcon pauseIcon = _groupFullInfoDto.GroupUserPermissions.IsPaused() ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause;
-        var pauseButtonSize = _uiSharedService.GetIconButtonSize(pauseIcon);
+        bool isZoneSync = _groupFullInfoDto.PublicData.IsZoneSync;
+        FontAwesomeIcon actionIcon = isZoneSync ? FontAwesomeIcon.TimesCircle : (_groupFullInfoDto.GroupUserPermissions.IsPaused() ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause);
+        var actionButtonSize = _uiSharedService.GetIconButtonSize(actionIcon);
 
         var userCogButtonSize = _uiSharedService.GetIconSize(FontAwesomeIcon.UsersCog);
 
@@ -294,7 +297,7 @@ public class DrawFolderGroup : DrawFolderBase
         var individualAnimDisabled = _groupFullInfoDto.GroupUserPermissions.IsDisableAnimations();
         var individualVFXDisabled = _groupFullInfoDto.GroupUserPermissions.IsDisableVFX();
 
-        var infoIconPosDist = currentRightSideX - pauseButtonSize.X - spacingX;
+        var infoIconPosDist = currentRightSideX - actionButtonSize.X - spacingX;
 
         ImGui.SameLine(infoIconPosDist - userCogButtonSize.X);
 
@@ -350,7 +353,16 @@ public class DrawFolderGroup : DrawFolderBase
         }
 
         ImGui.SameLine();
-        if (_uiSharedService.IconButton(pauseIcon))
+        if (isZoneSync)
+        {
+            using var disabled = ImRaii.Disabled(!_tabMenu.CanToggleZoneSync || !_tabMenu.ZoneSyncEnabled);
+            if (_uiSharedService.IconButton(actionIcon))
+            {
+                _tabMenu.SetZoneSyncEnabled(false);
+            }
+            UiSharedService.AttachToolTip("Disable ZoneSync");
+        }
+        else if (_uiSharedService.IconButton(actionIcon))
         {
             var perm = _groupFullInfoDto.GroupUserPermissions;
             if (!perm.IsPaused())

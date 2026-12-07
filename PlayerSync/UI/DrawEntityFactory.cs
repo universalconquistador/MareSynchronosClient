@@ -63,11 +63,11 @@ public class DrawEntityFactory
 
     public DrawFolderGroup CreateDrawGroupFolder(GroupFullInfoDto groupFullInfoDto,
         Dictionary<Pair, List<GroupFullInfoDto>> filteredPairs,
-        IImmutableList<Pair> allPairs)
+        IImmutableList<Pair> allPairs, TopTabMenu tabMenu)
     {
         return new DrawFolderGroup(groupFullInfoDto.Group.GID, groupFullInfoDto, _apiController,
             filteredPairs.Select(p => CreateDrawPair(groupFullInfoDto.Group.GID + p.Key.UserData.UID, p.Key, p.Value, groupFullInfoDto)).ToImmutableList(),
-            allPairs, _tagHandler, _uidDisplayHandler, _mediator, _pairManager, _serverConfigurationManager, _uiSharedService, _stageConfigService, _broadcastManager);
+            allPairs, _tagHandler, _uidDisplayHandler, _mediator, _pairManager, _serverConfigurationManager, _uiSharedService, _stageConfigService, _broadcastManager, tabMenu);
     }
 
     public DrawFolderTag CreateDrawTagFolder(string tag,
