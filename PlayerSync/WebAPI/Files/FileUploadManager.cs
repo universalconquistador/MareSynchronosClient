@@ -384,7 +384,7 @@ public sealed class FileUploadManager : DisposableMediatorSubscriberBase
                 verifiedTime = DateTime.MinValue;
             }
 
-            if (verifiedTime < DateTime.UtcNow.Subtract(TimeSpan.FromMinutes(10)))
+            if (verifiedTime < DateTime.UtcNow.Subtract(TimeSpan.FromMinutes(10)) && !_orchestrator.ForbiddenTransfers.Exists(f => string.Equals(f.Hash, item, StringComparison.OrdinalIgnoreCase)))
             {
                 Logger.LogTrace("Verifying {item}, last verified: {date}", item, verifiedTime);
                 unverifiedUploadHashes.Add(item);
