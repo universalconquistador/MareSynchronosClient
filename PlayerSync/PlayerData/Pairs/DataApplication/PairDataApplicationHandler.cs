@@ -66,6 +66,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     private readonly FileCacheManager _fileDbManager;
     private readonly GameObjectHandlerFactory _gameObjectHandlerFactory;
     private readonly IpcManager _ipcManager;
+    private readonly PairDataApplicationManager _pairDataApplicationManager;
     private readonly PlayerPerformanceService _playerPerformanceService;
     private readonly PluginWarningNotificationService _pluginWarningNotificationManager;
     private readonly PlayerPerformanceConfigService _performanceConfig;
@@ -117,12 +118,14 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         PlayerPerformanceConfigService performanceConfig,
         PerformanceConfigurationManager performanceConfigurationManager,
         ZoneSyncConfigService zoneSyncConfig,
-        IDataManager dataManager
+        IDataManager dataManager,
+        PairDataApplicationManager pairDataApplicationManager
         ) : base(logger, mediator)
     {
         Pair = pair;
         _gameObjectHandlerFactory = gameObjectHandlerFactory;
         _ipcManager = ipcManager;
+        _pairDataApplicationManager = pairDataApplicationManager;
         _downloadManager = transferManager;
         _pluginWarningNotificationManager = pluginWarningNotificationManager;
         _dalamudUtil = dalamudUtil;
@@ -247,7 +250,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             string honorificData = string.IsNullOrEmpty(_cachedData.HonorificData) ? string.Empty : Encoding.UTF8.GetString(Convert.FromBase64String(_cachedData.HonorificData));
             _dalamudUtil.RunOnFrameworkThread(() =>
             {
-                if (_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player) && _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out _, out var index))
+                if (_pairDataApplicationManager.TryRevertPendingPairOnFramework(Pair.ContendId, ObjectKind.Player) && _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out _, out var index))
                 {
                     _ipcManager.Honorific.SetTitleOnFramework(index, honorificData);
                 }
@@ -264,7 +267,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             Logger.LogTrace("Reapplying Pet Names data for {this}", this);
             _dalamudUtil.RunOnFrameworkThread(() =>
             {
-                if (_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player) && _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out _, out var index))
+                if (_pairDataApplicationManager.TryRevertPendingPairOnFramework(Pair.ContendId, ObjectKind.Player) && _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out _, out var index))
                 {
                     _ipcManager.PetNames.SetPlayerDataOnFramework(index, _cachedData.PetNamesData);
                 }
@@ -286,7 +289,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
 
             _dalamudUtil.RunOnFrameworkThread(() =>
             {
-                if (!_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player))
+                if (!_pairDataApplicationManager.TryRevertPendingPairOnFramework(Pair.ContendId, ObjectKind.Player))
                 {
                     return;
                 }
@@ -506,7 +509,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         {
             try
             {
-                if (!_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player) || !_dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out var index))
+                if (!_pairDataApplicationManager.TryRevertPendingPairOnFramework(Pair.ContendId, ObjectKind.Player) || !_dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out var index))
                 {
                     return;
                 }
@@ -1441,7 +1444,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                                     throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Character data application deferred because the player became unavailable");
                                 }
 
-                                if (!_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, objectKind))
+                                if (!_pairDataApplicationManager.TryRevertPendingPairOnFramework(Pair.ContendId, objectKind))
                                 {
                                     throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Previous pair appearance cleanup is still pending!");
                                 }
@@ -1986,7 +1989,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                     objectKinds.Add(ObjectKind.Player);
                 }
 
-                _ipcManager.RevertOrQueuePairOnFramework(_dalamudUtil, contentId, name ?? string.Empty, applicationId, _penumbraCollection, _customizeIds.Values, objectKinds);
+                _pairDataApplicationManager.RevertOrQueuePairOnFramework(contentId, name ?? string.Empty, applicationId, _penumbraCollection, _customizeIds.Values, objectKinds);
             }).GetAwaiter().GetResult();
         }
         catch (Exception ex)
@@ -2043,7 +2046,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             return;
         }
 
-        if (_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player))
+        if (_pairDataApplicationManager.TryRevertPendingPairOnFramework(Pair.ContendId, ObjectKind.Player))
         {
             _ipcManager.Glamourer.TryLockVanillaAppearanceOnFramework(characterIndex, applicationId);
         }
