@@ -62,6 +62,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         _pairManager = pairManager;
         _maxConcurrentApplyData = _configurationService.Current.MaxConcurrentApplications < 1 ? 1 : _configurationService.Current.MaxConcurrentApplications;
 
+        Mediator.Subscribe<DelayedFrameworkUpdateMessage>(this, _ => _ipcManager.UpdatePendingPairRevertsOnFramework(_dalamudUtilService));
         Mediator.Subscribe<AdaptiveVisibilityChangedMessage>(this, _ => RefreshAdaptiveVisibility());
         Mediator.Subscribe<ReapplyCachedPairDataMessage>(this, (msg) =>
         {

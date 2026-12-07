@@ -160,11 +160,16 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         }
     }
 
-    public unsafe void RevertOnFramework(ILogger logger, Guid applicationId, nint address)
+    public void RevertOnFramework(ILogger logger, Guid applicationId, nint address)
     {
-        if ((!APIAvailable) || _dalamudUtil.IsZoning)
+        TryRevertOnFramework(logger, applicationId, address);
+    }
+
+    public unsafe bool TryRevertOnFramework(ILogger logger, Guid applicationId, nint address)
+    {
+        if (!APIAvailable || _dalamudUtil.IsZoning || address == nint.Zero)
         {
-            return;
+            return false;
         }
 
         try
@@ -172,11 +177,14 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
             var chara = (Character*)address;
             var idx = chara->ObjectIndex;
             _glamourerUnlock.Invoke(idx, LockCode);
-            _glamourerRevert.Invoke(idx, LockCode);
+
+            return _glamourerRevert.Invoke(idx, LockCode) is GlamourerApiEc.Success or GlamourerApiEc.NothingDone or GlamourerApiEc.InvalidKey or GlamourerApiEc.ActorNotHuman;
         }
         catch
         {
             logger.LogWarning("[{appid}] Error during GlamourerRevert for", applicationId);
+
+            return false;
         }
     }
 

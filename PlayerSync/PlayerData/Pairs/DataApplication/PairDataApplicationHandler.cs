@@ -87,6 +87,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         new KeyValuePair<PlayerChanges, double>(change, 0d))))));
 
     private GameObjectHandler? _charaHandler;
+    private ulong _contentId;
     private CharacterData? _cachedData = null;
     private CharacterData? _pendingData = null;
     private Guid? _penumbraCollection;
@@ -212,6 +213,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     public async Task Initialize(GameObjectHandler charaHandler)
     {
         _charaHandler = charaHandler;
+        _contentId = charaHandler.ContentId;
         await _dalamudUtil.RunOnFrameworkThread(() =>
         {
             charaHandler.DrawCompleted += OnCharacterDrawCompleted;
@@ -245,8 +247,10 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             string honorificData = string.IsNullOrEmpty(_cachedData.HonorificData) ? string.Empty : Encoding.UTF8.GetString(Convert.FromBase64String(_cachedData.HonorificData));
             _dalamudUtil.RunOnFrameworkThread(() =>
             {
-                _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out _, out var index);
-                _ipcManager.Honorific.SetTitleOnFramework(index, honorificData);
+                if (_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player) && _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out _, out var index))
+                {
+                    _ipcManager.Honorific.SetTitleOnFramework(index, honorificData);
+                }
             }).GetAwaiter().GetResult();
         });
 
@@ -260,8 +264,10 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             Logger.LogTrace("Reapplying Pet Names data for {this}", this);
             _dalamudUtil.RunOnFrameworkThread(() =>
             {
-                _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out _, out var index);
-                _ipcManager.PetNames.SetPlayerDataOnFramework(index, _cachedData.PetNamesData);
+                if (_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player) && _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out _, out var index))
+                {
+                    _ipcManager.PetNames.SetPlayerDataOnFramework(index, _cachedData.PetNamesData);
+                }
             }).GetAwaiter().GetResult();
         });
 
@@ -280,6 +286,11 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
 
             _dalamudUtil.RunOnFrameworkThread(() =>
             {
+                if (!_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player))
+                {
+                    return;
+                }
+
                 _dalamudUtil.TryActOnFramework(Pair.ContendId, (chara, address) =>
                 {
                     bool registered = _ipcManager.Loci.RegisterActorOnFramework(address);
@@ -495,7 +506,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         {
             try
             {
-                if (!_dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out var index))
+                if (!_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player) || !_dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out var index))
                 {
                     return;
                 }
@@ -1430,6 +1441,11 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
                                     throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Character data application deferred because the player became unavailable");
                                 }
 
+                                if (!_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, objectKind))
+                                {
+                                    throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Previous pair appearance cleanup is still pending!");
+                                }
+
                                 var playerIndex = player.ObjectIndex;
                                 var characterIndex = chara.ObjectIndex;
 
@@ -1923,91 +1939,12 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         return _performanceConfig.Current.TextureCompressionModeOrDefault;
     }
 
-    // Do not call this from a RunOnFramwork Task!
-    private async Task RevertCustomizationDataAsync(ObjectKind objectKind, string name, Guid applicationId, CancellationToken cancelToken)
-    {
-        Logger.LogDebug("[{applicationId}] Reverting all Customization for {alias}/{name} {objectKind}", applicationId, Pair.UserData.AliasOrUID, name, objectKind);
-
-        if (_customizeIds.TryGetValue(objectKind, out var customizeId))
-        {
-            _customizeIds.Remove(objectKind);
-        }
-
-        await _dalamudUtil.RunOnFrameworkThread(() =>
-        {
-            if (!_dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var playerAddress, out _))
-            {
-                Logger.LogWarning("[{applicationId}] Reverting of {kind} for {pair} failed, no target address", applicationId, objectKind, Pair.PairUIDName);
-
-                return;
-            }
-
-            if (objectKind == ObjectKind.Player)
-            {
-                Stopwatch stopwatch = Stopwatch.StartNew();
-                Logger.LogDebug("[{applicationId}] Starting revert player for {name} on the framework thread.", applicationId, name);
-
-                try
-                {
-                    _ipcManager.Glamourer.RevertOnFramework(Logger, applicationId, playerAddress);
-                    _ipcManager.Heels.RestoreOffsetForPlayerFromFramework(playerAddress);
-                    _ipcManager.CustomizePlus.RevertByIdFromFramework(customizeId);
-                    _ipcManager.Honorific.ClearTitleFromFramework(playerAddress);
-                    _ipcManager.Moodles.RevertStatusOnFramework(playerAddress);
-                    _ipcManager.PetNames.ClearPlayerDataOnFramework(playerAddress);
-                    _ipcManager.Loci.UnregisterActorFromFramework(playerAddress);
-                    _ipcManager.Penumbra.RedrawOnFramework(Logger, applicationId, playerAddress);
-                }
-                finally
-                {
-                    stopwatch.Stop();
-                    Logger.LogDebug("[{applicationId}] Finished revert player for {name} on the framework thread in {ms}ms", applicationId, name, stopwatch.ElapsedMilliseconds);
-                }
-            }
-            else if (objectKind == ObjectKind.MinionOrMount)
-            {
-                var minionOrMount = _dalamudUtil.GetMinionOrMountPtrFromFramework(playerAddress);
-                if (minionOrMount != nint.Zero)
-                {
-                    _ipcManager.CustomizePlus.RevertByIdFromFramework(customizeId);
-                    _ipcManager.Loci.UnregisterBuddyFromFramework(name, minionOrMount);
-                    _ipcManager.Glamourer.RevertOnFramework(Logger, applicationId, minionOrMount);
-                    _ipcManager.Penumbra.RedrawOnFramework(Logger, applicationId, minionOrMount);
-                }
-            }
-            else if (objectKind == ObjectKind.Pet)
-            {
-                var pet = _dalamudUtil.GetPetPtrFromFramework(playerAddress);
-                if (pet != nint.Zero)
-                {
-                    _ipcManager.CustomizePlus.RevertByIdFromFramework(customizeId);
-                    _ipcManager.Loci.UnregisterBuddyFromFramework(name, pet);
-                    _ipcManager.Glamourer.RevertOnFramework(Logger, applicationId, pet);
-                    _ipcManager.Penumbra.RedrawOnFramework(Logger, applicationId, pet);
-                }
-            }
-            else if (objectKind == ObjectKind.Companion)
-            {
-                var companion = _dalamudUtil.GetCompanionPtrFromFramework(playerAddress);
-                if (companion != nint.Zero)
-                {
-                    _ipcManager.CustomizePlus.RevertByIdFromFramework(customizeId);
-                    _ipcManager.Loci.UnregisterBuddyFromFramework(name, companion);
-                    _ipcManager.Glamourer.RevertOnFramework(Logger, applicationId, companion);
-                    _ipcManager.Penumbra.RedrawOnFramework(Logger, applicationId, companion);
-                }
-            }
-
-        }).ConfigureAwait(false);
-
-        Pair.LastLoadedSoundSinceRedrawTime = null;
-    }
-
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
 
-        var charaHandler = Pair.CachedPlayer?.CharacterHandler;
+        var charaHandler = _charaHandler ?? Pair.CachedPlayer?.CharacterHandler;
+        var contentId = _contentId != 0 ? _contentId : Pair.ContendId;
         if (charaHandler != null)
         {
             charaHandler.DrawCompleted -= OnCharacterDrawCompleted;
@@ -2015,7 +1952,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
 
         Stopwatch stopwatch = Stopwatch.StartNew();
         SetUploading(isUploading: false);
-        var name = Pair.PlayerName;
+        var name = string.IsNullOrEmpty(Pair.PlayerName) ? charaHandler?.Name ?? string.Empty : Pair.PlayerName;
         Logger.LogDebug("Disposing {name} ({user})", name, Pair);
         try
         {
@@ -2032,66 +1969,29 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             // THIS IS REQUIRED else the plugin unload will lock the game (feel free to fix)
             if (_lifetime.ApplicationStopping.IsCancellationRequested) return;
 
-            if (_dalamudUtil is { IsZoning: false, IsInCutscene: false } && !string.IsNullOrEmpty(name))
+            _dalamudUtil.RunOnFrameworkThread(() =>
             {
-                Logger.LogTrace("[{applicationId}] Restoring state for {name} ({OnlineUser})", applicationId, name, Pair.UserPair);
-
-                if (_penumbraCollection != null)
+                var objectKinds = _customizeIds.Keys.Concat(_lociRegistrations.Keys).ToHashSet();
+                foreach (var data in new[] { _cachedData, _pendingData })
                 {
-                    Logger.LogDebug("[{applicationId}] Removing Temp Collection for {name} ({user})", applicationId, name, Pair.UserPair);
-                    _dalamudUtil.RunOnFrameworkThread(() =>
+                    if (data != null)
                     {
-                        _ipcManager.Penumbra.RemoveTemporaryCollectionOnFramework(Logger, applicationId, _penumbraCollection.Value);
-
-                    }).GetAwaiter().GetResult();
-                }
-
-                bool isVisible = Pair.IsVisible;
-                var fileReplacements = _cachedData?.FileReplacements ?? _pendingData?.FileReplacements ?? [];
-                if (!isVisible || (_keepVanillaAppearance && !fileReplacements.ContainsKey(ObjectKind.Player)))
-                {
-                    Logger.LogDebug("[{applicationId}] Restoring Glamourer for {name} ({user})", applicationId, name, Pair.UserPair);
-                    _dalamudUtil.RunOnFrameworkThread(() =>
-                    {
-                        if (isVisible && _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out _))
-                        {
-                            _ipcManager.Glamourer.RevertOnFramework(Logger, applicationId, address);
-                        }
-                        else
-                        {
-                            _ipcManager.Glamourer.RevertByNameOnFramework(Logger, name, applicationId);
-                        }
-                    }).GetAwaiter().GetResult();
-                }
-                if (isVisible)
-                {
-                    using var cts = new CancellationTokenSource();
-                    cts.CancelAfter(TimeSpan.FromSeconds(60));
-
-                    Logger.LogInformation("[{applicationId}] CachedData is null {isNull}, contains things: {contains}",
-                        applicationId, _cachedData == null, _cachedData?.FileReplacements.Any() ?? false);
-
-                    foreach (var objectKind in fileReplacements.Keys)
-                    {
-                        try
-                        {
-                            // NOTE: THIS CAN FREEZE THE GAME - Archon, can you give me any details on this comment?
-                            RevertCustomizationDataAsync(objectKind, name, applicationId, cts.Token).GetAwaiter().GetResult();
-                        }
-                        catch (InvalidOperationException ex)
-                        {
-                            Logger.LogWarning(ex, "Failed disposing player (not present anymore?)");
-                            // TODO: a tracking service to try and revert these players again once seen
-                            break;
-                        }
+                        objectKinds.UnionWith(data.FileReplacements.Keys);
+                        objectKinds.UnionWith(data.GlamourerData.Keys);
+                        objectKinds.Add(ObjectKind.Player);
                     }
                 }
-            }
+                if (_keepVanillaAppearance)
+                {
+                    objectKinds.Add(ObjectKind.Player);
+                }
+
+                _ipcManager.RevertOrQueuePairOnFramework(_dalamudUtil, contentId, name ?? string.Empty, applicationId, _penumbraCollection, _customizeIds.Values, objectKinds);
+            }).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Error on disposal of {name}", name);
-            // TODO: a tracking service to try and revert these players again once seen
         }
         finally
         {
@@ -2143,7 +2043,10 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             return;
         }
 
-        _ipcManager.Glamourer.TryLockVanillaAppearanceOnFramework(characterIndex, applicationId);
+        if (_ipcManager.TryRevertPendingPairOnFramework(_dalamudUtil, Pair.ContendId, ObjectKind.Player))
+        {
+            _ipcManager.Glamourer.TryLockVanillaAppearanceOnFramework(characterIndex, applicationId);
+        }
     }
 
     private bool IsVanillaEnforced()
