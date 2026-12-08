@@ -6,6 +6,8 @@ public interface IIpcCaller : IDisposable
 {
     bool APIAvailable { get; }
     void CheckAPI();
+    string Description { get; }
+    string RepoUrl { get; }
 
     static void GetIPCTimeToCompletion(Action act, out double elapsedTimeMilliseconds)
     {

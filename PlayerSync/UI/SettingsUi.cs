@@ -30,6 +30,7 @@ namespace MareSynchronos.UI;
 
 public partial class SettingsUi : WindowMediatorSubscriberBase
 {
+    private const string SettingsWindowId = "###PlayerSyncSettings";
     private readonly ApiController _apiController;
     private readonly CacheMonitor _cacheMonitor;
     private readonly MareConfigService _configService;
@@ -62,10 +63,10 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private UiNav.NavItem<SettingsNav>? _selectedNavItem;
 
     private bool _readClearCache = false;
-    private int _selectedEntry = -1;
-    private int _selectedHeightEntry = -1;
-    private int _selectedOverrideEntry = -1;
-    private int _selectedOverrideFilterEntry = -1;
+    private string? _selectedEntry;
+    private string? _selectedHeightEntry;
+    private string? _selectedOverrideEntry;
+    private string? _selectedOverrideFilterEntry;
     private string _uidToAddForIgnore = string.Empty;
     private string _uidToAddForHeightIgnore = string.Empty;
     private string _uidToAddForOverride = string.Empty;
@@ -80,6 +81,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly object _loadGatewaysLock = new();
     private bool _isLoadingGateways;
     private bool _gatewayLoadRequested;
+    private long _nextAuthTokenTitleUpdate;
     private string? _selectedGateway;
     private string? _selectedServicegateway;
     private bool _hasConnectionChanges;
@@ -103,7 +105,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
-        PreloaderService preloaderService) : base(logger, mediator, "PlayerSync Settings", performanceCollector)
+        PreloaderService preloaderService) : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
     {
         _configService = configService;
         _stageConfigService = stageConfigService;
@@ -175,8 +177,25 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     /// <summary>Reloads state in SettingsUi.Transfers.cs.</summary>
     partial void OnOpenTransfers();
 
+    public override void PreDraw()
+    {
+        base.PreDraw();
+
+        var now = Environment.TickCount64;
+        if (now < _nextAuthTokenTitleUpdate)
+        {
+            return;
+        }
+
+        _nextAuthTokenTitleUpdate = now + 1000; // update every 1000ms
+        var validUntil = _apiController.AuthTokenValidUntilUtc;
+        var lifetime = validUntil.HasValue ? TimeSpan.FromTicks(Math.Max(0L, validUntil.Value.Ticks - DateTime.UtcNow.Ticks)).ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture) : "N/A";
+        WindowName = $"PlayerSync Settings | Auth token lifetime: {lifetime}{SettingsWindowId}";
+    }
+
     public override void OnOpen()
     {
+        _nextAuthTokenTitleUpdate = 0;
         _gatewayLoadRequested = false;
         _uiShared.ResetOAuthTasksState();
         OnOpenTransfers();

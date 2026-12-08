@@ -20,9 +20,10 @@ public partial class SettingsUi
     [
         new(SyncTabs.Zone, "ZoneSync", DrawSyncZone),
         new(SyncTabs.Broadcast, "Broadcasts", DrawSyncBroadcast),
-        new(SyncTabs.PairLoading, "Pair Loading", DrawPairLoading),
         new(SyncTabs.Duty, "Sync Pause", DrawDutyPause),
         new(SyncTabs.Filter, "Filtering", DrawSyncFilter),
+        new(SyncTabs.Height, "Auto Height Pausing", DrawAutoHeightPausing),
+        new(SyncTabs.AddonPlugins, "Addon Plugins", DrawAddonPlugins),
     ];
 
     private enum SyncTabs
@@ -31,7 +32,8 @@ public partial class SettingsUi
         Broadcast,
         Duty,
         Filter,
-        PairLoading
+        Height,
+        AddonPlugins
     }
 
     private string PlayerName => _uiShared.PlayerName;
@@ -103,7 +105,9 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("2) Pause unwanted user pairs as needed.");
         UiSharedService.TextWrapped("3) No nuisance behavior (crashing people, taking up entire screen, etc.)");
         UiSharedService.TextWrapped("4) All player actions are subject to the PlayerSync Terms of Service.");
-        ImGuiHelpers.ScaledDummy(10f);
+        ImGuiHelpers.ScaledDummy(5f);
+        UiSharedService.ColorTextWrapped("Absolutely no kitten mods, underage looking characters, bestiality, or politically/racially offensive mods in ZoneSync.", UiSharedService.ColorRGBWave());
+        ImGuiHelpers.ScaledDummy(5f);
 
         bool warningConfirmed = !_zoneSyncConfigService.Current.UserHasConfirmedWarning;
         ImGui.BeginDisabled(warningConfirmed);
@@ -142,48 +146,59 @@ public partial class SettingsUi
         bool enablePvpSync = _zoneSyncConfigService.Current.EnablePvpSync;
         
         var zoneSyncBlockStart = ImGui.GetCursorScreenPos();
-        using (ImRaii.Disabled(_globalControlCountdown > 0 && zoneSyncEnabled))
+        var style = ImGui.GetStyle();
+        using (ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(style.IndentSpacing * 0.5f, style.CellPadding.Y)))
         {
-            if (ImGui.Checkbox("Open Fields", ref enableFieldSync))
+            using var areas = ImRaii.Table("##ZoneSyncAllowedAreas", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoHostExtendX | ImGuiTableFlags.NoPadOuterX | ImGuiTableFlags.NoSavedSettings);
+            if (areas)
             {
-                _zoneSyncConfigService.Current.EnableFieldSync = enableFieldSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                using var disabled = ImRaii.Disabled(_globalControlCountdown > 0 && zoneSyncEnabled);
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("Open Fields", ref enableFieldSync))
+                {
+                    _zoneSyncConfigService.Current.EnableFieldSync = enableFieldSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("Outdoor zones in the game.");
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("Residential", ref enableResidentialSync))
+                {
+                    _zoneSyncConfigService.Current.EnableResidentialSync = enableResidentialSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("Any area inside or containing player housing.");
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("Towns", ref enableTownSync))
+                {
+                    _zoneSyncConfigService.Current.EnableTownSync = enableTownSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("All major towns in the game.");
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("Dungeons", ref enableDungeonSync))
+                {
+                    _zoneSyncConfigService.Current.EnableDungeonSync = enableDungeonSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("Dungeons, Trials, Raids, etc...");
+                ImGui.TableNextColumn();
+                if (ImGui.Checkbox("PvP", ref enablePvpSync))
+                {
+                    _zoneSyncConfigService.Current.EnablePvpSync = enablePvpSync;
+                    _zoneSyncConfigService.Save();
+                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
+                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                }
+                _uiShared.DrawHelpText("Frontlines, Rival Wings, and Crystalline Conflict.");
             }
-            _uiShared.DrawHelpText("Outdoor zones in the game.");
-            if (ImGui.Checkbox("Residential", ref enableResidentialSync))
-            {
-                _zoneSyncConfigService.Current.EnableResidentialSync = enableResidentialSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
-            }
-            _uiShared.DrawHelpText("Any area inside or containing player housing.");
-            if (ImGui.Checkbox("Towns", ref enableTownSync))
-            {
-                _zoneSyncConfigService.Current.EnableTownSync = enableTownSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
-            }
-            _uiShared.DrawHelpText("All major towns in the game.");
-            if (ImGui.Checkbox("Dungeons", ref enableDungeonSync))
-            {
-                _zoneSyncConfigService.Current.EnableDungeonSync = enableDungeonSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
-            }
-            _uiShared.DrawHelpText("Dungeons, Trials, Raids, etc...");
-            if (ImGui.Checkbox("PvP", ref enablePvpSync))
-            {
-                _zoneSyncConfigService.Current.EnablePvpSync = enablePvpSync;
-                _zoneSyncConfigService.Save();
-                if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                Mediator.Publish(new GroupZoneSyncUpdateMessage());
-            }
-            _uiShared.DrawHelpText("Frontlines, Rival Wings, and Crystalline Conflict.");
         }
         if (_globalControlCountdown != 0 && zoneSyncEnabled &&
             ImGui.IsMouseHoveringRect(zoneSyncBlockStart, new Vector2(zoneSyncBlockStart.X + ImGui.GetContentRegionAvail().X, ImGui.GetCursorScreenPos().Y)))
@@ -207,19 +222,11 @@ public partial class SettingsUi
         ImGui.TextWrapped("ZoneSync filters apply to ZoneSync-only pairs (not direct pairs or pairs from Syncshells.)");
         UiSharedService.ColorTextWrapped("Changing these options will redraw all visible pairs around you.", ImGuiColors.DalamudRed);
 
-        bool filerAnimations = _zoneSyncConfigService.Current.ZoneSyncFilterAnimations;
         bool filterSounds = _zoneSyncConfigService.Current.ZoneSyncFilterSounds;
         bool filterVfx = _zoneSyncConfigService.Current.ZoneSyncFilterVfx;
+        bool filterAnimations = _zoneSyncConfigService.Current.ZoneSyncFilterAnimations;
 
-        if (ImGui.Checkbox("Filter Animations", ref filerAnimations))
-        {
-            _zoneSyncConfigService.Current.ZoneSyncFilterAnimations = filerAnimations;
-            _zoneSyncConfigService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
-        }
-        _uiShared.DrawHelpText("Prevent the loading of modded animations for players only paired via ZoneSync.");
-
-        if (ImGui.Checkbox("Filter Sounds", ref filterSounds))
+        if (ImGui.Checkbox("Filter out modded sounds##ZoneSync", ref filterSounds))
         {
             _zoneSyncConfigService.Current.ZoneSyncFilterSounds = filterSounds;
             _zoneSyncConfigService.Save();
@@ -227,13 +234,21 @@ public partial class SettingsUi
         }
         _uiShared.DrawHelpText("Prevent the loading of modded sounds for players only paired via ZoneSync.");
 
-        if (ImGui.Checkbox("Filter Vfx", ref filterVfx))
+        if (ImGui.Checkbox("Filter out modded vfx##ZoneSync", ref filterVfx))
         {
             _zoneSyncConfigService.Current.ZoneSyncFilterVfx = filterVfx;
             _zoneSyncConfigService.Save();
             Mediator.Publish(new ChangeFilterMessage());
         }
         _uiShared.DrawHelpText("Prevent the loading of modded VFX for players only paired via ZoneSync.");
+
+        if (ImGui.Checkbox("Filter out modded animations##ZoneSync", ref filterAnimations))
+        {
+            _zoneSyncConfigService.Current.ZoneSyncFilterAnimations = filterAnimations;
+            _zoneSyncConfigService.Save();
+            Mediator.Publish(new ChangeFilterMessage());
+        }
+        _uiShared.DrawHelpText("Prevent the loading of modded animations for players only paired via ZoneSync.");
 
         ImGuiHelpers.ScaledDummy(5f);
         UiSharedService.TextWrapped("ZoneSync Synchshell permissions are based on your Default Permission Settings.");
@@ -385,14 +400,11 @@ public partial class SettingsUi
         {
             _configService.Current.FilterMods = filterMods;
             _configService.Save();
-            Mediator.Publish(new NotificationMessage("Filter All Mods", "You must disconnect and reconnect from the service for this" +
-                " filter feature to take effect.", NotificationType.Warning));
+            Mediator.Publish(new ChangeFilterMessage(ModFilteringOnly: true));
         }
         _uiShared.DrawHelpText("This setting will prevent all mods from other players from loading." + UiSharedService.TooltipSeparator +
             "Note: This does NOT prevent others from seeing your mods.");
         UiSharedService.ColorTextWrapped("This does NOT prevent others from seeing your mods.", ImGuiColors.DalamudYellow);
-        UiSharedService.ColorTextWrapped("You MUST disconnect + reconnect to the service when turning this feature on or off in " +
-            "order to take effect.", ImGuiColors.DalamudRed);
 
         Ui.DrawHorizontalRule(_theme);
         // Overrides
@@ -401,8 +413,11 @@ public partial class SettingsUi
         {
             _configService.Current.DoFilteringBidirectionDirectPairs = filterDirectPairs;
             _configService.Save();
-            if (filterAnimations || filterSounds || filterVfx)
-                Mediator.Publish(new ChangeFilterMessage());
+            bool hasOtherFilters = filterAnimations || filterSounds || filterVfx || filterMinionsAndMounts || filterPets;
+            if (filterMods || hasOtherFilters)
+            {
+                Mediator.Publish(new ChangeFilterMessage(ModFilteringOnly: !hasOtherFilters));
+            }
         }
 
         _uiShared.BigText("Override UIDs");
@@ -444,19 +459,19 @@ public partial class SettingsUi
             {
                 for (int i = 0; i < overrideList.Count; i++)
                 {
-                    bool shouldBeSelected = _selectedOverrideFilterEntry == i;
+                    bool shouldBeSelected = string.Equals(_selectedOverrideFilterEntry, overrideList[i], StringComparison.Ordinal);
                     if (ImGui.Selectable(overrideList[i] + "##" + i, shouldBeSelected))
                     {
-                        _selectedOverrideFilterEntry = i;
+                        _selectedOverrideFilterEntry = overrideList[i];
                     }
                 }
             }
         }
-        using (ImRaii.Disabled(_selectedOverrideFilterEntry == -1))
+        using (ImRaii.Disabled(_selectedOverrideFilterEntry == null || !overrideList.Contains(_selectedOverrideFilterEntry, StringComparer.Ordinal)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
             {
-                var pairId = _configService.Current.UIDsToOverrideFilter[_selectedOverrideFilterEntry];
+                var pairId = _selectedOverrideFilterEntry;
                 var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, pairId, StringComparison.OrdinalIgnoreCase)
                         || string.Equals(u.UserData.Alias, pairId, StringComparison.OrdinalIgnoreCase));
 
@@ -465,36 +480,226 @@ public partial class SettingsUi
                     _ = _apiController.CyclePauseAsync(pairToCycle.UserData);
                 }
 
-                _configService.Current.UIDsToOverrideFilter.RemoveAt(_selectedOverrideFilterEntry);
-                _selectedOverrideFilterEntry = -1;
+                _configService.Current.UIDsToOverrideFilter.Remove(_selectedOverrideFilterEntry!);
+                _selectedOverrideFilterEntry = null;
                 _configService.Save();
             }
         }
     }
 
-    private void DrawPairLoading()
+    private void DrawAutoHeightPausing()
     {
-        int maxConcurrent = _configService.Current.MaxConcurrentApplications;
+        var maxHeightManual = _playerPerformanceConfigService.Current.MaxHeightManual;
+        var maxHeightActual = _playerPerformanceConfigService.Current.MaxHeightAbsolute;
+        var maxHeightMultiplier = _playerPerformanceConfigService.Current.MaxHeightMultiplier;
+        var shouldPauseHeight = _playerPerformanceConfigService.Current.AutoPausePlayersExceedingHeightThresholds;
+        var shouldNotifyOnHeight = _playerPerformanceConfigService.Current.WarnOnAutoHeightExceedingThreshold;
+        var noAutoPausePairs = _playerPerformanceConfigService.Current.NoAutoPauseDirectPairs;
+        var notifyOnPausedHeightThreshold = _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold;
 
-        _uiShared.BigText("Pair Loading");
-        ImGuiHelpers.ScaledDummy(2);
-        ImGui.TextUnformatted("Settings here affect how Pairs get loaded.");
-        ImGuiHelpers.ScaledDummy(5f);
+        _uiShared.BigText("Auto Height Pausing");
 
-        ImGui.TextUnformatted("Max Concurrent Applications");
-        ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
-        if (ImGui.SliderInt("##maxConcurrent", ref maxConcurrent, 1, 20))
+        UiSharedService.TextWrapped("Configure auto pausing for players based on their scaled height.");
+        ImGui.Dummy(new Vector2(10));
+
+        if (ImGui.Checkbox("Warn on loading player who exceed your height thresholds", ref shouldNotifyOnHeight))
         {
-            if (maxConcurrent < 1 || maxConcurrent > 99)
-            {
-                maxConcurrent = 10;
-            }
-            _dataManager.MaxConcurrentApplyData = maxConcurrent;
+            _playerPerformanceConfigService.Current.WarnOnAutoHeightExceedingThreshold = shouldNotifyOnHeight;
+            _playerPerformanceConfigService.Save();
         }
-        _uiShared.DrawHelpText("This affects how many pairs you download/apply mods to at the same time." + UiSharedService.TooltipSeparator +
-            "A lower number may help smooth loading and prevent lag/lockups for PCs with modest specs.");
 
-        ImGuiHelpers.ScaledDummy(5);
+        if (ImGui.Checkbox("Auto pause players exceeding thresholds", ref shouldPauseHeight))
+        {
+            _playerPerformanceConfigService.Current.AutoPausePlayersExceedingHeightThresholds = shouldPauseHeight;
+            _playerPerformanceConfigService.Save();
+            if (shouldPauseHeight)
+            {
+                Mediator.Publish(new ChangeFilterMessage());
+            }
+            else
+            {
+                Mediator.Publish(new UnpauseByReasonMessage(PauseReason.ThresholdHeight));
+            }
+        }
+        UiSharedService.ColorTextWrapped("Toggle this feature off/on again after changing values to refresh pairs immediately.", ImGuiColors.DalamudRed);
+
+        if (ImGui.Checkbox("Don't auto pause direct pairs exceeding thresholds", ref noAutoPausePairs))
+        {
+            _playerPerformanceConfigService.Current.NoAutoPauseDirectPairs = noAutoPausePairs;
+            _playerPerformanceConfigService.Save();
+            if (!noAutoPausePairs && shouldPauseHeight)
+            {
+                Mediator.Publish(new ChangeFilterMessage());
+            }
+        }
+
+        if (ImGui.Checkbox("Warn when automatically pausing a pair##height", ref notifyOnPausedHeightThreshold))
+        {
+            _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold = notifyOnPausedHeightThreshold;
+            _playerPerformanceConfigService.Save();
+        }
+        _uiShared.DrawHelpText("PlayerSync will print a warning in chat when a player is paused for exceeding a threshold.");
+
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        _uiShared.DrawCombo("Auto Pause Duration##autoPauseHeight", [
+                PauseDuration.ThirtyMinutes,
+                PauseDuration.FourHours,
+                PauseDuration.EightHours,
+                PauseDuration.Indefinitely
+            ],
+            (s) => s switch
+            {
+                PauseDuration.ThirtyMinutes => "Pause for 30 minutes",
+                PauseDuration.FourHours => "Pause for 4 hours",
+                PauseDuration.EightHours => "Pause for 8 hours",
+                PauseDuration.Indefinitely => "Indefinitely",
+                _ => throw new NotSupportedException()
+            }, (s) =>
+            {
+                _playerPerformanceConfigService.Current.PauseDurationAutoPauseExceedingHeightThresholds = s;
+                _playerPerformanceConfigService.Save();
+            }, PauseDuration.Indefinitely);
+        _uiShared.DrawHelpText("Pairs paused indefinitely require a manual unpause unless unpaused via a Syncshell resume.");
+
+        ImGui.Dummy(new Vector2(4));
+        UiSharedService.ColorTextWrapped("Values are scaled by race and M/F vanilla defaults.", ImGuiColors.DalamudYellow);
+        UiSharedService.ColorTextWrapped("Set slider to 100% to pause anyone not vanilla height.", ImGuiColors.DalamudYellow);
+
+        using (ImRaii.Disabled(maxHeightManual))
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted("Pause players above ");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(130f * ImGuiHelpers.GlobalScale);
+            if (ImGui.SliderFloat("##max", ref maxHeightMultiplier, 100.0f, 500.0f, "%.0f%%"))
+            {
+                _playerPerformanceConfigService.Current.MaxHeightMultiplier = maxHeightMultiplier;
+                _playerPerformanceConfigService.Save();
+            }
+            ImGui.SameLine();
+            ImGui.TextUnformatted("their normal max height.");
+        }
+
+        if (ImGui.Checkbox("Manually set max height threshold applied to all players", ref maxHeightManual))
+        {
+            _playerPerformanceConfigService.Current.MaxHeightManual = maxHeightManual;
+            _playerPerformanceConfigService.Save();
+        }
+        _uiShared.DrawHelpText("This will effectivley pause all players beyond a specified height.");
+
+        using (ImRaii.Disabled(!maxHeightManual))
+        {
+            using var ident = ImRaii.PushIndent(2);
+            bool changedImperial = false;
+            bool changedMetric = false;
+            int _maxHeightCm = _playerPerformanceConfigService.Current.MaxHeightAbsolute;
+            CmToFeetInches(_maxHeightCm, out var _maxHeightFeet, out var _maxHeightInches);
+
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted("Max height:");
+            ImGui.SameLine();
+
+            // Feet
+            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
+            changedImperial |= ImGui.InputInt("##maxFeet", ref _maxHeightFeet);
+            ImGui.SameLine();
+            ImGui.TextUnformatted("feet");
+
+            ImGui.SameLine();
+
+            // Inches
+            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
+            changedImperial |= ImGui.InputInt("##maxInches", ref _maxHeightInches);
+            ImGui.SameLine();
+            ImGui.TextUnformatted("inches or");
+
+            ImGui.SameLine();
+
+            // Centimeters
+            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
+            changedMetric |= ImGui.InputInt("##maxCm", ref _maxHeightCm);
+            ImGui.SameLine();
+            ImGui.TextUnformatted("cm");
+
+            if (changedImperial)
+            {
+                if (_maxHeightFeet < 0) _maxHeightFeet = 0;
+                if (_maxHeightInches < 0) _maxHeightInches = 0;
+
+                int totalInches = _maxHeightFeet * 12 + _maxHeightInches;
+                if (totalInches < 0) totalInches = 0;
+
+                _maxHeightFeet = totalInches / 12;
+                _maxHeightInches = totalInches % 12;
+                _maxHeightCm = FeetInchesToCm(_maxHeightFeet, _maxHeightInches);
+
+                _playerPerformanceConfigService.Current.MaxHeightAbsolute = _maxHeightCm;
+                _playerPerformanceConfigService.Save();
+            }
+            else if (changedMetric)
+            {
+                if (_maxHeightCm < 0) _maxHeightCm = 0;
+
+                _playerPerformanceConfigService.Current.MaxHeightAbsolute = _maxHeightCm;
+                _playerPerformanceConfigService.Save();
+            }
+        }
+
+        //UiSharedService.ColorTextWrapped("Paused pairs must be manually unpaused.", ImGuiColors.DalamudYellow);
+        ImGui.Dummy(new Vector2(10));
+
+        _uiShared.BigText("Whitelisted UIDs");
+        UiSharedService.TextWrapped("The entries in the list below will be ignored for all warnings and auto HEIGHT pause operations.");
+        ImGui.Dummy(new Vector2(10));
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        ImGui.InputText("##ignoreheightuid", ref _uidToAddForHeightIgnore, 20);
+        ImGui.SameLine();
+        var uidToAdd = _uidToAddForHeightIgnore.Trim();
+        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
+        {
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to Whitelist"))
+            {
+                if (!_playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Contains(uidToAdd, StringComparer.Ordinal))
+                {
+                    _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Add(uidToAdd);
+                    _playerPerformanceConfigService.Save();
+                }
+                _uidToAddForHeightIgnore = string.Empty;
+            }
+        }
+        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
+        var playerHeightList = _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing;
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        using (var lb = ImRaii.ListBox("UID Whitelist"))
+        {
+            if (lb)
+            {
+                for (int i = 0; i < playerHeightList.Count; i++)
+                {
+                    bool shouldBeSelected = string.Equals(_selectedHeightEntry, playerHeightList[i], StringComparison.Ordinal);
+                    if (ImGui.Selectable(playerHeightList[i] + "##" + i, shouldBeSelected))
+                    {
+                        _selectedHeightEntry = playerHeightList[i];
+                    }
+                }
+            }
+        }
+        using (ImRaii.Disabled(_selectedHeightEntry == null || !playerHeightList.Contains(_selectedHeightEntry, StringComparer.Ordinal)))
+        {
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete Selected UID"))
+            {
+                _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Remove(_selectedHeightEntry!);
+                _selectedHeightEntry = null;
+                _playerPerformanceConfigService.Save();
+            }
+        }
+        ImGui.Dummy(new Vector2(10));
+    }
+
+    private void DrawAddonPlugins()
+    {
+        _uiShared.BigText("Addon Plugins");
+        ImGuiHelpers.ScaledDummy(2);
 
         bool enableStageFeatures = _stageConfigService.Current.EnableStageFeatures;
         if (ImGui.Checkbox("Enable stage features", ref enableStageFeatures))

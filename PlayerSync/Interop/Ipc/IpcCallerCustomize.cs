@@ -39,6 +39,8 @@ public sealed class IpcCallerCustomize : IIpcCaller
     }
 
     public bool APIAvailable { get; private set; } = false;
+    public string Description => "Customize the proportions of your character by adjusting individual bones.";
+    public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
 
     public Guid? SetBodyScaleOnFramework(ushort index, string decodedScale)
     {

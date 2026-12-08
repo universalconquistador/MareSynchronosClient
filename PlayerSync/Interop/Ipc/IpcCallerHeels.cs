@@ -35,6 +35,8 @@ public sealed class IpcCallerHeels : IIpcCaller
     }
 
     public bool APIAvailable { get; private set; } = false;
+    public string Description => "Adjust the position of your character model";
+    public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
 
     private void HeelsOffsetChange(string offset)
     {

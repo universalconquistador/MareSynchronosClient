@@ -167,7 +167,7 @@ public sealed partial class PairDataApplicationManager
 
     private async Task<bool> FilterAdaptiveAppearanceAsync(Pair pair, CharacterData? incoming, bool force, bool filter, CancellationToken cancellationToken)
     {
-        if (!IsAdaptiveVisibilityEnabled || BypassAdaptiveFiltering(pair) || pair.IsVanillaAppearanceEnforced)
+        if (!IsAdaptiveVisibilityEnabled || BypassAdaptiveFiltering(pair))
         {
             return false;
         }
@@ -327,7 +327,7 @@ public sealed partial class PairDataApplicationManager
             (bool OverLimit, long? AvailableBytes) replacementBytesAvailable = memory == null ? (false, null) : _playerPerformanceService.GetAdaptiveMemoryAllottedValues(memory);
             var pairs = _nearbyPairs.Keys.Where(pair => pair.IsOnline && pair.IsVisible && pair.IsPaired && pair.HasCachedData && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused())
                 .OrderBy(GetAdaptivePriority).ToArray();
-            var pairsToCheck = pairs.Where(pair => !BypassAdaptiveFiltering(pair) && !pair.IsVanillaAppearanceEnforced).ToArray();
+            var pairsToCheck = pairs.Where(pair => !BypassAdaptiveFiltering(pair) && !pair.ShouldFilterMods).ToArray();
             // an exemption can change before the next periodic check updates the loaded pairs
             foreach (var pair in pairsToCheck.Where(pair => pair.HasAppliedUnfilteredAppearance))
             {

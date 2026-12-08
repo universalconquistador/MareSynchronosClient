@@ -167,9 +167,8 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
 
             if (TableHelper.SRowhovered(rowStartHeightStart, ImGui.GetCursorPosY()))
             {
-                var rowIndex = ImGui.TableGetRowIndex();
                 var color = ImGui.GetColorU32(ImGuiCol.HeaderHovered);
-                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, color, rowIndex);
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, color);
             }
         }
 
@@ -237,9 +236,8 @@ public class PairingRequestsUi : WindowMediatorSubscriberBase
 
             if (TableHelper.SRowhovered(rowStartHeightStart, ImGui.GetCursorPosY()))
             {
-                var rowIndex = ImGui.TableGetRowIndex();
                 var color = ImGui.GetColorU32(ImGuiCol.HeaderHovered);
-                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, color, rowIndex);
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, color);
             }
         }
     }

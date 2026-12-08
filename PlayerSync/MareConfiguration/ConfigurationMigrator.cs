@@ -7,7 +7,7 @@ namespace MareSynchronos.MareConfiguration;
 
 public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, TransientConfigService transientConfigService,
     ServerConfigService serverConfigService, NotesConfigService notesConfigService, ServerTagConfigService serverTagConfigService,
-    ZoneSyncConfigService zoneSyncConfigService, MareConfigService mareConfigService) : IHostedService
+    ZoneSyncConfigService zoneSyncConfigService, MareConfigService mareConfigService, CharaDataConfigService charaDataConfigService) : IHostedService
 {
     private readonly ILogger<ConfigurationMigrator> _logger = logger;
 
@@ -30,6 +30,14 @@ public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, Transi
 
             mareConfigService.Current.Version = 3;
             mareConfigService.Save();
+        }
+
+        if (charaDataConfigService.Current.Version == 0)
+        {
+            charaDataConfigService.Current.DownloadMcdDataOnConnection = false;
+
+            charaDataConfigService.Current.Version = 1;
+            charaDataConfigService.Save();
         }
 
         if (transientConfigService.Current.Version == 0)

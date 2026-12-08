@@ -59,6 +59,8 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
     }
 
     public bool APIAvailable { get; private set; }
+    public string Description => "Adds functionality to change and store appearance of players, customization and equip. Requires Penumbra to be installed and activated to work. Can also add preview options to the Changed Items tab for Penumbra.";
+    public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
 
     public void CheckAPI()
     {
@@ -160,11 +162,16 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         }
     }
 
-    public unsafe void RevertOnFramework(ILogger logger, Guid applicationId, nint address)
+    public void RevertOnFramework(ILogger logger, Guid applicationId, nint address)
     {
-        if ((!APIAvailable) || _dalamudUtil.IsZoning)
+        TryRevertOnFramework(logger, applicationId, address);
+    }
+
+    public unsafe bool TryRevertOnFramework(ILogger logger, Guid applicationId, nint address)
+    {
+        if (!APIAvailable || _dalamudUtil.IsZoning || address == nint.Zero)
         {
-            return;
+            return false;
         }
 
         try
@@ -172,11 +179,14 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
             var chara = (Character*)address;
             var idx = chara->ObjectIndex;
             _glamourerUnlock.Invoke(idx, LockCode);
-            _glamourerRevert.Invoke(idx, LockCode);
+
+            return _glamourerRevert.Invoke(idx, LockCode) is GlamourerApiEc.Success or GlamourerApiEc.NothingDone or GlamourerApiEc.InvalidKey or GlamourerApiEc.ActorNotHuman;
         }
         catch
         {
             logger.LogWarning("[{appid}] Error during GlamourerRevert for", applicationId);
+
+            return false;
         }
     }
 

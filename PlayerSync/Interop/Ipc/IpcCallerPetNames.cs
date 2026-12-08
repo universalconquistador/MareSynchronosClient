@@ -48,6 +48,8 @@ public sealed class IpcCallerPetNames : IIpcCaller
     }
 
     public bool APIAvailable { get; private set; } = false;
+    public string Description => "Give your minions, Carbuncles and Faeries cute nicknames and share them with your friends.";
+    public string RepoUrl => "Dalamud";
 
     public void CheckAPI()
     {
