@@ -262,7 +262,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 }
 
                 Logger.LogTrace("[BASE-{appBase}] Starting cached data application for {pair}", applicationBase, pair.PairUIDName);
-                await pair.ApplyCachedDataAync(applicationBase, _dataApplicationPipelineTopLevelCts.Token, force).ConfigureAwait(false);
+                var appearanceFilter = pair.ShouldFilterMods ? AppearanceFilterReason.ModFiltering : AppearanceFilterReason.None;
+                await pair.ApplyCachedDataAync(applicationBase, _dataApplicationPipelineTopLevelCts.Token, force, appearanceFilter).ConfigureAwait(false);
                 completed = true;
 
                 break;
@@ -596,12 +597,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             Logger.LogDebug("[BASE-{appBase}] Starting queued data application for {pair}", applicationBase, pair.PairUIDName);
             // The entire pipeline chains a Task so we know when it's finished (or fails)
             // If a pair is no longer valid by the time it gets through the queue, the pipeline will throw and requeue the data application
-            if (forceLoad)
-            {
-                await pair.UnlockVanillaStateAsync(applicationBase, cancellationToken).ConfigureAwait(false);
-            }
-
-            bool filtered = await FilterAdaptiveAppearanceAsync(pair, queuedData?.Dto.CharaData, force, filterAppearance, cancellationToken).ConfigureAwait(false);
+            bool filterMods = pair.ShouldFilterMods;
+            bool filtered = !filterMods && await FilterAdaptiveAppearanceAsync(pair, queuedData?.Dto.CharaData, force, filterAppearance, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (forceLoad && filtered)
             {
@@ -612,13 +609,19 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
 
                 filtered = false;
             }
+            var appearanceFilter = filterMods ? AppearanceFilterReason.ModFiltering : AppearanceFilterReason.None;
+            if (filtered)
+            {
+                appearanceFilter = AppearanceFilterReason.APV;
+            }
+
             if (queuedData == null)
             {
-                await pair.ApplyCachedDataAync(applicationBase, cancellationToken, force, filtered, forceLoad).ConfigureAwait(false);
+                await pair.ApplyCachedDataAync(applicationBase, cancellationToken, force, appearanceFilter, forceLoad).ConfigureAwait(false);
             }
             else
             {
-                await pair.ApplyDataAsync(applicationBase, queuedData.Dto, queuedData.DataApplicationSequence, cancellationToken, force, filtered, forceLoad).ConfigureAwait(false);
+                await pair.ApplyDataAsync(applicationBase, queuedData.Dto, queuedData.DataApplicationSequence, cancellationToken, force, appearanceFilter, forceLoad).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)

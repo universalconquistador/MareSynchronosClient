@@ -444,6 +444,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                 }
 
                 await LoadIninitialPairsAsync().ConfigureAwait(false);
+                await RefreshBlockedPairsAsync().ConfigureAwait(false);
                 await LoadOnlinePairsAsync().ConfigureAwait(false);
                 Mediator.Publish(new GroupZoneSyncUpdateMessage());
             }
@@ -744,8 +745,6 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             Logger.LogDebug("Individual Pair: {userPair}", userPair);
             _pairManager.AddUserPair(userPair);
         }
-
-        await RefreshBlockedPairsAsync().ConfigureAwait(false);
     }
 
     private async Task LoadOnlinePairsAsync()

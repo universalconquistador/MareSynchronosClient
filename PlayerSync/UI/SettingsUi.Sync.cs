@@ -400,14 +400,11 @@ public partial class SettingsUi
         {
             _configService.Current.FilterMods = filterMods;
             _configService.Save();
-            Mediator.Publish(new NotificationMessage("Filter All Mods", "You must disconnect and reconnect from the service for this" +
-                " filter feature to take effect.", NotificationType.Warning));
+            Mediator.Publish(new ChangeFilterMessage(ModFilteringOnly: true));
         }
         _uiShared.DrawHelpText("This setting will prevent all mods from other players from loading." + UiSharedService.TooltipSeparator +
             "Note: This does NOT prevent others from seeing your mods.");
         UiSharedService.ColorTextWrapped("This does NOT prevent others from seeing your mods.", ImGuiColors.DalamudYellow);
-        UiSharedService.ColorTextWrapped("You MUST disconnect + reconnect to the service when turning this feature on or off in " +
-            "order to take effect.", ImGuiColors.DalamudRed);
 
         Ui.DrawHorizontalRule(_theme);
         // Overrides
@@ -416,8 +413,11 @@ public partial class SettingsUi
         {
             _configService.Current.DoFilteringBidirectionDirectPairs = filterDirectPairs;
             _configService.Save();
-            if (filterAnimations || filterSounds || filterVfx)
-                Mediator.Publish(new ChangeFilterMessage());
+            bool hasOtherFilters = filterAnimations || filterSounds || filterVfx || filterMinionsAndMounts || filterPets;
+            if (filterMods || hasOtherFilters)
+            {
+                Mediator.Publish(new ChangeFilterMessage(ModFilteringOnly: !hasOtherFilters));
+            }
         }
 
         _uiShared.BigText("Override UIDs");
