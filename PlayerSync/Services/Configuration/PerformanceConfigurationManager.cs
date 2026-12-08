@@ -1,17 +1,27 @@
 using MareSynchronos.API.Data;
 using MareSynchronos.MareConfiguration;
-using MareSynchronos.MareConfiguration.Configurations;
 
 namespace MareSynchronos.Services.Configuration;
+
+internal enum PairOverrideList
+{
+    PairVisibility,
+    ModFiltering,
+    AutoTextureCompression,
+    AutoThresholdPausing,
+    AutoHeightPausing
+}
 
 public class PerformanceConfigurationManager
 {
     private readonly PlayerPerformanceConfigService _configService;
+    private readonly MareConfigService _mareConfigService;
     private readonly Lock _overrideLock = new();
 
-    public PerformanceConfigurationManager(PlayerPerformanceConfigService configService)
+    public PerformanceConfigurationManager(PlayerPerformanceConfigService configService, MareConfigService mareConfigService)
     {
         _configService = configService;
+        _mareConfigService = mareConfigService;
     }
 
     public bool IsAdaptiveVisibilityEnabled(bool isInInstancedContent)
@@ -40,56 +50,69 @@ public class PerformanceConfigurationManager
         return overrides.Contains(user.UID, StringComparer.Ordinal) || (user.Alias != null && overrides.Contains(user.Alias, StringComparer.Ordinal));
     }
 
-    public bool AddVisibilityOverride(string uid)
+    public bool AddVisibilityOverride(string uid) => ChangeOverride(PairOverrideList.PairVisibility, new(uid.Trim()), add: true);
+
+    public bool AddThresholdOverride(string uid) => ChangeOverride(PairOverrideList.AutoThresholdPausing, new(uid.Trim()), add: true);
+
+    public bool RemoveVisibilityOverride(string uid) => ChangeOverride(PairOverrideList.PairVisibility, new(uid), add: false);
+
+    internal IReadOnlyList<string> GetOverrides(PairOverrideList list) => list switch
     {
-        uid = uid.Trim();
-        lock (_overrideLock)
+        PairOverrideList.PairVisibility => _configService.Current.UIDsToOverrideVisibility,
+        PairOverrideList.ModFiltering => _mareConfigService.Current.UIDsToOverrideFilter,
+        PairOverrideList.AutoTextureCompression => _configService.Current.UIDsToOverride,
+        PairOverrideList.AutoThresholdPausing => _configService.Current.UIDsToIgnore,
+        PairOverrideList.AutoHeightPausing => _configService.Current.UIDsToIgnoreForHeightPausing,
+        _ => throw new ArgumentOutOfRangeException(nameof(list))
+    };
+
+    internal bool ChangeOverride(PairOverrideList list, UserData user, bool add)
+    {
+        if (string.IsNullOrWhiteSpace(user.UID))
         {
-            var config = _configService.Current;
-            if (uid.Length == 0 || config.UIDsToOverrideVisibility.Contains(uid, StringComparer.Ordinal))
-            {
-                return false;
-            }
-
-            config.UIDsToOverrideVisibility = [.. config.UIDsToOverrideVisibility, uid];
-            _configService.Save();
-
-            return true;
+            return false;
         }
-    }
 
-    public bool AddThresholdOverride(string uid)
-    {
-        uid = uid.Trim();
+        var comparison = list == PairOverrideList.ModFiltering ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        bool Matches(string entry) => string.Equals(entry, user.UID, comparison) || (user.Alias != null && string.Equals(entry, user.Alias, comparison));
+
         lock (_overrideLock)
         {
-            var config = _configService.Current;
-            if (uid.Length == 0 || config.UIDsToIgnore.Contains(uid, StringComparer.Ordinal))
+            var current = GetOverrides(list);
+            if (current.Any(Matches) == add)
             {
                 return false;
             }
 
-            config.UIDsToIgnore = [.. config.UIDsToIgnore, uid];
-            _configService.Save();
-
-            return true;
-        }
-    }
-
-    public bool RemoveVisibilityOverride(string uid)
-    {
-        lock (_overrideLock)
-        {
+            List<string> updated = add ? [.. current, user.UID] : current.Where(entry => !Matches(entry)).ToList();
             var config = _configService.Current;
-            var overrides = config.UIDsToOverrideVisibility;
-            int index = Array.IndexOf(overrides, uid);
-            if (index < 0)
+            switch (list)
             {
-                return false;
+                case PairOverrideList.PairVisibility:
+                    config.UIDsToOverrideVisibility = updated.ToArray();
+                    break;
+                case PairOverrideList.ModFiltering:
+                    _mareConfigService.Current.UIDsToOverrideFilter = updated;
+                    break;
+                case PairOverrideList.AutoTextureCompression:
+                    config.UIDsToOverride = updated;
+                    break;
+                case PairOverrideList.AutoThresholdPausing:
+                    config.UIDsToIgnore = updated;
+                    break;
+                case PairOverrideList.AutoHeightPausing:
+                    config.UIDsToIgnoreForHeightPausing = updated;
+                    break;
             }
 
-            config.UIDsToOverrideVisibility = [.. overrides.AsSpan(0, index), .. overrides.AsSpan(index + 1)];
-            _configService.Save();
+            if (list == PairOverrideList.ModFiltering)
+            {
+                _mareConfigService.Save();
+            }
+            else
+            {
+                _configService.Save();
+            }
 
             return true;
         }

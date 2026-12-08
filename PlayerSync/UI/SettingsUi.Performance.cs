@@ -355,20 +355,20 @@ public partial class SettingsUi
             {
                 for (int i = 0; i < overrideList.Count; i++)
                 {
-                    bool shouldBeSelected = _selectedOverrideEntry == i;
+                    bool shouldBeSelected = string.Equals(_selectedOverrideEntry, overrideList[i], StringComparison.Ordinal);
                     if (ImGui.Selectable(overrideList[i] + "##" + i, shouldBeSelected))
                     {
-                        _selectedOverrideEntry = i;
+                        _selectedOverrideEntry = overrideList[i];
                     }
                 }
             }
         }
-        using (ImRaii.Disabled(_selectedOverrideEntry == -1))
+        using (ImRaii.Disabled(_selectedOverrideEntry == null || !overrideList.Contains(_selectedOverrideEntry, StringComparer.Ordinal)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
             {
-                _playerPerformanceConfigService.Current.UIDsToOverride.RemoveAt(_selectedOverrideEntry);
-                _selectedOverrideEntry = -1;
+                _playerPerformanceConfigService.Current.UIDsToOverride.Remove(_selectedOverrideEntry!);
+                _selectedOverrideEntry = null;
                 _playerPerformanceConfigService.Save();
             }
         }
@@ -545,20 +545,20 @@ public partial class SettingsUi
             {
                 for (int i = 0; i < playerList.Count; i++)
                 {
-                    bool shouldBeSelected = _selectedEntry == i;
+                    bool shouldBeSelected = string.Equals(_selectedEntry, playerList[i], StringComparison.Ordinal);
                     if (ImGui.Selectable(playerList[i] + "##" + i, shouldBeSelected))
                     {
-                        _selectedEntry = i;
+                        _selectedEntry = playerList[i];
                     }
                 }
             }
         }
-        using (ImRaii.Disabled(_selectedEntry == -1))
+        using (ImRaii.Disabled(_selectedEntry == null || !playerList.Contains(_selectedEntry, StringComparer.Ordinal)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
             {
-                _playerPerformanceConfigService.Current.UIDsToIgnore.RemoveAt(_selectedEntry);
-                _selectedEntry = -1;
+                _playerPerformanceConfigService.Current.UIDsToIgnore.Remove(_selectedEntry!);
+                _selectedEntry = null;
                 _playerPerformanceConfigService.Save();
             }
         }

@@ -2,6 +2,8 @@
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
+using MareSynchronos.API.Data;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
@@ -13,7 +15,7 @@ using System.Collections.Concurrent;
 
 namespace MareSynchronos.Interop.Ipc;
 
-public class IpcProvider : IHostedService, IMediatorSubscriber
+public partial class IpcProvider : IHostedService, IMediatorSubscriber
 {
     private readonly ILogger<IpcProvider> _logger;
     private readonly IDalamudPluginInterface _pi;
@@ -21,6 +23,7 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
     private readonly DalamudUtilService _dalamudUtil;
     private readonly ApiController _apiController;
     private readonly PairManager _pairManager;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private ICallGateProvider<string, IGameObject, bool>? _loadFileProvider;
     private ICallGateProvider<string, IGameObject, bool>? _loadFilePSProvider;
     private ICallGateProvider<string, IGameObject, Task<bool>>? _loadFileAsyncProvider;
@@ -39,7 +42,7 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
 
     public IpcProvider(ILogger<IpcProvider> logger, IDalamudPluginInterface pi,
         CharaDataManager charaDataManager, MareMediator mareMediator, DalamudUtilService dalamudUtil,
-        ApiController apiController, PairManager pairManager)
+        ApiController apiController, PairManager pairManager, PerformanceConfigurationManager performanceConfigurationManager)
     {
         _logger = logger;
         _pi = pi;
@@ -47,6 +50,7 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
         _dalamudUtil = dalamudUtil;
         _apiController = apiController;
         _pairManager = pairManager;
+        _performanceConfigurationManager = performanceConfigurationManager;
         Mediator = mareMediator;
 
         Mediator.Subscribe<GameObjectHandlerCreatedMessage>(this, (msg) =>
@@ -88,6 +92,7 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
         _currentServiceUidProvider.RegisterFunc(GetCurrentServiceUid);
         _isServiceConnectedProvider = _pi.GetIpcProvider<bool>("PlayerSync.IsServiceConnected");
         _isServiceConnectedProvider.RegisterFunc(() => _apiController.IsConnected);
+        RegisterOverrideListIpcs();
         _logger.LogInformation("Started IpcProviderService");
         return Task.CompletedTask;
     }
@@ -107,6 +112,11 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
         _addToBlocklistByPlayerNameProvider?.UnregisterFunc();
         _currentServiceUidProvider?.UnregisterFunc();
         _isServiceConnectedProvider?.UnregisterFunc();
+        foreach (var unregister in _unregisterOverrideListIpcs)
+        {
+            unregister();
+        }
+        _unregisterOverrideListIpcs.Clear();
         Mediator.UnsubscribeAll(this);
         return Task.CompletedTask;
     }
@@ -153,7 +163,9 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
         return await AddToBlocklistByUid(uid).ConfigureAwait(false);
     }
 
-    private string? GetPlayerUid(ICharacter? character)
+    private string? GetPlayerUid(ICharacter? character) => GetPlayerUserData(character)?.UID;
+
+    private UserData? GetPlayerUserData(ICharacter? character)
     {
         if (character is not IPlayerCharacter || character.Address == nint.Zero)
         {
@@ -162,7 +174,7 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
 
         string ident = _dalamudUtil.GetHashedCIDFromPlayerPointer(character.Address);
 
-        return _pairManager.TryGetPairByIdent(ident, out var pair) && pair is { IsOnline: true } ? pair.UserData.UID : null;
+        return _pairManager.TryGetPairByIdent(ident, out var pair) && pair is { IsOnline: true } ? pair.UserData : null;
     }
 
     private Task<bool> LoadMcdfAsync(string path, IGameObject chara)

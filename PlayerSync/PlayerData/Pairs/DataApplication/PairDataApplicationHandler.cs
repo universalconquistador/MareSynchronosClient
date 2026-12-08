@@ -201,7 +201,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     public bool IsVanillaAppearanceEnforced => _isVanillaEnforced;
     private bool IsAppearanceFiltered => _appliedAppearanceFilters != AppearanceFilterReason.None;
     public AppearanceFilterReason AppearanceFilterReasons => _applyingAppearanceFilters | _appliedAppearanceFilters
-        | (_isVanillaEnforced ? AppearanceFilterReason.Filtering : AppearanceFilterReason.None);
+        | (_isVanillaEnforced ? AppearanceFilterReason.ModFiltering : AppearanceFilterReason.None);
     public bool HasAppliedUnfilteredAppearance => _hasAppliedUnfilteredAppearance && !_isVanillaEnforced;
     public DateTimeOffset? LastDataApplicationTime { get; private set; } = DateTimeOffset.MinValue;
     private Pair Pair { get; set; }

@@ -121,11 +121,9 @@ public class IdDisplayHandler
                 bool showProfile = _mareConfigService.Current.ProfilesShow && _popupTime < DateTime.UtcNow;
                 if (isAppearanceFiltered || !showProfile)
                 {
-                    ImGui.SetTooltip(isAppearanceFiltered
-                        ? $"Appearance is being filtered ({filterReasons})"
-                        : "Left click to switch between UID display and nick" + Environment.NewLine
-                            + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine
-                            + "Middle Mouse Button to open their profile in a separate window");
+                    ImGui.SetTooltip(isAppearanceFiltered 
+                        ? $"Appearance is being filtered ({filterReasons})" 
+                        : "Left click to switch between UID display and nick" + Environment.NewLine + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine + "Middle Mouse Button to open their profile in a separate window");
                 }
 
                 if (showProfile && !_popupShown)

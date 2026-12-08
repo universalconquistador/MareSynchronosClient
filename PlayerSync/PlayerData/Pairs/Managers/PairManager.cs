@@ -117,6 +117,16 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         return null;
     }
 
+    public UserData? GetUserDataByAliasOrUid(string aliasOrUid)
+    {
+        if (_allClientPairs.TryGetValue(new(aliasOrUid), out var pair))
+        {
+            return pair.UserData;
+        }
+
+        return _allClientPairs.Select(entry => entry.Value.UserData).FirstOrDefault(user => string.Equals(user.Alias, aliasOrUid, StringComparison.Ordinal));
+    }
+
     public Pair? GetPairByAliasOrUID(string aliasOrUid)
     {
         var existingPair = _allClientPairs.FirstOrDefault(f => string.Equals(f.Key.UID, aliasOrUid, StringComparison.OrdinalIgnoreCase)

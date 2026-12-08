@@ -228,7 +228,7 @@ public class Pair
         }
 
         var filters = AppearanceFilterReasons;
-        if (filters.HasFlag(AppearanceFilterReason.Filtering) && !_configService.Current.UIDsToOverrideFilter.Contains(UserData.UID, StringComparer.OrdinalIgnoreCase))
+        if (filters.HasFlag(AppearanceFilterReason.ModFiltering) && !_configService.Current.UIDsToOverrideFilter.Contains(UserData.UID, StringComparer.OrdinalIgnoreCase))
         {
             _configService.Current.UIDsToOverrideFilter = [.. _configService.Current.UIDsToOverrideFilter, UserData.UID];
             _configService.Save();

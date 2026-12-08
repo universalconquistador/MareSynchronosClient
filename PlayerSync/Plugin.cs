@@ -167,7 +167,8 @@ public sealed class Plugin : IDalamudPlugin
                 s.GetRequiredService<MareMediator>(),
                 s.GetRequiredService<DalamudUtilService>(),
                 s.GetRequiredService<ApiController>(),
-                s.GetRequiredService<PairManager>()));
+                s.GetRequiredService<PairManager>(),
+                s.GetRequiredService<PerformanceConfigurationManager>()));
             collection.AddSingleton<SelectPairForTagUi>();
             collection.AddSingleton((s) => new EventAggregator(pluginInterface.ConfigDirectory.FullName,
                 s.GetRequiredService<ILogger<EventAggregator>>(), s.GetRequiredService<MareMediator>()));

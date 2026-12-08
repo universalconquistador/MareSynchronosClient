@@ -459,19 +459,19 @@ public partial class SettingsUi
             {
                 for (int i = 0; i < overrideList.Count; i++)
                 {
-                    bool shouldBeSelected = _selectedOverrideFilterEntry == i;
+                    bool shouldBeSelected = string.Equals(_selectedOverrideFilterEntry, overrideList[i], StringComparison.Ordinal);
                     if (ImGui.Selectable(overrideList[i] + "##" + i, shouldBeSelected))
                     {
-                        _selectedOverrideFilterEntry = i;
+                        _selectedOverrideFilterEntry = overrideList[i];
                     }
                 }
             }
         }
-        using (ImRaii.Disabled(_selectedOverrideFilterEntry == -1))
+        using (ImRaii.Disabled(_selectedOverrideFilterEntry == null || !overrideList.Contains(_selectedOverrideFilterEntry, StringComparer.Ordinal)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
             {
-                var pairId = _configService.Current.UIDsToOverrideFilter[_selectedOverrideFilterEntry];
+                var pairId = _selectedOverrideFilterEntry;
                 var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, pairId, StringComparison.OrdinalIgnoreCase)
                         || string.Equals(u.UserData.Alias, pairId, StringComparison.OrdinalIgnoreCase));
 
@@ -480,8 +480,8 @@ public partial class SettingsUi
                     _ = _apiController.CyclePauseAsync(pairToCycle.UserData);
                 }
 
-                _configService.Current.UIDsToOverrideFilter.RemoveAt(_selectedOverrideFilterEntry);
-                _selectedOverrideFilterEntry = -1;
+                _configService.Current.UIDsToOverrideFilter.Remove(_selectedOverrideFilterEntry!);
+                _selectedOverrideFilterEntry = null;
                 _configService.Save();
             }
         }
@@ -676,20 +676,20 @@ public partial class SettingsUi
             {
                 for (int i = 0; i < playerHeightList.Count; i++)
                 {
-                    bool shouldBeSelected = _selectedHeightEntry == i;
+                    bool shouldBeSelected = string.Equals(_selectedHeightEntry, playerHeightList[i], StringComparison.Ordinal);
                     if (ImGui.Selectable(playerHeightList[i] + "##" + i, shouldBeSelected))
                     {
-                        _selectedHeightEntry = i;
+                        _selectedHeightEntry = playerHeightList[i];
                     }
                 }
             }
         }
-        using (ImRaii.Disabled(_selectedHeightEntry == -1))
+        using (ImRaii.Disabled(_selectedHeightEntry == null || !playerHeightList.Contains(_selectedHeightEntry, StringComparer.Ordinal)))
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete Selected UID"))
             {
-                _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.RemoveAt(_selectedHeightEntry);
-                _selectedHeightEntry = -1;
+                _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Remove(_selectedHeightEntry!);
+                _selectedHeightEntry = null;
                 _playerPerformanceConfigService.Save();
             }
         }
