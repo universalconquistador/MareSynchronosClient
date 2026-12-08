@@ -127,7 +127,7 @@ public partial class SettingsUi
 
             ImGuiHelpers.ScaledDummy(5f);
             _uiShared.HeaderText("Memory Limits");
-            UiSharedService.TextWrapped("Usage includes all processes on the GPU running the game. Shared memory can add headroom when the dedicated limit is 100%. Set the shared limit to 0% to disable that allowance.");
+            UiSharedService.TextWrapped("Usage includes all processes on the GPU running the game. APV considers shared GPU memory and the system memory reserve only when Max dedicated VRAM is set to 100% and dedicated usage exceeds 90%. Set Max shared GPU memory to 0% to disable the shared memory limit and allowance.");
             long sharedTotal = memory?.SharedTotalBytes ?? 0;
             long ramTotal = memory?.TotalPhysicalBytes ?? 0;
             var (maxVram, maxShared, minAvailableRam) = _performanceConfigurationManager.GetAdaptiveMemoryPercentages();

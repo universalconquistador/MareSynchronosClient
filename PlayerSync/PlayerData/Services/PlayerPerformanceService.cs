@@ -57,14 +57,14 @@ public class PlayerPerformanceService
     {
         var (dedicatedPercent, sharedPercent, ramPercent) = _performanceConfigurationManager.GetAdaptiveMemoryPercentages();
         long dedicated = memory.DedicatedTotalBytes * dedicatedPercent / 100 - memory.DedicatedUsedBytes;
-        if (dedicatedPercent != 100)
+        if (dedicatedPercent != 100 || memory.DedicatedUsedBytes <= memory.DedicatedTotalBytes * 90 / 100)
         {
 
             return (dedicated < 0, Math.Max(0, dedicated));
         }
 
         long sharedLimit = memory.SharedTotalBytes * sharedPercent / 100;
-        long shared = sharedLimit - memory.SharedUsedBytes; // system RAM used by the GPU, Windows default to 50% (I think)
+        long shared = sharedLimit - memory.SharedUsedBytes;
         long ram = memory.AvailablePhysicalBytes - memory.TotalPhysicalBytes * ramPercent / 100;
         bool overLimit = dedicated < 0 || (sharedLimit > 0 && shared < 0) || ram < 0;
         long spillover = sharedLimit > 0 ? Math.Max(0, Math.Min(shared, ram)) : 0;
