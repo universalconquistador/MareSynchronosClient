@@ -123,7 +123,7 @@ public partial class SettingsUi
                 config.MaxLoadedPairs = maxLoaded;
                 changed = true;
             }
-            _uiShared.DrawHelpText("For those that really want to control the exact number of loaded pairs. Performance thresholds are better.");
+            _uiShared.DrawHelpText("For those that really want to control the exact number of loaded pairs. Memory thresholds are better.");
 
             ImGuiHelpers.ScaledDummy(5f);
             _uiShared.HeaderText("Memory Limits");
@@ -137,18 +137,22 @@ public partial class SettingsUi
                 changed = true;
             }
             _uiShared.DrawHelpText("The total onboard VRAM of your GPU.");
-            if (DrawAdaptiveMemorySlider("Max shared GPU memory", ref maxShared, sharedTotal, ref _sharedMemoryInfo))
+
+            string? sharedMemoryTooltip = maxVram == 100 ? null : "Shared GPU memory only applies if Max VRAM is set to 100%";
+            if (DrawAdaptiveMemorySlider("Max shared GPU memory", ref maxShared, sharedTotal, ref _sharedMemoryInfo, disabledTooltip: sharedMemoryTooltip))
             {
                 config.MaxPairLoadingSharedMemoryPercent = maxShared;
                 changed = true;
             }
-            _uiShared.DrawHelpText("The amount of system memory allowed to be used by your GPU before APV filtering kicks in.");
-            if (DrawAdaptiveMemorySlider("Min available system memory", ref minAvailableRam, ramTotal, ref _systemMemoryInfo))
+            _uiShared.DrawHelpText(sharedMemoryTooltip ?? "The amount of system memory allowed to be used by your GPU before APV filtering kicks in.");
+
+            string? systemMemoryTooltip = maxVram == 100 ? null : "Min available system memory only applies if Max VRAM is set to 100%";
+            if (DrawAdaptiveMemorySlider("Min available system memory", ref minAvailableRam, ramTotal, ref _systemMemoryInfo, disabledTooltip: systemMemoryTooltip))
             {
                 config.MinPairLoadingFreeMemoryPercent = minAvailableRam;
                 changed = true;
             }
-            _uiShared.DrawHelpText("Dropping below this much free system memory will cause APV filtering to kick in.");
+            _uiShared.DrawHelpText(systemMemoryTooltip ?? "Dropping below this much free system memory will cause APV filtering to kick in.");
         }
 
         if (changed)
@@ -206,7 +210,7 @@ public partial class SettingsUi
         ImGui.TextUnformatted(_adaptiveUsageText.Pairs);
     }
 
-    private static bool DrawAdaptiveMemorySlider(string label, ref int percent, long total, ref (long Total, int Percent, string? Info) data, int minimum = 0)
+    private static bool DrawAdaptiveMemorySlider(string label, ref int percent, long total, ref (long Total, int Percent, string? Info) data, int minimum = 0, string? disabledTooltip = null)
     {
         if (data.Info == null || data.Total != total || data.Percent != percent)
         {
@@ -215,7 +219,14 @@ public partial class SettingsUi
         }
         ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
 
-        return ImGui.SliderInt(data.Info, ref percent, minimum, 100, "%d%%", ImGuiSliderFlags.AlwaysClamp);
+        using var disabled = ImRaii.Disabled(disabledTooltip != null);
+        bool changed = ImGui.SliderInt(data.Info, ref percent, minimum, 100, "%d%%", ImGuiSliderFlags.AlwaysClamp);
+        if (disabledTooltip != null)
+        {
+            UiSharedService.AttachToolTip(disabledTooltip);
+        }
+
+        return changed;
     }
 
     private void DrawVisibilityOverrides()
