@@ -11,7 +11,7 @@ public sealed partial class ApiController
     public sealed record TermsOfServiceParagraph(string? Text, TermsOfServiceBullet?[]? Bullets);
     public sealed record TermsOfServiceBullet(string? Text, string?[]? SubBullets);
 
-    private static readonly JsonSerializerOptions TermsOfServiceJsonOptions = new(JsonSerializerDefaults.Web)
+    private static readonly JsonSerializerOptions ServiceDocumentJsonOptions = new(JsonSerializerDefaults.Web)
     {
         AllowTrailingCommas = true, // cause of Python habits, just leave it
     };
@@ -41,18 +41,8 @@ public sealed partial class ApiController
 
         try
         {
-            var endpoint = new UriBuilder(serviceUrl);
-            endpoint.Scheme = endpoint.Scheme switch
-            {
-                "ws" => Uri.UriSchemeHttp,
-                "wss" => Uri.UriSchemeHttps,
-                _ => endpoint.Scheme,
-            };
-            endpoint.Path = endpoint.Path.TrimEnd('/') + "/terms-of-service";
-            endpoint.Query = string.Empty;
-            endpoint.Fragment = string.Empty;
-
-            var document = await _httpClientProvider.GetHttpClient().GetFromJsonAsync<TermsOfServiceData>(endpoint.Uri, TermsOfServiceJsonOptions, timeout.Token).ConfigureAwait(false);
+            var endpoint = GetServiceDocumentUri(serviceUrl, "terms-of-service");
+            var document = await _httpClientProvider.GetHttpClient().GetFromJsonAsync<TermsOfServiceData>(endpoint, ServiceDocumentJsonOptions, timeout.Token).ConfigureAwait(false);
 
             return (serviceUrl, document?.Sections != null ? document : cached);
         }
