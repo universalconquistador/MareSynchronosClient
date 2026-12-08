@@ -453,6 +453,38 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return _objectTable[index] is ICharacter character && character.IsValid() ? character : null;
     }
 
+    internal IPlayerCharacter? FindUniquePlayerByNameOnFramework(string playerName, string? world)
+    {
+        EnsureIsOnFramework();
+        if (IsZoning)
+        {
+            return null;
+        }
+
+        IPlayerCharacter? match = null;
+        foreach (var player in _objectTable.PlayerObjects)
+        {
+            if (player is not IPlayerCharacter character || !character.IsValid() || !string.Equals(character.Name.ToString(), playerName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(world) && !string.Equals(GetWorldName((int)character.HomeWorld.RowId), world, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (match != null)
+            {
+                return null;
+            }
+
+            match = character;
+        }
+
+        return match;
+    }
+
     private const int GposeFirstObjectIndex = 201;
     // Brio can extend beyond 242 so we just scan to the end of the table for gpose 
 

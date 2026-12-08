@@ -44,6 +44,9 @@ public sealed class IpcCallerMoodles : IIpcCaller
         CheckAPI();
     }
 
+    public string Description => "Design and apply your own status effects with custom formatting, durations, and other accoutrements.";
+    public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
+
     private void OnMoodlesChange(nint characterPtr)
     {
         if (characterPtr == nint.Zero)

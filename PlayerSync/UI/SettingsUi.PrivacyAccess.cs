@@ -232,9 +232,7 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("Players may be paused manually, or automatically from exceeding performance thresholds.");
         ImGuiHelpers.ScaledDummy(5f);
 
-        ImGui.SetNextItemWidth(280f * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("Filter##pausedPairs", ref _pausedPairFilter, 128);
-        var selectedReason = _uiShared.DrawPauseReasonFilter("privacyAccessPausedReasonFilter");
+        var selectedReason = _uiShared.DrawPausedPairFilters("privacyAccessPausedReasonFilter", ref _pausedPairFilter);
         ImGuiHelpers.ScaledDummy(2f);
 
         var available = ImGui.GetContentRegionAvail();
@@ -314,7 +312,7 @@ public partial class SettingsUi
             // Row highlighting
             if (TableHelper.SRowhovered(rowStartY, MathF.Max(rowEndY, ImGui.GetCursorPosY())))
             {
-                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.HeaderHovered), ImGui.TableGetRowIndex());
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.HeaderHovered));
             }
         }
     }
@@ -450,7 +448,7 @@ public partial class SettingsUi
 
             if (TableHelper.SRowhovered(rowStartY, MathF.Max(rowEndY, ImGui.GetCursorPosY())))
             {
-                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.HeaderHovered), ImGui.TableGetRowIndex());
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.HeaderHovered));
             }
         }
 

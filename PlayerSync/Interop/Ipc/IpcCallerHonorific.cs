@@ -43,6 +43,8 @@ public sealed class IpcCallerHonorific : IIpcCaller
     }
 
     public bool APIAvailable { get; private set; } = false;
+    public string Description => "Assign custom titles to players.";
+    public string RepoUrl => "Dalamud";
 
     public void CheckAPI()
     {

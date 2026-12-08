@@ -473,15 +473,21 @@ public partial class FileDownloadManager : DisposableMediatorSubscriberBase
                         DownloadDataCallback? munge = null;
                         if (directDownload.MungeKey != null)
                         {
-                            long mungeOffset = 0;
+                            int mungeOffset = 0;
                             byte[] mungeKeyBytes = Encoding.ASCII.GetBytes(directDownload.MungeKey);
                             munge = span =>
                             {
+                                int offset = mungeOffset;
                                 for (int i = 0; i < span.Length; i++)
                                 {
-                                    span[i] = (byte)(span[i] ^ mungeKeyBytes[mungeOffset]);
-                                    mungeOffset = (mungeOffset + 1) % mungeKeyBytes.Length;
+                                    span[i] ^= mungeKeyBytes[offset];
+                                    if (++offset == mungeKeyBytes.Length)
+                                    {
+                                        offset = 0;
+                                    }
                                 }
+
+                                mungeOffset = offset;
                             };
                         }
 #if DEBUG

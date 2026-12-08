@@ -80,6 +80,8 @@ public sealed class IpcCallerLoci : IIpcCaller
     }
 
     public bool APIAvailable { get; private set; } = false;
+    public string Description => "An inclusive and extensive custom status effect manager. Apply them to targets, group custom statuses with presets, or apply them under conditional events.";
+    public string RepoUrl => "https://raw.githubusercontent.com/CordeliaMist/Loci/main/repo.json";
     public bool FeaturesEnabled { get; private set; } = false;
 
     public void CheckAPI()

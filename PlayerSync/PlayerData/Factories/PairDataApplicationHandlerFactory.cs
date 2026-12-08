@@ -20,6 +20,7 @@ public class PairDataApplicationHandlerFactory
     private readonly GameObjectHandlerFactory _gameObjectHandlerFactory;
     private readonly IHostApplicationLifetime _hostApplicationLifetime;
     private readonly IpcManager _ipcManager;
+    private readonly Lazy<PairDataApplicationManager> _pairDataApplicationManager;
     private readonly ILoggerFactory _loggerFactory;
     private readonly MareMediator _mareMediator;
     private readonly PlayerPerformanceService _playerPerformanceService;
@@ -36,11 +37,12 @@ public class PairDataApplicationHandlerFactory
         PluginWarningNotificationService pluginWarningNotificationManager, IHostApplicationLifetime hostApplicationLifetime,
         FileCacheManager fileCacheManager, MareMediator mareMediator, PlayerPerformanceService playerPerformanceService,
         ICompressedAlternateManager compressedAlternateManager, PlayerPerformanceConfigService performanceConfig,
-        PerformanceConfigurationManager performanceConfigurationManager, MareConfigService mareConfigService, IDataManager dataManager, ZoneSyncConfigService zoneSyncConfigService)
+        PerformanceConfigurationManager performanceConfigurationManager, MareConfigService mareConfigService, IDataManager dataManager, ZoneSyncConfigService zoneSyncConfigService, Lazy<PairDataApplicationManager> pairDataApplicationManager)
     {
         _loggerFactory = loggerFactory;
         _gameObjectHandlerFactory = gameObjectHandlerFactory;
         _ipcManager = ipcManager;
+        _pairDataApplicationManager = pairDataApplicationManager;
         _fileDownloadManagerFactory = fileDownloadManagerFactory;
         _dalamudUtilService = dalamudUtilService;
         _pluginWarningNotificationManager = pluginWarningNotificationManager;
@@ -61,6 +63,6 @@ public class PairDataApplicationHandlerFactory
         return new PairDataApplicationHandler(_loggerFactory.CreateLogger<PairDataApplicationHandler>(), pair, _gameObjectHandlerFactory, _ipcManager, 
             _fileDownloadManagerFactory.Create(), _pluginWarningNotificationManager, _dalamudUtilService, _hostApplicationLifetime,
             _fileCacheManager, _mareMediator, _playerPerformanceService, _compressedAlternateManager, 
-            _mareConfigService, _performanceConfig, _performanceConfigurationManager, _zoneSyncConfigService, _dataManager);
+            _mareConfigService, _performanceConfig, _performanceConfigurationManager, _zoneSyncConfigService, _dataManager, _pairDataApplicationManager.Value);
     }
 }

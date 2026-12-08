@@ -39,7 +39,7 @@ public record GposeStartMessage : SameThreadMessage;
 public record GposeEndMessage : MessageBase;
 public record CutsceneEndMessage : MessageBase;
 public record ResumeSyncMessage : MessageBase;
-public record ChangeFilterMessage : MessageBase;
+public record ChangeFilterMessage(bool ModFilteringOnly = false) : MessageBase;
 public record UnpauseByReasonMessage(PauseReason Reason, PauseReason? OtherReason = null) : MessageBase;
 public record CutsceneFrameworkUpdateMessage : SameThreadMessage;
 public record ConnectedMessage(ConnectionDto Connection) : MessageBase;

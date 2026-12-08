@@ -630,10 +630,9 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     
                     if (TableHelper.SRowhovered(rowStartHeightStart, ImGui.GetCursorPosY()))
                     {
-                        var rowIndex = ImGui.TableGetRowIndex();
                         //uint color = ImGui.ColorConvertFloat4ToU32(new Vector4(0.4f, 0.6f, 1.0f, 0.5f));
                         var color = ImGui.GetColorU32(ImGuiCol.HeaderHovered);
-                        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, color, rowIndex);
+                        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, color);
                         softTarget = pair;
                     }
 
@@ -669,9 +668,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
         UiSharedService.TextWrapped("Players may be paused manually, or automatically from exceeding performance thresholds.");
         ImGuiHelpers.ScaledDummy(2f);
 
-        ImGui.SetNextItemWidth(280f * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("Filter##pausedPairs", ref _pausedPairFilter, 128);
-        var selectedReason = _uiSharedService.DrawPauseReasonFilter("pairAnalysisPausedReasonFilter");
+        var selectedReason = _uiSharedService.DrawPausedPairFilters("pairAnalysisPausedReasonFilter", ref _pausedPairFilter);
         ImGuiHelpers.ScaledDummy(2f);
 
         var available = ImGui.GetContentRegionAvail();
@@ -751,7 +748,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
             // Row highlighting
             if (TableHelper.SRowhovered(rowStartY, MathF.Max(rowEndY, ImGui.GetCursorPosY())))
             {
-                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.HeaderHovered), ImGui.TableGetRowIndex());
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.HeaderHovered));
             }
         }
     }
@@ -916,9 +913,8 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     // Row highlighting
                     if (TableHelper.SRowhovered(rowStartHeightStart, ImGui.GetCursorPosY()))
                     {
-                        var rowIndex = ImGui.TableGetRowIndex();
                         var color = ImGui.GetColorU32(ImGuiCol.HeaderHovered);
-                        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, color, rowIndex);
+                        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, color);
                     }
 
                     if (changed)

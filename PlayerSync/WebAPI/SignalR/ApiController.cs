@@ -86,6 +86,8 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
     public string AuthFailureMessage { get; private set; } = string.Empty;
 
+    public DateTime? AuthTokenValidUntilUtc => _tokenProvider.CurrentTokenValidUntilUtc;
+
     public Version CurrentClientVersion => _connectionDto?.CurrentClientVersion ?? new Version(0, 0, 0);
 
     public DefaultPermissionsDto? DefaultPermissions => _connectionDto?.DefaultPreferredPermissions ?? null;
@@ -442,6 +444,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                 }
 
                 await LoadIninitialPairsAsync().ConfigureAwait(false);
+                await RefreshBlockedPairsAsync().ConfigureAwait(false);
                 await LoadOnlinePairsAsync().ConfigureAwait(false);
                 Mediator.Publish(new GroupZoneSyncUpdateMessage());
             }
@@ -604,6 +607,8 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
     public async Task<ConnectionDto> GetConnectionDtoAsync(bool publishConnected)
     {
+        var connectionToken = _connectionCancellationTokenSource.Token;
+        var serviceUrl = _serverManager.RealApiUrl;
         var dto = await _mareHub!.InvokeAsync<ConnectionDto>(nameof(GetConnectionDto)).ConfigureAwait(false);
         lock (_blockedPairsLock)
         {
@@ -612,7 +617,17 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             _blockedPairsListTask = null;
         }
 
-        if (publishConnected) Mediator.Publish(new ConnectedMessage(dto));
+        if (!connectionToken.IsCancellationRequested)
+        {
+            _termsOfServiceRequest = FetchTermsOfServiceAsync(serviceUrl, connectionToken);
+            _motdRequest = FetchMotdAsync(serviceUrl, connectionToken);
+        }
+
+        if (publishConnected)
+        {
+            Mediator.Publish(new ConnectedMessage(dto));
+        }
+
         return dto;
     }
 
@@ -623,6 +638,21 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         _healthCheckTokenSource?.Cancel();
         _ = Task.Run(async () => await StopConnectionAsync(ServerState.Disconnected).ConfigureAwait(false));
         _connectionCancellationTokenSource?.Cancel();
+    }
+
+    private static Uri GetServiceDocumentUri(string serviceUrl, string documentPath)
+    {
+        var endpoint = new UriBuilder(serviceUrl);
+        endpoint.Scheme = endpoint.Scheme switch
+        {
+            "ws" => Uri.UriSchemeHttp,
+            "wss" => Uri.UriSchemeHttps,
+            _ => endpoint.Scheme,
+        };
+        endpoint.Path = endpoint.Path.TrimEnd('/') + "/" + documentPath;
+        endpoint.Query = string.Empty;
+        endpoint.Fragment = string.Empty;
+        return endpoint.Uri;
     }
 
     private async Task ClientHealthCheckAsync(CancellationToken ct)
@@ -732,8 +762,6 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             Logger.LogDebug("Individual Pair: {userPair}", userPair);
             _pairManager.AddUserPair(userPair);
         }
-
-        await RefreshBlockedPairsAsync().ConfigureAwait(false);
     }
 
     private async Task LoadOnlinePairsAsync()

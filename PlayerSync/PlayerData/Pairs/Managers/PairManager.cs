@@ -70,7 +70,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
         Mediator.Subscribe<ZoneSwitchStartMessage>(this, (_) => _isZoning = true);
         Mediator.Subscribe<CutsceneEndMessage>(this, (_) => ReapplyPairData());
-        Mediator.Subscribe<ChangeFilterMessage>(this, (_) => ReapplyPairData());
+        Mediator.Subscribe<ChangeFilterMessage>(this, msg => ReapplyPairData(msg.ModFilteringOnly));
         Mediator.Subscribe<UnpauseByReasonMessage>(this, (msg) => _ = UnpauseByReasonAsync(msg.Reason, msg.OtherReason));
 
         _directPairsInternal = DirectPairsLazy();
@@ -115,6 +115,16 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         }
 
         return null;
+    }
+
+    public UserData? GetUserDataByAliasOrUid(string aliasOrUid)
+    {
+        if (_allClientPairs.TryGetValue(new(aliasOrUid), out var pair))
+        {
+            return pair.UserData;
+        }
+
+        return _allClientPairs.Select(entry => entry.Value.UserData).FirstOrDefault(user => string.Equals(user.Alias, aliasOrUid, StringComparison.Ordinal));
     }
 
     public Pair? GetPairByAliasOrUID(string aliasOrUid)
@@ -530,11 +540,15 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         });
     }
 
-    private void ReapplyPairData()
+    private void ReapplyPairData(bool modFilteringOnly = false)
     {
-        foreach (var pair in _allClientPairs.Select(k => k.Value))
+        foreach (var pair in _allClientPairs.Values)
         {
-            pair.ReapplyCachedData(forced: true);
+            bool modFilteringChanged = pair.ShouldFilterMods != pair.AppearanceFilterReasons.HasFlag(AppearanceFilterReason.ModFiltering);
+            if (!modFilteringOnly || modFilteringChanged)
+            {
+                pair.ReapplyCachedData(forced: true, doAppearanceChecking: modFilteringChanged);
+            }
         }
     }
 

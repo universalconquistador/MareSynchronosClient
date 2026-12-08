@@ -18,7 +18,7 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
     private readonly HttpClientProvider _httpClientProvider;
     private readonly ILogger<TokenProvider> _logger;
     private readonly ServerConfigurationManager _serverManager;
-    private readonly ConcurrentDictionary<JwtIdentifier, string> _tokenCache = new();
+    private readonly ConcurrentDictionary<JwtIdentifier, (string Value, DateTime ValidUntilUtc)> _tokenCache = new();
     private bool _hasNotifiedOfRefresh = false;
 
     public TokenProvider(ILogger<TokenProvider> logger, ServerConfigurationManager serverManager, DalamudUtilService dalamudUtil, MareMediator mareMediator, HttpClientProvider httpClientProvider)
@@ -43,7 +43,17 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
 
     public MareMediator Mediator { get; }
 
-    private JwtIdentifier? _lastJwtIdentifier;
+    private volatile JwtIdentifier? _lastJwtIdentifier;
+
+    internal DateTime? CurrentTokenValidUntilUtc
+    {
+        get
+        {
+            var identifier = _lastJwtIdentifier;
+
+            return identifier != null && _tokenCache.TryGetValue(identifier, out var token) && string.Equals(identifier.ApiUrl, _serverManager.RealApiUrl, StringComparison.Ordinal) ? token.ValidUntilUtc : null;
+        }
+    }
 
     public void Dispose()
     {
@@ -98,7 +108,7 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
                 
                 tokenUri = MareAuth.RenewTokenFullPath(new Uri(_serverManager.CurrentAuthServiceUri));
                 HttpRequestMessage request = new(HttpMethod.Get, tokenUri.ToString());
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokenCache[identifier]);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokenCache[identifier].Value);
                 var httpClient = _httpClientProvider.GetHttpClient();
                 result = await httpClient.SendAsync(request, ct).ConfigureAwait(false);
             }
@@ -106,7 +116,6 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
             response = await result.Content.ReadAsStringAsync().ConfigureAwait(false);
             _logger.LogTrace(response);
             result.EnsureSuccessStatusCode();
-            _tokenCache[identifier] = response;
         }
         catch (HttpRequestException ex)
         {
@@ -131,12 +140,13 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
 
         var handler = new JwtSecurityTokenHandler();
         var jwtToken = handler.ReadJwtToken(response);
+        var validUntil = jwtToken.ValidTo;
         _logger.LogTrace("GetNewToken: JWT {token}", response);
         _logger.LogDebug("GetNewToken: Valid until {date}, ValidClaim until {date}", jwtToken.ValidTo,
                 new DateTime(long.Parse(jwtToken.Claims.Single(c => string.Equals(c.Type, "expiration_date", StringComparison.Ordinal)).Value), DateTimeKind.Utc));
         var dateTimeMinus10 = DateTime.UtcNow.Subtract(TimeSpan.FromMinutes(10));
         var dateTimePlus10 = DateTime.UtcNow.Add(TimeSpan.FromMinutes(10));
-        var tokenTime = jwtToken.ValidTo.Subtract(TimeSpan.FromHours(6));
+        var tokenTime = validUntil.Subtract(TimeSpan.FromHours(6));
         if (tokenTime <= dateTimeMinus10 || tokenTime >= dateTimePlus10)
         {
             _tokenCache.TryRemove(identifier, out _);
@@ -146,6 +156,8 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
                 NotificationType.Error));
             throw new InvalidOperationException($"JwtToken is behind DateTime.UtcNow, DateTime.UtcNow is possibly wrong. DateTime.UtcNow is {DateTime.UtcNow}, JwtToken.ValidTo is {jwtToken.ValidTo}");
         }
+        _tokenCache[identifier] = (response, validUntil);
+
         return response;
     }
 
@@ -206,7 +218,7 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
 
         if (_tokenCache.TryGetValue(jwtIdentifier, out var token))
         {
-            return token;
+            return token.Value;
         }
 
         throw new InvalidOperationException("No token present");
@@ -220,19 +232,19 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
         bool renewal = false;
         if (_tokenCache.TryGetValue(jwtIdentifier, out var token))
         {
-            var handler = new JwtSecurityTokenHandler();
-            var jwt = handler.ReadJwtToken(token);
-            if (!_hasNotifiedOfRefresh && DateTime.UtcNow >= jwt.ValidTo.Subtract(TimeSpan.FromMinutes(10)) && DateTime.UtcNow < jwt.ValidTo)
+            var now = DateTime.UtcNow;
+            var validUntil = token.ValidUntilUtc;
+            if (!_hasNotifiedOfRefresh && now >= validUntil.Subtract(TimeSpan.FromMinutes(10)) && now < validUntil)
             {
                 _hasNotifiedOfRefresh = true;
                 Mediator.Publish(new NotificationMessage("Token Refresh", "Your PlayerSync token will refresh in about 5 minutes.", NotificationType.Token));
             }
-            if (jwt.ValidTo == DateTime.MinValue || jwt.ValidTo.Subtract(TimeSpan.FromMinutes(5)) > DateTime.UtcNow)
+            if (validUntil == DateTime.MinValue || validUntil.Subtract(TimeSpan.FromMinutes(5)) > now)
             {
-                return token;
+                return token.Value;
             }
 
-            _logger.LogDebug("GetOrUpdate: Cached token requires renewal, token valid to: {valid}, UtcTime is {utcTime}", jwt.ValidTo, DateTime.UtcNow);
+            _logger.LogDebug("GetOrUpdate: Cached token requires renewal, token valid to: {valid}, UtcTime is {utcTime}", validUntil, now);
             
             renewal = true;
         }

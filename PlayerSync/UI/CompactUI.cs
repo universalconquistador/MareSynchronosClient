@@ -684,13 +684,14 @@ public class CompactUi : WindowMediatorSubscriberBase
                 .ThenBy(AlphabeticalSort, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(k => k.Key, k => k.Value);
 
+            var groupFolder = _drawEntityFactory.CreateDrawGroupFolder(group, filteredGroupPairs, allGroupPairs, _tabMenu);
             if (group.GID.StartsWith(Constants.GroupZoneSyncPrefix, StringComparison.Ordinal))
             {
-                groupFolders.Insert(0, _drawEntityFactory.CreateDrawGroupFolder(group, filteredGroupPairs, allGroupPairs));
+                groupFolders.Insert(0, groupFolder);
             }
             else
             {
-                groupFolders.Add(_drawEntityFactory.CreateDrawGroupFolder(group, filteredGroupPairs, allGroupPairs));
+                groupFolders.Add(groupFolder);
             }
         }
         var totalGroupsNoZoneSync = _pairManager.Groups.Count(g => !g.Value.PublicData.IsZoneSync);

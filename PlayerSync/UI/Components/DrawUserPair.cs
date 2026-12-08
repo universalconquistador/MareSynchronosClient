@@ -252,6 +252,9 @@ public class DrawUserPair
             }
             UiSharedService.AttachToolTip("Send pair request to " + entryUID);
         }
+
+        DrawAddToBlocklist(_menuWidth);
+
         if (!_pair.UserPair!.OwnPermissions.IsPaused())
         {
             var buttonHovered = ColorHelpers.RgbaUintToVector4(ImGui.GetColorU32(ImGuiCol.ButtonHovered));
@@ -284,7 +287,6 @@ public class DrawUserPair
             UiSharedService.AttachToolTip("Hold CTRL and click to resume pairing with " + entryUID);
         }
 
-        DrawAddToBlocklist(_menuWidth);
         if (_pair.IndividualPairStatus == IndividualPairStatus.Bidirectional)
         {
             _addressBookCache ??= _ipcManager.Lifestream.GetAddressBookEntries();

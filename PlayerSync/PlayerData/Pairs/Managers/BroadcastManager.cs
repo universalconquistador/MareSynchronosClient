@@ -77,6 +77,7 @@ namespace MareSynchronos.PlayerData.Pairs
         private DateTimeOffset _nextPeriodicPoll;
         private readonly TimeSpan _pollInterval = TimeSpan.FromSeconds(5);
         private bool _sentBroadcastAvailableNotification = false;
+        private int _zoneUpdateTracker;
 
         private volatile int _startingListening = 0;
         private volatile int _stoppingListening = 0;
@@ -95,7 +96,14 @@ namespace MareSynchronos.PlayerData.Pairs
             _pairManager = pairManager;
             _mareConfigService = mareConfigService;
 
-            Mediator.Subscribe<ZoneSwitchStartMessage>(this, _ => _sentBroadcastAvailableNotification = false);
+            Mediator.Subscribe<ZoneSwitchStartMessage>(this, (__) => _ = _dalamudUtilService.RunOnFrameworkThread(() =>
+            {
+                _zoneUpdateTracker++;
+                _sentBroadcastAvailableNotification = false;
+                AvailableBroadcastGroups = Array.Empty<GroupBroadcastDto>();
+                _nextPeriodicPoll = default;
+                Mediator.Publish(new RefreshUiMessage());
+            }));
             Mediator.Subscribe<DelayedFrameworkUpdateMessage>(this, OnDelayedFrameworkUpdate);
             Mediator.Subscribe<BroadcastListeningChanged>(this, message =>
             {
@@ -278,17 +286,22 @@ namespace MareSynchronos.PlayerData.Pairs
             }
             try
             {
-                var (visibleIdents, location) = await _dalamudUtilService.RunOnFrameworkThread(() =>
+                var (visibleIdents, location, zoneUpdateTracker) = await _dalamudUtilService.RunOnFrameworkThread(() =>
                 {
                     var player = _dalamudUtilService.GetPlayerCharacter();
+                    if (_dalamudUtilService.IsZoning || player == null)
+                    {
+                        return ((List<string>?)null, default(WorldData), _zoneUpdateTracker);
+                    }
+
                     var idents = _dalamudUtilService.GetVisiblePlayerIdents().ToList();
-                    var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, player?.Rotation ?? 0.0f);
+                    var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, player.Rotation);
                     var worldData = new WorldData
                     {
                         LocationInfo = _dalamudUtilService.GetMapData(),
-                        PositionX = player?.Position.X ?? 0.0f,
-                        PositionY = player?.Position.Y ?? 0.0f,
-                        PositionZ = player?.Position.Z ?? 0.0f,
+                        PositionX = player.Position.X,
+                        PositionY = player.Position.Y,
+                        PositionZ = player.Position.Z,
                         RotationX = rotation.X,
                         RotationY = rotation.Y,
                         RotationZ = rotation.Z,
@@ -298,8 +311,13 @@ namespace MareSynchronos.PlayerData.Pairs
                         ScaleZ = 1.0f,
                     };
 
-                    return (idents, worldData);
+                    return (idents, worldData, _zoneUpdateTracker);
                 }).ConfigureAwait(false);
+                if (visibleIdents == null)
+                {
+                    return;
+                }
+
                 string locationString = $"Server {location.LocationInfo.ServerId} / Map {location.LocationInfo.MapId} / Territory {location.LocationInfo.TerritoryId} / Division {location.LocationInfo.DivisionId} / Ward {location.LocationInfo.WardId} / House {location.LocationInfo.HouseId} / Room {location.LocationInfo.RoomId}";
                 string? broadcastGroupId = BroadcastingGroupId;
                 List<GroupBroadcastDto> broadcasts;
@@ -333,16 +351,21 @@ namespace MareSynchronos.PlayerData.Pairs
 
                 Logger.LogTrace("Received {count} groups.", broadcasts.Count);
 
-                if (IsListening)
+                await _dalamudUtilService.RunOnFrameworkThread(() =>
                 {
+                    if (!IsListening || zoneUpdateTracker != _zoneUpdateTracker || _dalamudUtilService.IsZoning || _dalamudUtilService.GetPlayerCharacter() == null || location.LocationInfo != _dalamudUtilService.GetMapData())
+                    {
+                        return;
+                    }
+
                     var updateBroadcastGroups = broadcasts.AsReadOnly();
                     var changed = !GroupBroadcastComparer.MultisetEquals(AvailableBroadcastGroups, updateBroadcastGroups);
+                    AvailableBroadcastGroups = updateBroadcastGroups;
 
                     if (changed)
                     {
                         Mediator.Publish(new RefreshUiMessage());
                     }
-                    AvailableBroadcastGroups = updateBroadcastGroups;
 
                     bool availableBroadcastGroupWithoutMine = AvailableBroadcastGroups.Any(broadcast => broadcast.Broadcasters.Count != 1 || broadcast.Broadcasters[0].UID != _apiController.UID);
                     if (availableBroadcastGroupWithoutMine
@@ -352,9 +375,9 @@ namespace MareSynchronos.PlayerData.Pairs
                         Mediator.Publish(new NotificationMessage("Broadcasts Available", $"{AvailableBroadcastGroups.Count} broadcasts at your location. Open the PlayerSync window to browse and join them.", MareConfiguration.Models.NotificationType.Info));
                         _sentBroadcastAvailableNotification = true;
                     }
-                }
 
-                _nextPeriodicPoll = DateTimeOffset.UtcNow + _pollInterval;
+                    _nextPeriodicPoll = DateTimeOffset.UtcNow + _pollInterval;
+                }).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

@@ -56,6 +56,18 @@ public class TopTabMenu : IMediatorSubscriber
 
     private string PlayerName => _uiSharedService.PlayerName;
 
+    public bool CanToggleZoneSync => _zoneSyncConfigService.Current.UserHasConfirmedWarning && _globalControlCountdown <= 0;
+
+    public bool ZoneSyncEnabled
+    {
+        get
+        {
+            var config = _zoneSyncConfigService.Current;
+
+            return config.ZoneSyncEnabledPerCharacter.TryGetValue(PlayerName, out var enabled) ? enabled : config.EnableGroupZoneSyncJoining;
+        }
+    }
+
     private enum SelectedTab
     {
         None,
@@ -330,24 +342,15 @@ public class TopTabMenu : IMediatorSubscriber
 
         // Button for ZoneSync
         bool warningAccepted = _zoneSyncConfigService.Current.UserHasConfirmedWarning;
-        bool zoneSyncEnabledConfig = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining;
-        bool zoneSyncPerChara = _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter.ContainsKey(PlayerName);
-        bool zoneSyncEnabled = zoneSyncPerChara ? _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter[PlayerName] : zoneSyncEnabledConfig;
+        bool zoneSyncEnabled = ZoneSyncEnabled;
 
-        using (ImRaii.Disabled(!warningAccepted))
+        using (ImRaii.Disabled(!CanToggleZoneSync))
         {
-            using (ImRaii.Disabled(_globalControlCountdown > 0))
+            if (_uiSharedService.IconTextButton(zoneSyncEnabled ? FontAwesomeIcon.TimesCircle : FontAwesomeIcon.Globe,
+                zoneSyncEnabled ? "Disable ZoneSync" : "Enable ZoneSync", buttonSize))
             {
-                if (_uiSharedService.IconTextButton(zoneSyncEnabled ? FontAwesomeIcon.TimesCircle : FontAwesomeIcon.Globe,
-                    zoneSyncEnabled ? "Disable ZoneSync" : "Enable ZoneSync", buttonSize))
-                {
-                    zoneSyncEnabled = !zoneSyncEnabled;
-                    _mareMediator.Publish(new GroupZoneSetEnableState(zoneSyncEnabled));
-                    _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining = zoneSyncEnabled;
-                    _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter[PlayerName] = zoneSyncEnabled;
-                    _zoneSyncConfigService.Save();
-                    _ = GlobalControlCountdown(5);
-                }
+                zoneSyncEnabled = !zoneSyncEnabled;
+                SetZoneSyncEnabled(zoneSyncEnabled);
             }
         }
         string zoneSyncText = zoneSyncEnabled
@@ -732,6 +735,16 @@ public class TopTabMenu : IMediatorSubscriber
         {
             _mareMediator.Publish(new UiToggleMessage(typeof(CharaDataHubUi)));
         }
+    }
+
+    internal void SetZoneSyncEnabled(bool enabled)
+    {
+        var config = _zoneSyncConfigService.Current;
+        config.EnableGroupZoneSyncJoining = enabled;
+        config.ZoneSyncEnabledPerCharacter[PlayerName] = enabled;
+        _zoneSyncConfigService.Save();
+        _mareMediator.Publish(new GroupZoneSetEnableState(enabled));
+        _ = GlobalControlCountdown(5);
     }
 
     private async Task GlobalControlCountdown(int countdown)
