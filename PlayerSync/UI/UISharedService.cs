@@ -179,7 +179,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         }
     }
 
-    public static void AttachToolTip(string text)
+    public static void AttachToolTip(string text, string? unwrappedFooter = null)
     {
         if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             return;
@@ -189,7 +189,13 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         {
             ImGui.BeginTooltip();
 
-            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetFontSize() * 35f);
+            float wrapWidth = ImGui.GetFontSize() * 35f;
+            if (unwrappedFooter != null)
+            {
+                wrapWidth = MathF.Max(wrapWidth, ImGui.CalcTextSize(unwrappedFooter).X);
+            }
+
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + wrapWidth);
 
             if (text.Contains(TooltipSeparator, StringComparison.Ordinal))
             {
@@ -206,6 +212,12 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
             }
 
             ImGui.PopTextWrapPos();
+            if (unwrappedFooter != null)
+            {
+                ImGui.Separator();
+                ImGui.TextUnformatted(unwrappedFooter);
+            }
+
             ImGui.EndTooltip();
         }
     }
@@ -927,71 +939,37 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
 
     public bool DrawOtherPluginState()
     {
-        ImFontPtr AxisFont = default;
-        ImGui.PushFont(AxisFont);
+        ImFontPtr axisFont = default;
+        ImGui.PushFont(axisFont);
 
-        float mySpace = ImGui.GetStyle().ItemSpacing.X;
-        float sglobal = ImGui.GetIO().FontGlobalScale;
-        float spacey = 1.25f;
+        const string mandatoryLabel = "Mandatory Plugins:";
+        float spacing = ImGui.GetStyle().ItemSpacing.X * 1.25f * ImGui.GetIO().FontGlobalScale;
+        float firstPluginX = ImGui.GetCursorPosX() + ImGui.CalcTextSize(mandatoryLabel).X + spacing;
 
-        ImGui.TextUnformatted("Mandatory Plugins:");
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-        float PosiX1 = ImGui.GetCursorPosX(); //Hey i know where to go on the X-Axis now!!
-        ColorText("Penumbra", GetBoolColor(_penumbraExists));
-        AttachToolTip($"Penumbra is " + (_penumbraExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        ColorText("Glamourer", GetBoolColor(_glamourerExists));
-        AttachToolTip($"Glamourer is " + (_glamourerExists ? "available and up to date." : "unavailable or not up to date."));
+        ImGui.TextUnformatted(mandatoryLabel);
+        DrawPluginState("Penumbra", _penumbraExists, _ipcManager.Penumbra.Description, _ipcManager.Penumbra.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Glamourer", _glamourerExists, _ipcManager.Glamourer.Description, _ipcManager.Glamourer.RepoUrl, firstPluginX, spacing);
 
         ImGui.TextUnformatted("Optional Plugins:");
-        ImGui.SameLine(PosiX1); //Move to same spot but below Penumbra 
-        ColorText("SimpleHeels", GetBoolColor(_heelsExists));
-        AttachToolTip($"SimpleHeels is " + (_heelsExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
+        DrawPluginState("SimpleHeels", _heelsExists, _ipcManager.Heels.Description, _ipcManager.Heels.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Customize+", _customizePlusExists, _ipcManager.CustomizePlus.Description, _ipcManager.CustomizePlus.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Honorific", _honorificExists, _ipcManager.Honorific.Description, _ipcManager.Honorific.RepoUrl, firstPluginX, spacing);
 
-        ColorText("Customize+", GetBoolColor(_customizePlusExists));
-        AttachToolTip($"Customize+ is " + (_customizePlusExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        ColorText("Honorific", GetBoolColor(_honorificExists));
-        AttachToolTip($"Honorific is " + (_honorificExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        if (_moodlesExists && !_lociExists)
+        string? moodlesLociStatus = _moodlesExists == _lociExists
+            ? (_moodlesExists ? "Moodles and Loci are both installed and enabled. This is not supported - only one or the other should be enabled at a time." : "Neither Moodles nor Loci are enabled.")
+            : null;
+        if (_moodlesExists || !_lociExists)
         {
-            ColorText("Moodles", GetBoolColor(_moodlesExists));
-            AttachToolTip("Moodles is available and up to date.");
+            DrawPluginState("Moodles", _moodlesExists && !_lociExists, _ipcManager.Moodles.Description, _ipcManager.Moodles.RepoUrl, firstPluginX, spacing, moodlesLociStatus);
         }
-        else if (_lociExists && !_moodlesExists)
+        if (_lociExists || !_moodlesExists)
         {
-            ColorText("Loci", GetBoolColor(_lociExists));
-            AttachToolTip("Loci is available and up to date.");
+            DrawPluginState("Loci", _lociExists && !_moodlesExists, _ipcManager.Loci.Description, _ipcManager.Loci.RepoUrl, firstPluginX, spacing, moodlesLociStatus);
         }
-        else if (_moodlesExists && _lociExists)
-        {
-            ColorText("Moodles / Loci", GetBoolColor(false));
-            AttachToolTip("Moodles and Loci are both installed and enabled. This is not supported - only one or the other should be enabled at a time.");
-        }
-        else
-        {
-            ColorText("Moodles / Loci", GetBoolColor(false));
-            AttachToolTip("Neither Moodles nor Loci are enabled.");
-        }
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
 
-        //ImGui.TextUnformatted("");
-        //ImGui.SameLine(PosiX1);
-        ColorText("PetNicknames", GetBoolColor(_petNamesExists));
-        AttachToolTip($"PetNicknames is " + (_petNamesExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        ColorText("Brio", GetBoolColor(_brioExists));
-        AttachToolTip($"Brio is " + (_brioExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        ColorText("Stagehand", GetBoolColor(_stagehandExists));
-        AttachToolTip("Stagehand is " + (_stagehandExists ? "available and up to date." : "unavailable or not up to date."));
+        DrawPluginState("PetNicknames", _petNamesExists, _ipcManager.PetNames.Description, _ipcManager.PetNames.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Brio", _brioExists, _ipcManager.Brio.Description, _ipcManager.Brio.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Stagehand", _stagehandExists, _ipcManager.Stagehand.Description, _ipcManager.Stagehand.RepoUrl, firstPluginX, spacing);
 
         ImGui.PopFont();
 
@@ -1002,6 +980,46 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         }
 
         return true;
+    }
+
+    private void DrawPluginState(string name, bool available, string description, string repoUrl, float firstPluginX, float spacing, string? status = null)
+    {
+        const FontAwesomeIcon infoIcon = FontAwesomeIcon.InfoCircle;
+        float iconSpacing = ImGui.GetStyle().ItemInnerSpacing.X;
+        float entryWidth = ImGui.CalcTextSize(name).X + iconSpacing + GetIconSize(infoIcon).X;
+        ImGui.SameLine(0, spacing);
+        ImGui.SetCursorPosX(MathF.Max(firstPluginX, ImGui.GetCursorPosX()));
+        if (entryWidth > ImGui.GetContentRegionAvail().X)
+        {
+            ImGui.NewLine();
+            ImGui.SetCursorPosX(firstPluginX);
+        }
+
+        ColorText(name, GetBoolColor(available));
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            AttachToolTip(status ?? (name + (available ? " is available and up to date." : " is unavailable or not up to date.")));
+        }
+
+        ImGui.SameLine(0, iconSpacing);
+        IconText(infoIcon, ImGui.GetColorU32(ImGuiCol.TextDisabled));
+        if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            return;
+        }
+
+        bool isDalamudRepo = string.Equals(repoUrl, "Dalamud", StringComparison.Ordinal);
+        if (!isDalamudRepo)
+        {
+            ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+            if (ImGui.IsItemClicked())
+            {
+                ImGui.SetClipboardText(repoUrl);
+            }
+        }
+
+        string repoInfo = isDalamudRepo ? "From the official (Dalamud) plugin repository" : $"Click to copy: {repoUrl}";
+        AttachToolTip(description, unwrappedFooter: repoInfo);
     }
 
     public int DrawServiceSelection(bool selectOnChange = false, bool showConnect = true)

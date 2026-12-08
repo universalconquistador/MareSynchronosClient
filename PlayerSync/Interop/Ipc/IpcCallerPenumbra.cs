@@ -92,6 +92,8 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     }
 
     public bool APIAvailable { get; private set; } = false;
+    public string Description => "Runtime mod loader and manager.";
+    public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
 
     public void CheckAPI()
     {
