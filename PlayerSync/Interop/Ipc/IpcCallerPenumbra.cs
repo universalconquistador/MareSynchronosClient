@@ -4,6 +4,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
+using MareSynchronos.Services.Models;
 using Microsoft.Extensions.Logging;
 using Penumbra.Api.Enums;
 using Penumbra.Api.Helpers;
@@ -371,31 +372,37 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _mareMediator.Publish(new PenumbraRedrawMessage(objectAddress, objectTableIndex, false));
     }
 
-    private void ResourceLoaded(IntPtr ptr, string arg1, string arg2)
+    private void ResourceLoaded(IntPtr ptr, string gamePath, string filePath)
     {
-        if (ptr != IntPtr.Zero && string.Compare(arg1, arg2, ignoreCase: true, System.Globalization.CultureInfo.InvariantCulture) != 0)
+        if (ptr == IntPtr.Zero || string.Compare(gamePath, filePath, ignoreCase: true, System.Globalization.CultureInfo.InvariantCulture) == 0)
         {
-            _mareMediator.Publish(new PenumbraResourceLoadMessage(ptr, arg1, arg2));
-            if (arg1.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
-            {
-                _ = _dalamudUtil.RunOnFrameworkThread(() =>
-                {
-                    ulong contentId = _dalamudUtil.GetContentIdForObjectAddressOnFramework(ptr);
-                    if (contentId != 0)
-                    {
-                        _mareMediator.Publish(new PenumbraSoundResourceLoadMessage(contentId, arg2));
-                    }
-                });
-            }
-            if (arg1.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase))
-            {
-                ulong contentId = _dalamudUtil.GetContentIdForObjectAddressOnFramework(ptr);
-                if (contentId != 0)
-                {
-                    _mareMediator.Publish(new PenumbraVFXResourceLoadMessage(contentId, arg2));
-                }
-            }
+            return;
         }
+
+        _mareMediator.Publish(new PenumbraResourceLoadMessage(ptr, gamePath, filePath));
+
+        ResourceFileType fileType;
+        if (gamePath.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
+        {
+            fileType = ResourceFileType.Scd;
+        }
+        else if (gamePath.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase))
+        {
+            fileType = ResourceFileType.Avfx;
+        }
+        else
+        {
+            return;
+        }
+
+        _ = _dalamudUtil.RunOnFrameworkThread(() =>
+        {
+            ulong contentId = _dalamudUtil.GetContentIdForObjectAddressOnFramework(ptr);
+            if (contentId != 0)
+            {
+                _mareMediator.Publish(new PenumbraPairResourceLoadMessage(contentId, gamePath, filePath, fileType));
+            }
+        });
     }
 
     private void PenumbraDispose()

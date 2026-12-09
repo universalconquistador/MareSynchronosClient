@@ -83,12 +83,11 @@ public partial class SettingsUi
 
         ImGuiHelpers.ScaledDummy(5);
         bool disableSoundIndicators = _configService.Current.DebugDisableSoundIndicators;
-        if (ImGui.Checkbox("Disable sound indicators", ref disableSoundIndicators))
+        if (ImGui.Checkbox("Disable resource logging", ref disableSoundIndicators))
         {
             _configService.Current.DebugDisableSoundIndicators = disableSoundIndicators;
             _configService.Save();
         }
-        _uiShared.DrawHelpText("You must reconnect to the service for this to take effect for existing pairs.");
 
         ImGuiHelpers.ScaledDummy(5);
         bool throttleUploads = _configService.Current.DebugThrottleUploads;

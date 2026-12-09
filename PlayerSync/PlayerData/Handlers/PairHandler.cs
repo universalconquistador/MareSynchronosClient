@@ -1,11 +1,11 @@
 ﻿using MareSynchronos.API.Data.Enum;
 using MareSynchronos.MareConfiguration;
-using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.PlayerData.Factories;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
+using MareSynchronos.Services.Models;
 using MareSynchronos.Services.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -16,6 +16,8 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
     private readonly DalamudUtilService _dalamudUtil;
     private readonly GameObjectHandlerFactory _gameObjectHandlerFactory;
     private readonly ServerConfigurationManager _serverConfigManager;
+    private readonly EventAggregator _eventAggregator;
+    private readonly MareConfigService _configService;
 
     private GameObjectHandler? _charaHandler;
     private volatile bool _isVisible;
@@ -23,19 +25,17 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
     public PairHandler(ILogger<PairHandler> logger, Pair pair,
         GameObjectHandlerFactory gameObjectHandlerFactory,
         DalamudUtilService dalamudUtil, MareMediator mediator,
-        ServerConfigurationManager serverConfigManager, MareConfigService configService
+        ServerConfigurationManager serverConfigManager, MareConfigService configService, EventAggregator eventAggregator
         ) : base(logger, mediator)
     {
         Pair = pair;
         _gameObjectHandlerFactory = gameObjectHandlerFactory;
         _dalamudUtil = dalamudUtil;
         _serverConfigManager = serverConfigManager;
+        _eventAggregator = eventAggregator;
+        _configService = configService;
 
-        if (!configService.Current.DebugDisableSoundIndicators)
-        {
-            Mediator.Subscribe<PenumbraSoundResourceLoadMessage>(this, OnPenumbraResourceLoaded);
-            Mediator.Subscribe<PenumbraVFXResourceLoadMessage>(this, OnPenumbraResourceLoaded2);
-        }
+        Mediator.Subscribe<PenumbraPairResourceLoadMessage>(this, OnPenumbraResourceLoaded);
     }
 
     public bool IsVisible
@@ -82,27 +82,32 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         IsVisible = visible;
     }
 
-    private void OnPenumbraResourceLoaded(PenumbraSoundResourceLoadMessage resourceLoad)
+    private void OnPenumbraResourceLoaded(PenumbraPairResourceLoadMessage resourceLoad)
     {
-        if (!_dalamudUtil.IsOnFrameworkThread || !IsVisible || resourceLoad.ContentId != Pair.ContendId)
+        if (_configService.Current.DebugDisableSoundIndicators || !_dalamudUtil.IsOnFrameworkThread || !IsVisible || resourceLoad.ContentId != Pair.ContendId)
         {
             return;
         }
 
-        Pair.LastLoadedSoundSinceRedrawTime = DateTimeOffset.UtcNow;
-        Pair.LastLoadedSoundSinceRedraw = resourceLoad.FilePath;
-    }
+        var loadedAt = DateTimeOffset.UtcNow;
+        _eventAggregator.RecordResourceLoad(resourceLoad.FileType, new(loadedAt, Pair.UserData.UID, PlayerName, resourceLoad.GamePath));
 
-    private void OnPenumbraResourceLoaded2(PenumbraVFXResourceLoadMessage resourceLoad2)
-    {
-        if (!_dalamudUtil.IsOnFrameworkThread || !IsVisible || resourceLoad2.ContentId != Pair.ContendId)
+        switch (resourceLoad.FileType)
         {
-            return;
-        }
+            case ResourceFileType.Scd:
+                Pair.LastLoadedSoundSinceRedrawTime = loadedAt;
+                Pair.LastLoadedSoundSinceRedraw = resourceLoad.FilePath;
 
-        Pair.LastLoadedVFXSinceRedrawTime = DateTimeOffset.UtcNow;
-        Pair.LastLoadedVFXSinceRedraw = resourceLoad2.FilePath;
+                break;
+
+            case ResourceFileType.Avfx:
+                Pair.LastLoadedVFXSinceRedrawTime = loadedAt;
+                Pair.LastLoadedVFXSinceRedraw = resourceLoad.FilePath;
+
+                break;
+        }
     }
+
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);

@@ -52,8 +52,7 @@ public record PenumbraRedrawMessage(IntPtr Address, int ObjTblIdx, bool WasReque
 public record GlamourerChangedMessage(ObjectKind? ObjectKind) : MessageBase;
 public record HeelsOffsetMessage : MessageBase;
 public record PenumbraResourceLoadMessage(IntPtr GameObject, string GamePath, string FilePath) : SameThreadMessage;
-public record PenumbraSoundResourceLoadMessage(ulong ContentId, string FilePath) : SameThreadMessage;
-public record PenumbraVFXResourceLoadMessage(ulong ContentId, string FilePath) : SameThreadMessage;
+public record PenumbraPairResourceLoadMessage(ulong ContentId, string GamePath, string FilePath, ResourceFileType FileType) : SameThreadMessage;
 public record CustomizePlusMessage(ObjectKind? ObjectKind, bool All = false) : MessageBase;
 public record HonorificMessage(string NewHonorificTitle) : MessageBase;
 public record MoodlesMessage(ObjectKind? ObjectKind) : MessageBase;

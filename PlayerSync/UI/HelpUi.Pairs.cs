@@ -30,6 +30,8 @@ public partial class HelpUi : WindowMediatorSubscriberBase
     private Task<PairDataResult?>? _pairDataDetailTask;
     private string _pairUidForDataTask = string.Empty;
     private PairDataResult? _pairDataResult;
+    private readonly EventAggregator.PairResourceLoad[] _latestVfx = new EventAggregator.PairResourceLoad[EventAggregator.LatestResourceLimit];
+    private readonly EventAggregator.PairResourceLoad[] _latestSounds = new EventAggregator.PairResourceLoad[EventAggregator.LatestResourceLimit];
 
     private UiNav.Tab<DiagnosticPairsTabs>? _selectedTabDiagnosticPairs;
 
@@ -39,8 +41,9 @@ public partial class HelpUi : WindowMediatorSubscriberBase
         //new(DiagnosticPairsTabs.Troubleshooting, "Troubleshooting", DrawPairTroubleshooting),
         new(DiagnosticPairsTabs.PairStatus, "Pair Status", DrawPairStatus),
         new(DiagnosticPairsTabs.PairLogs, "Pair Logs", DrawPairApplicationLogs),
-        new(DiagnosticPairsTabs.PairTiming, "Framework Timing", DrawPairTiming),
         new(DiagnosticPairsTabs.PairDetail, "Pair Detail", DrawPairDataDetail),
+        new(DiagnosticPairsTabs.LatestResources, "Latest Resources", DrawLatestResources),
+        new(DiagnosticPairsTabs.PairTiming, "Framework Timing", DrawPairTiming),
     ];
 
     private enum DiagnosticPairsTabs
@@ -48,8 +51,9 @@ public partial class HelpUi : WindowMediatorSubscriberBase
         Troubleshooting,
         PairStatus,
         PairLogs,
-        PairTiming,
-        PairDetail
+        PairDetail,
+        LatestResources,
+        PairTiming
     }
 
     private void OnOpenPairDataWindow()
@@ -73,6 +77,57 @@ public partial class HelpUi : WindowMediatorSubscriberBase
         using var child = ImRaii.Child("##diagPairsPanel", new Vector2(0, 0), false);
 
         _selectedTabDiagnosticPairs.TabAction.Invoke();
+    }
+
+    private void DrawLatestResources()
+    {
+        _uiShared.BigText("Latest Resources");
+        ImGuiHelpers.ScaledDummy(2);
+
+        var (vfxCount, soundCount) = _eventAggregator.CopyLatestResources(_latestVfx, _latestSounds);
+        DrawResourceHistorySection("VFX", _latestVfx.AsSpan(0, vfxCount));
+        ImGuiHelpers.ScaledDummy(5);
+        DrawResourceHistorySection("Sounds", _latestSounds.AsSpan(0, soundCount));
+    }
+
+    private void DrawResourceHistorySection(string title, Span<EventAggregator.PairResourceLoad> entries)
+    {
+        _uiShared.HeaderText(title);
+        if (entries.IsEmpty)
+        {
+            ImGui.TextUnformatted("No resources recorded");
+
+            return;
+        }
+
+        entries.Sort(static (left, right) => right.Timestamp.CompareTo(left.Timestamp));
+
+        using var table = ImRaii.Table(title, 4, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable | ImGuiTableFlags.SizingStretchSame);
+        if (!table)
+        {
+            return;
+        }
+
+        var scale = ImGuiHelpers.GlobalScale;
+        ImGui.TableSetupColumn("Time", ImGuiTableColumnFlags.WidthFixed, 100.0f * scale);
+        ImGui.TableSetupColumn("UID", ImGuiTableColumnFlags.WidthFixed, 100.0f * scale);
+        ImGui.TableSetupColumn("Player Name", ImGuiTableColumnFlags.WidthFixed, 150.0f * scale);
+        ImGui.TableSetupColumn("Game Path");
+        ImGui.TableHeadersRow();
+
+        foreach (var entry in entries)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(entry.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture));
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(entry.Uid);
+            UiSharedService.CopyUidOnClick(entry.Uid);
+            ImGui.TableNextColumn();
+            UiSharedService.TextWrapped(entry.PlayerName ?? string.Empty);
+            ImGui.TableNextColumn();
+            UiSharedService.TextWrapped(entry.GamePath);
+        }
     }
 
     private void DrawPairTroubleshooting()
