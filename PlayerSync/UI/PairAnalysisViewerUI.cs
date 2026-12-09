@@ -78,7 +78,8 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
         FileSize,
         VRAM,
         Triangles,
-        Sound
+        Sound,
+        VFX
     }
 
     private SortByID sortBy = SortByID.None;
@@ -234,7 +235,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
         var height = max.Y - cursorPos;
         using var padding = ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(8f * ImGuiHelpers.GlobalScale, 4f * ImGuiHelpers.GlobalScale));
 
-        if (ImGui.BeginTable("AnalysisTable", 8,
+        if (ImGui.BeginTable("AnalysisTable", 9,
                 ImGuiTableFlags.ScrollY |
                 ImGuiTableFlags.RowBg |
                 ImGuiTableFlags.SortMulti,
@@ -248,8 +249,9 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                 ImGui.TableSetupColumn("UID");
                 ImGui.TableSetupColumn("Alias", ImGuiTableColumnFlags.WidthFixed, 150f);
                 ImGui.TableSetupColumn("File Size");
-                ImGui.TableSetupColumn("Approx. VRAM Usage");
-                ImGui.TableSetupColumn("Approx. Triangle Count");
+                ImGui.TableSetupColumn("VRAM");
+                ImGui.TableSetupColumn("Triangles");
+                ImGui.TableSetupColumn("VFX", ImGuiTableColumnFlags.WidthFixed, 100f);
                 ImGui.TableSetupColumn("Sound", ImGuiTableColumnFlags.WidthFixed, 100f);
                 float actionsWidth = ImGui.CalcTextSize("Pause").X + ImGui.CalcTextSize("Block").X + ImGui.CalcTextSize("Refresh").X + style.FramePadding.X * 6f + style.ItemSpacing.X * 2f;
                 ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.NoSort | ImGuiTableColumnFlags.WidthFixed, actionsWidth);
@@ -259,8 +261,8 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
 
                 void HeaderCell(string label, int colIndex, SortByID sortKey, bool totheleft = false)
                 {
-                    // sort only columns 2 to 7
-                    if (colIndex >= 1 && colIndex <= 8)
+                    // Column Sort
+                    if (colIndex >= 1 && colIndex <= 7)
                     {
                         ImGui.TableSetColumnIndex(colIndex);
 
@@ -298,10 +300,11 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                 HeaderCell("UID", 1, SortByID.UID, true);
                 HeaderCell("Name", 2, SortByID.Name, true);
                 HeaderCell("File Size", 3, SortByID.FileSize);
-                HeaderCell("Approx. VRAM Usage", 4, SortByID.VRAM);
-                HeaderCell("Approx. Triangle Count", 5, SortByID.Triangles);
-                HeaderCell("Sound", 6, SortByID.Sound);
-                HeaderCell("Actions", 7, SortByID.None, true);
+                HeaderCell("VRAM", 4, SortByID.VRAM);
+                HeaderCell("Triangles", 5, SortByID.Triangles);
+                HeaderCell("VFX", 6, SortByID.VFX);
+                HeaderCell("Sound", 7, SortByID.Sound);
+                HeaderCell("Actions", 8, SortByID.None, true);
 
                 // Sort my table
                 var sortedPairs = allVisiblePairs.ToList();
@@ -327,6 +330,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                         }
                         int cmp = sortBy switch
                         {
+                            SortByID.VFX => Nullable.Compare(a.LastLoadedVFXSinceRedrawTime, b.LastLoadedVFXSinceRedrawTime),
                             SortByID.Sound => Nullable.Compare(a.LastLoadedSoundSinceRedrawTime, b.LastLoadedSoundSinceRedrawTime),
                             SortByID.UID => string.Compare(a.UserData.UID, b.UserData.UID, StringComparison.OrdinalIgnoreCase),
                             SortByID.Name => string.Compare(a.PlayerName ?? "", b.PlayerName ?? "", StringComparison.OrdinalIgnoreCase),
@@ -528,8 +532,45 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     else
                         DrawNotLoaded();
 
-                    // Sound Column Goes Here
+                    // VFX Column Goes Here
                     ImGui.TableSetColumnIndex(6);
+                    ImGui.AlignTextToFramePadding();
+                    float cellWidth4 = ImGui.GetColumnWidth();
+                    Vector2 iconSize4 = ImGui.CalcTextSize(FontAwesomeIcon.WandMagicSparkles.ToIconString()); // approximate width of icon
+                    float indent4 = (cellWidth4 - iconSize4.X) * 0.5f;
+                    ImGui.SetCursorPosX(ImGui.GetCursorPosX() + indent4);
+
+                    if (pair.LastLoadedVFXSinceRedrawTime != null)
+                    {
+                        var timepassed2 = DateTimeOffset.UtcNow - pair.LastLoadedVFXSinceRedrawTime.Value;
+
+                        FontAwesomeIcon icon = FontAwesomeIcon.WandMagicSparkles;
+
+                        var color2 = UiSharedService.TimePassedIconColor(timepassed2, ImGuiColors.ParsedPink);
+                        if (timepassed2.TotalMinutes <= TableHelper.decaylimit)
+                        {
+
+
+                            _uiSharedService.IconText(icon, color2);
+
+                            UiSharedService.AttachToolTip(
+                                $"Started playing modded VFX {UiSharedService.ApproxElapsedTimeToString(timepassed2)}." +
+                                $"{UiSharedService.TooltipSeparator}CTRL + Click to disable VFX sync with {pair.UserData.AliasOrUID}."
+                            );
+
+                            if (ImGui.IsItemClicked(ImGuiMouseButton.Left) && UiSharedService.CtrlPressed())
+                            {
+                                var perm = pair.UserPair!.OwnPermissions;
+
+                                perm.SetSticky(true);
+                                perm.SetDisableVFX(true);
+                                _ = _apiController.UserSetPairPermissions(new(pair.UserData, perm));
+                            }
+                        }
+                    }
+
+                    // Sound Column Goes Here
+                    ImGui.TableSetColumnIndex(7);
                     ImGui.AlignTextToFramePadding();
                     float cellWidth2 = ImGui.GetColumnWidth();
                     Vector2 iconSize2 = ImGui.CalcTextSize(FontAwesomeIcon.VolumeOff.ToIconString()); // approximate width of icon
@@ -542,27 +583,32 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
 
                         FontAwesomeIcon icon = FontAwesomeIcon.VolumeOff;
 
-                        var color = UiSharedService.TimePassedIconColor(timepassed);                 
-
-                        _uiSharedService.IconText(icon, color);
-
-                        UiSharedService.AttachToolTip(
-                            $"Started playing modded audio {UiSharedService.ApproxElapsedTimeToString(timepassed)}." +
-                            $"{UiSharedService.TooltipSeparator}CTRL + Click to disable sound sync with {pair.UserData.AliasOrUID}."
-                        );
-
-                        if (ImGui.IsItemClicked(ImGuiMouseButton.Left) && UiSharedService.CtrlPressed())
+                        //var color = UiSharedService.TimePassedIconColor(timepassed, ImGuiColors.HealerGreen);
+                        var color = UiSharedService.TimePassedIconColor(timepassed, ImGuiColors.HealerGreen);
+                        if (timepassed.TotalMinutes <= TableHelper.decaylimit)
                         {
-                            var perm = pair.UserPair!.OwnPermissions;
 
-                            perm.SetSticky(true);
-                            perm.SetDisableSounds(true);
-                            _ = _apiController.UserSetPairPermissions(new(pair.UserData, perm));
+
+                            _uiSharedService.IconText(icon, color);
+
+                            UiSharedService.AttachToolTip(
+                                $"Started playing modded audio {UiSharedService.ApproxElapsedTimeToString(timepassed)}." +
+                                $"{UiSharedService.TooltipSeparator}CTRL + Click to disable sound sync with {pair.UserData.AliasOrUID}."
+                            );
+
+                            if (ImGui.IsItemClicked(ImGuiMouseButton.Left) && UiSharedService.CtrlPressed())
+                            {
+                                var perm = pair.UserPair!.OwnPermissions;
+
+                                perm.SetSticky(true);
+                                perm.SetDisableSounds(true);
+                                _ = _apiController.UserSetPairPermissions(new(pair.UserData, perm));
+                            }
                         }
                     }
 
                     // Button options Column
-                    ImGui.TableSetColumnIndex(7);
+                    ImGui.TableSetColumnIndex(8);
                     ImGui.AlignTextToFramePadding();
                     if (ImGui.Button("Pause"))
                     {

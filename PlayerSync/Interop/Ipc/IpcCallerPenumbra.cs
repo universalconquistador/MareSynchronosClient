@@ -387,6 +387,14 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
                     }
                 });
             }
+            if (arg1.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase))
+            {
+                ulong contentId = _dalamudUtil.GetContentIdForObjectAddressOnFramework(ptr);
+                if (contentId != 0)
+                {
+                    _mareMediator.Publish(new PenumbraVFXResourceLoadMessage(contentId, arg2));
+                }
+            }
         }
     }
 
