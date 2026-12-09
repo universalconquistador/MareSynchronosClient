@@ -94,6 +94,8 @@ public class Pair
     public UserFullPairDto UserPair { get; set; }
     public PairHandler? CachedPlayer { get; private set; }
     private PairDataApplicationHandler? DataHandler { get; set; }
+    public DateTimeOffset? LastLoadedVFXSinceRedrawTime { get; set; } = null;
+    public string LastLoadedVFXSinceRedraw { get; set; } = string.Empty;
 
     public bool HasProfile
     {

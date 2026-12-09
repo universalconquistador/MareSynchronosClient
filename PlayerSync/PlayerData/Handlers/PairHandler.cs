@@ -34,6 +34,7 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         if (!configService.Current.DebugDisableSoundIndicators)
         {
             Mediator.Subscribe<PenumbraSoundResourceLoadMessage>(this, OnPenumbraResourceLoaded);
+            Mediator.Subscribe<PenumbraVFXResourceLoadMessage>(this, OnPenumbraResourceLoaded2);
         }
     }
 
@@ -92,6 +93,16 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         Pair.LastLoadedSoundSinceRedraw = resourceLoad.FilePath;
     }
 
+    private void OnPenumbraResourceLoaded2(PenumbraVFXResourceLoadMessage resourceLoad2)
+    {
+        if (!_dalamudUtil.IsOnFrameworkThread || !IsVisible || resourceLoad2.ContentId != Pair.ContendId)
+        {
+            return;
+        }
+
+        Pair.LastLoadedVFXSinceRedrawTime = DateTimeOffset.UtcNow;
+        Pair.LastLoadedVFXSinceRedraw = resourceLoad2.FilePath;
+    }
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
