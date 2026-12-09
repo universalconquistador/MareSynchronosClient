@@ -1,9 +1,12 @@
 using MareSynchronos.API.Data;
+using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.MareConfiguration;
+using MareSynchronos.PlayerData.Pairs;
+using MareSynchronos.Services.Mediator;
 
 namespace MareSynchronos.Services.Configuration;
 
-internal enum PairOverrideList
+public enum PairOverrideList
 {
     PairVisibility,
     ModFiltering,
@@ -14,14 +17,25 @@ internal enum PairOverrideList
 
 public class PerformanceConfigurationManager
 {
+    public static IReadOnlyList<(PairOverrideList List, string Label)> OverrideMenuItems { get; } =
+    [
+        (PairOverrideList.PairVisibility, "Override Visibility"),
+        (PairOverrideList.ModFiltering, "Mod Filtering"),
+        (PairOverrideList.AutoTextureCompression, "Auto Compression"),
+        (PairOverrideList.AutoThresholdPausing, "Auto Threshold Pausing"),
+        (PairOverrideList.AutoHeightPausing, "Auto Height Pausing")
+    ];
+
     private readonly PlayerPerformanceConfigService _configService;
     private readonly MareConfigService _mareConfigService;
+    private readonly MareMediator _mediator;
     private readonly Lock _overrideLock = new();
 
-    public PerformanceConfigurationManager(PlayerPerformanceConfigService configService, MareConfigService mareConfigService)
+    public PerformanceConfigurationManager(PlayerPerformanceConfigService configService, MareConfigService mareConfigService, MareMediator mediator)
     {
         _configService = configService;
         _mareConfigService = mareConfigService;
+        _mediator = mediator;
     }
 
     public bool IsAdaptiveVisibilityEnabled(bool isInInstancedContent)
@@ -43,12 +57,7 @@ public class PerformanceConfigurationManager
         return (isDirectPair && !_configService.Current.ApplyAdaptiveFilteringToDirectPairs) || HasVisibilityOverride(user);
     }
 
-    public bool HasVisibilityOverride(UserData user)
-    {
-        var overrides = _configService.Current.UIDsToOverrideVisibility;
-
-        return overrides.Contains(user.UID, StringComparer.Ordinal) || (user.Alias != null && overrides.Contains(user.Alias, StringComparer.Ordinal));
-    }
+    public bool HasVisibilityOverride(UserData user) => HasOverride(PairOverrideList.PairVisibility, user);
 
     public bool AddVisibilityOverride(string uid) => ChangeOverride(PairOverrideList.PairVisibility, new(uid.Trim()), add: true);
 
@@ -56,7 +65,7 @@ public class PerformanceConfigurationManager
 
     public bool RemoveVisibilityOverride(string uid) => ChangeOverride(PairOverrideList.PairVisibility, new(uid), add: false);
 
-    internal IReadOnlyList<string> GetOverrides(PairOverrideList list) => list switch
+    public IReadOnlyList<string> GetOverrides(PairOverrideList list) => list switch
     {
         PairOverrideList.PairVisibility => _configService.Current.UIDsToOverrideVisibility,
         PairOverrideList.ModFiltering => _mareConfigService.Current.UIDsToOverrideFilter,
@@ -66,15 +75,39 @@ public class PerformanceConfigurationManager
         _ => throw new ArgumentOutOfRangeException(nameof(list))
     };
 
-    internal bool ChangeOverride(PairOverrideList list, UserData user, bool add)
+    public bool HasOverride(PairOverrideList list, UserData user)
+    {
+        var overrides = GetOverrides(list);
+
+        return overrides.Contains(user.UID, StringComparer.OrdinalIgnoreCase) || (user.Alias != null && overrides.Contains(user.Alias, StringComparer.OrdinalIgnoreCase));
+    }
+
+    public void AddOverrideFromMenu(PairOverrideList list, Pair pair)
+    {
+        var user = pair.UserData;
+        if (!ChangeOverride(list, user, add: true))
+        {
+            return;
+        }
+
+        if (list == PairOverrideList.PairVisibility)
+        {
+            _mediator.Publish(new AdaptiveVisibilityChangedMessage());
+        }
+        else if (pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
+        {
+            _mediator.Publish(new CyclePauseMessage(user));
+        }
+    }
+
+    public bool ChangeOverride(PairOverrideList list, UserData user, bool add)
     {
         if (string.IsNullOrWhiteSpace(user.UID))
         {
             return false;
         }
 
-        var comparison = list == PairOverrideList.ModFiltering ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        bool Matches(string entry) => string.Equals(entry, user.UID, comparison) || (user.Alias != null && string.Equals(entry, user.Alias, comparison));
+        bool Matches(string entry) => StringComparer.OrdinalIgnoreCase.Equals(entry, user.UID) || (user.Alias != null && StringComparer.OrdinalIgnoreCase.Equals(entry, user.Alias));
 
         lock (_overrideLock)
         {

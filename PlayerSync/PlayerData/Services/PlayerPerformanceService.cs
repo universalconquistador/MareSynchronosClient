@@ -151,7 +151,7 @@ public class PlayerPerformanceService
             return false;
         }
 
-        if (config.UIDsToIgnore.Exists(uid => string.Equals(uid, pair.UserData.Alias, StringComparison.Ordinal) || string.Equals(uid, pair.UserData.UID, StringComparison.Ordinal)))
+        if (_performanceConfigurationManager.HasOverride(PairOverrideList.AutoThresholdPausing, pair.UserData))
         {
             return true;
         }
@@ -241,8 +241,7 @@ public class PlayerPerformanceService
         _logger.LogDebug("Calculated triangle usage for {p}", pair.PairUIDName);
 
         // no warning of any kind on ignored pairs
-        if (config.UIDsToIgnore
-            .Exists(uid => string.Equals(uid, pair.UserData.Alias, StringComparison.Ordinal) || string.Equals(uid, pair.UserData.UID, StringComparison.Ordinal)))
+        if (_performanceConfigurationManager.HasOverride(PairOverrideList.AutoThresholdPausing, pair.UserData))
             return true;
 
         bool isPrefPerm = pair.UserPair.OwnPermissions.HasFlag(API.Data.Enum.UserPermissions.Sticky);
@@ -333,7 +332,7 @@ public class PlayerPerformanceService
         pair.LastAppliedCompressedAlternates = compressionRedirects.Count;
 
         // no warning of any kind on ignored pairs
-        if (config.UIDsToIgnore.Exists(uid => string.Equals(uid, pair.UserData.Alias, StringComparison.Ordinal) || string.Equals(uid, pair.UserData.UID, StringComparison.Ordinal)))
+        if (_performanceConfigurationManager.HasOverride(PairOverrideList.AutoThresholdPausing, pair.UserData))
         {
             return true;
         }
@@ -404,8 +403,7 @@ public class PlayerPerformanceService
             return true;
 
         // whitelist check
-        if (_playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing
-            .Exists(uid => string.Equals(uid, pair.UserData.Alias, StringComparison.Ordinal) || string.Equals(uid, pair.UserData.UID, StringComparison.Ordinal)))
+        if (_performanceConfigurationManager.HasOverride(PairOverrideList.AutoHeightPausing, pair.UserData))
             return true;
 
         // Check if we are pausing direct pairs or not

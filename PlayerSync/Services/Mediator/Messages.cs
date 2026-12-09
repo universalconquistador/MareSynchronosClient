@@ -90,7 +90,7 @@ public record UiOpenMessage(Type UiType) : SameThreadMessage;
 public record CloseWindowMessage : MessageBase;
 public record ToggleCollapseMessage : MessageBase;
 public record PrefillJoinSyncshellParameters(string GroupId, bool ExpectPasswordless, bool IsGuestModeEnabled) : MessageBase;
-public record PreloadJoinSyncshellDtoMessage(GroupJoinInfoDto Dto, string Password) : MessageBase;
+public record PreloadJoinSyncshellDtoMessage(GroupJoinResult Result, GroupJoinInfoDto? Dto, string Password) : MessageBase;
 public record PlayerUploadingMessage(GameObjectHandler Handler, bool IsUploading) : MessageBase;
 public record ClearProfileDataMessage(UserData? UserData = null, bool UpdateProfileStatus = false) : MessageBase;
 public record CyclePauseMessage(UserData UserData) : MessageBase;

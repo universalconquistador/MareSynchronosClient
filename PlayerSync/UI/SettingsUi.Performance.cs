@@ -338,7 +338,7 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToOverride.Contains(uidToAdd, StringComparer.Ordinal))
+                if (!_playerPerformanceConfigService.Current.UIDsToOverride.Contains(uidToAdd, StringComparer.OrdinalIgnoreCase))
                 {
                     _playerPerformanceConfigService.Current.UIDsToOverride.Add(uidToAdd);
                     _playerPerformanceConfigService.Save();
@@ -528,7 +528,7 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to whitelist"))
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToIgnore.Contains(uidToAdd, StringComparer.Ordinal))
+                if (!_playerPerformanceConfigService.Current.UIDsToIgnore.Contains(uidToAdd, StringComparer.OrdinalIgnoreCase))
                 {
                     _playerPerformanceConfigService.Current.UIDsToIgnore.Add(uidToAdd);
                     _playerPerformanceConfigService.Save();

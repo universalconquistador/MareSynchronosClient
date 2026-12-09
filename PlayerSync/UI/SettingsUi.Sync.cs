@@ -434,7 +434,7 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
             {
-                if (!_configService.Current.UIDsToOverrideFilter.Contains(uidToAdd, StringComparer.Ordinal))
+                if (!_configService.Current.UIDsToOverrideFilter.Contains(uidToAdd, StringComparer.OrdinalIgnoreCase))
                 {
                     var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, uidToAdd, StringComparison.OrdinalIgnoreCase)
                         || string.Equals(u.UserData.Alias, uidToAdd, StringComparison.OrdinalIgnoreCase));
@@ -659,7 +659,7 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to Whitelist"))
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Contains(uidToAdd, StringComparer.Ordinal))
+                if (!_playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Contains(uidToAdd, StringComparer.OrdinalIgnoreCase))
                 {
                     _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Add(uidToAdd);
                     _playerPerformanceConfigService.Save();

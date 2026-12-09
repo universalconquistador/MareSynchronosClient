@@ -1972,8 +1972,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
     private CompressedAlternateUsage ComputeCompressedAlternateUsage()
     {
         // whitelist check
-        if (_performanceConfig.Current.UIDsToOverride
-            .Exists(uid => string.Equals(uid, Pair.UserData.Alias, StringComparison.Ordinal) || string.Equals(uid, Pair.UserData.UID, StringComparison.Ordinal)))
+        if (_performanceConfigurationManager.HasOverride(PairOverrideList.AutoTextureCompression, Pair.UserData))
         {
             return CompressedAlternateUsage.AlwaysSourceQuality;
         }

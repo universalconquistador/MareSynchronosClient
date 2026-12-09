@@ -36,6 +36,7 @@ public class DrawUserPair
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly UiSharedService _uiSharedService;
     private readonly PlayerPerformanceConfigService _performanceConfigService;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly MareConfigService _configService;
     private readonly StageConfigService _stageConfigService;
     private readonly CharaDataManager _charaDataManager;
@@ -51,7 +52,7 @@ public class DrawUserPair
         MareMediator mareMediator, SelectTagForPairUi selectTagForPairUi,
         ServerConfigurationManager serverConfigurationManager,
         UiSharedService uiSharedService, PlayerPerformanceConfigService performanceConfigService,
-        MareConfigService mareConfigService, StageConfigService stageConfigService, CharaDataManager charaDataManager, IpcManager ipcManager)
+        PerformanceConfigurationManager performanceConfigurationManager, MareConfigService mareConfigService, StageConfigService stageConfigService, CharaDataManager charaDataManager, IpcManager ipcManager)
     {
         _id = id;
         _pair = entry;
@@ -64,6 +65,7 @@ public class DrawUserPair
         _serverConfigurationManager = serverConfigurationManager;
         _uiSharedService = uiSharedService;
         _performanceConfigService = performanceConfigService;
+        _performanceConfigurationManager = performanceConfigurationManager;
         _configService = mareConfigService;
         _stageConfigService = stageConfigService;
         _charaDataManager = charaDataManager;
@@ -166,6 +168,7 @@ public class DrawUserPair
             }
             UiSharedService.AttachToolTip("Loads this pair's appearance and adds the applicable filter overrides");
         }
+        DrawAddToOverridesMenu();
         ImGui.Separator();
 
         ImGui.TextUnformatted("Pair Permission Functions");
@@ -224,6 +227,30 @@ public class DrawUserPair
             _ = _apiController.UserSetPairPermissions(new UserPermissionsDto(_pair.UserData, permissions));
         }
         UiSharedService.AttachToolTip("Changes VFX sync permissions with this user." + (individual ? individualText : string.Empty));
+    }
+
+    private void DrawAddToOverridesMenu()
+    {
+        if (!ImGui.BeginMenu("Add to Overrides"))
+        {
+            return;
+        }
+
+        try
+        {
+            var user = _pair.UserData;
+            foreach (var (list, label) in PerformanceConfigurationManager.OverrideMenuItems)
+            {
+                if (ImGui.MenuItem(label, string.Empty, false, !_performanceConfigurationManager.HasOverride(list, user)))
+                {
+                    _performanceConfigurationManager.AddOverrideFromMenu(list, _pair);
+                }
+            }
+        }
+        finally
+        {
+            ImGui.EndMenu();
+        }
     }
 
     private void DrawIndividualMenu()
@@ -467,8 +494,7 @@ public class DrawUserPair
         UiSharedService.AttachToolTip(userPairText);
 
         if (_performanceConfigService.Current.ShowPerformanceIndicator
-            && !_performanceConfigService.Current.UIDsToIgnore
-                .Exists(uid => string.Equals(uid, UserPair.User.Alias, StringComparison.Ordinal) || string.Equals(uid, UserPair.User.UID, StringComparison.Ordinal))
+            && !_performanceConfigurationManager.HasOverride(PairOverrideList.AutoThresholdPausing, UserPair.User)
             && ((_performanceConfigService.Current.VRAMSizeWarningThresholdMiB > 0 && _performanceConfigService.Current.VRAMSizeWarningThresholdMiB * 1024 * 1024 < _pair.LastAppliedApproximateVRAMBytes)
                 || (_performanceConfigService.Current.TrisWarningThresholdThousands > 0 && _performanceConfigService.Current.TrisWarningThresholdThousands * 1000 < _pair.LastAppliedDataTris))
             && (!_pair.UserPair.OwnPermissions.IsSticky()

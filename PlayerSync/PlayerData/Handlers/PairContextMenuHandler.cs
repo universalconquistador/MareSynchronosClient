@@ -53,15 +53,13 @@ namespace MareSynchronos.PlayerData.Handlers
         private readonly ApiController _apiController;
         private readonly ServerConfigurationManager _serverConfigurationManager;
         private readonly PairInviteManager _inviteManager;
-        private readonly PlayerPerformanceConfigService _performanceConfigService;
         private readonly PerformanceConfigurationManager _performanceConfigurationManager;
         private readonly IpcManager _ipcManager;
 
         public PairContextMenuHandler(ILogger<PairContextMenuHandler> logger, MareMediator mediator, IContextMenu dalamudContextMenu,
             MareConfigService mareConfigService, DalamudUtilService dalamudUtilService, PairManager pairManager,
             ApiController apiController, ServerConfigurationManager serverConfigurationManager,
-            PairInviteManager pairInviteManager, PlayerPerformanceConfigService playerPerformanceConfigService,
-            PerformanceConfigurationManager performanceConfigurationManager, IpcManager ipcManager) : base(logger, mediator)
+            PairInviteManager pairInviteManager, PerformanceConfigurationManager performanceConfigurationManager, IpcManager ipcManager) : base(logger, mediator)
         {
             _dalamudContextMenu = dalamudContextMenu;
             _dalamudUtilService = dalamudUtilService;
@@ -70,7 +68,6 @@ namespace MareSynchronos.PlayerData.Handlers
             _apiController = apiController;
             _serverConfigurationManager = serverConfigurationManager;
             _inviteManager = pairInviteManager;
-            _performanceConfigService = playerPerformanceConfigService;
             _performanceConfigurationManager = performanceConfigurationManager;
             _ipcManager = ipcManager;
         }
@@ -189,7 +186,7 @@ namespace MareSynchronos.PlayerData.Handlers
                         args.AddMenuItem(new MenuItem()
                         {
                             Name = new SeStringBuilder().AddText("Add to Overrides").Build(),
-                            OnClicked = (args) => DrawAddToOverridesContenxtSubmenu(pair, args),
+                            OnClicked = (args) => DrawAddToOverridesContextSubmenu(pair, args),
                             IsSubmenu = true,
                             UseDefaultPrefix = false,
                             PrefixChar = 'P',
@@ -346,78 +343,19 @@ namespace MareSynchronos.PlayerData.Handlers
             clickedArgs.OpenSubmenu(new SeStringBuilder().AddText("Invite to Syncshell").Build(), menuItems);
         }
 
-        private void DrawAddToOverridesContenxtSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
+        private void DrawAddToOverridesContextSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
         {
-            var pairUID = pair.UserData.UID;
-
+            var user = pair.UserData;
             var menuItems = new List<MenuItem>();
-
-            menuItems.Add(new MenuItem()
+            foreach (var (list, label) in PerformanceConfigurationManager.OverrideMenuItems)
             {
-                Name = new SeStringBuilder().AddText("Override Visibility").Build(),
-                IsEnabled = !_performanceConfigurationManager.HasVisibilityOverride(pair.UserData),
-                OnClicked = _ =>
+                menuItems.Add(new MenuItem
                 {
-                    if (!_performanceConfigurationManager.HasVisibilityOverride(pair.UserData) && _performanceConfigurationManager.AddVisibilityOverride(pairUID))
-                    {
-                        Mediator.Publish(new AdaptiveVisibilityChangedMessage());
-                    }
-                }
-            });
-
-            menuItems.Add(new MenuItem()
-            {
-                Name = new SeStringBuilder().AddText("Mod Filtering").Build(),
-                OnClicked = _ =>
-                {
-                    if (!_configurationService.Current.UIDsToOverrideFilter.Contains(pairUID, StringComparer.Ordinal))
-                    {
-                        _configurationService.Current.UIDsToOverrideFilter.Add(pairUID);
-                        _configurationService.Save();
-                        Mediator.Publish(new CyclePauseMessage(pair.UserData));
-                    }
-                }
-            });
-
-            menuItems.Add(new MenuItem()
-            {
-                Name = new SeStringBuilder().AddText("Auto Compression").Build(),
-                OnClicked = _ =>
-                {
-                    if (!_performanceConfigService.Current.UIDsToOverride.Contains(pairUID, StringComparer.Ordinal))
-                    {
-                        _performanceConfigService.Current.UIDsToOverride.Add(pairUID);
-                        _performanceConfigService.Save();
-                        Mediator.Publish(new CyclePauseMessage(pair.UserData));
-                    }
-                }
-            });
-
-            menuItems.Add(new MenuItem()
-            {
-                Name = new SeStringBuilder().AddText("Auto Threshold Pausing").Build(),
-                OnClicked = _ =>
-                {
-                    if (_performanceConfigurationManager.AddThresholdOverride(pairUID))
-                    {
-                        Mediator.Publish(new CyclePauseMessage(pair.UserData));
-                    }
-                }
-            });
-
-            menuItems.Add(new MenuItem()
-            {
-                Name = new SeStringBuilder().AddText("Auto Height Pausing").Build(),
-                OnClicked = _ =>
-                {
-                    if (!_performanceConfigService.Current.UIDsToIgnoreForHeightPausing.Contains(pairUID, StringComparer.Ordinal))
-                    {
-                        _performanceConfigService.Current.UIDsToIgnoreForHeightPausing.Add(pairUID);
-                        _performanceConfigService.Save();
-                        Mediator.Publish(new CyclePauseMessage(pair.UserData));
-                    }
-                }
-            });
+                    Name = new SeStringBuilder().AddText(label).Build(),
+                    IsEnabled = !_performanceConfigurationManager.HasOverride(list, user),
+                    OnClicked = _ => _performanceConfigurationManager.AddOverrideFromMenu(list, pair)
+                });
+            }
 
             menuItems.Add(new MenuItem()
             {
