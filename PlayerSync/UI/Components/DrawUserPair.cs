@@ -12,9 +12,10 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
-using MareSynchronos.Services.Models;
-using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Configuration;
+using MareSynchronos.Services.Mediator;
+using MareSynchronos.Services.Models;
+using MareSynchronos.UI;
 using MareSynchronos.UI.Handlers;
 using MareSynchronos.WebAPI;
 
@@ -741,66 +742,106 @@ public class DrawUserPair
             }
         }
 
-        if (Pair.LastLoadedSoundSinceRedrawTime != null)
+        if (((Pair.LastLoadedSoundSinceRedrawTime != null) || (Pair.LastLoadedVFXSinceRedrawTime != null)))
         {
             var individualSoundsDisabled = (_pair.UserPair?.OwnPermissions.IsDisableSounds() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableSounds() ?? false);
             var individualAnimDisabled = (_pair.UserPair?.OwnPermissions.IsDisableAnimations() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableAnimations() ?? false);
             var individualVFXDisabled = (_pair.UserPair?.OwnPermissions.IsDisableVFX() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableVFX() ?? false);
             var individualIsSticky = _pair.UserPair!.OwnPermissions.IsSticky();
             var individualIcon = individualIsSticky ? FontAwesomeIcon.ArrowCircleUp : FontAwesomeIcon.InfoCircle;
-            var timepassed = DateTimeOffset.UtcNow - Pair.LastLoadedSoundSinceRedrawTime.Value;
 
             FontAwesomeIcon icon = FontAwesomeIcon.VolumeOff;
+            FontAwesomeIcon icon2 = FontAwesomeIcon.WandMagicSparkles;
             float iconspacing = _uiSharedService.GetIconSize(individualIcon).X + spacingX;
 
-            var color = UiSharedService.TimePassedIconColor(timepassed);
-            if (individualAnimDisabled || individualSoundsDisabled || individualVFXDisabled || individualIsSticky)
+            if (Pair.LastLoadedSoundSinceRedrawTime != null)
             {
-                ImGui.SameLine(currentRightSide);
-            }
-            else
-            {
-                currentRightSide -= iconspacing;
-            }
-
-            currentRightSide -= _uiSharedService.GetIconSize(icon).X + spacingX;
-            ImGui.SameLine(currentRightSide);
-            _uiSharedService.IconText(icon, color);
-
-            UiSharedService.AttachToolTip(
-                $"Started playing modded audio {UiSharedService.ApproxElapsedTimeToString(timepassed)}." +
-                $"{UiSharedService.TooltipSeparator}CTRL + Click to disable sound sync with {Pair.UserData.AliasOrUID}."
-            );
-
-            if (ImGui.IsItemClicked(ImGuiMouseButton.Left) && UiSharedService.CtrlPressed())
-            {
-                var perm = _pair.UserPair!.OwnPermissions;
-
-                perm.SetSticky(true);
-                perm.SetDisableSounds(true);
-                _ = _apiController.UserSetPairPermissions(new(_pair.UserData, perm));
-            }
-        }
-
-        if (ImGui.BeginPopup("User Flyout Menu"))
-        {
-            using (ImRaii.PushId($"buttons-{_pair.UserData.UID}"))
-            {
-                ImGui.TextUnformatted("Common Pair Functions");
-                DrawCommonClientMenu();
-                ImGui.Separator();
-                DrawPairedClientMenu();
-                if (_menuWidth <= 0)
+                var timepassed = DateTimeOffset.UtcNow - Pair.LastLoadedSoundSinceRedrawTime.Value;
+                var color = UiSharedService.TimePassedIconColor(timepassed, ImGuiColors.HealerGreen);
+                if (timepassed.TotalMinutes <= TableHelper.decaylimit)
                 {
-                    _menuWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
+
+                    currentRightSide -= iconspacing;
+
+                    currentRightSide -= _uiSharedService.GetIconSize(icon).X + spacingX;
+                    ImGui.SameLine(currentRightSide);
+                    _uiSharedService.IconText(icon, color);
+
+
+                    UiSharedService.AttachToolTip(
+                        $"Started playing modded audio {UiSharedService.ApproxElapsedTimeToString(timepassed)}." +
+                        $"{UiSharedService.TooltipSeparator}CTRL + Click to disable sound sync with {Pair.UserData.AliasOrUID}."
+                    );
+
+                    if (ImGui.IsItemClicked(ImGuiMouseButton.Left) && UiSharedService.CtrlPressed())
+                    {
+                        var perm = _pair.UserPair!.OwnPermissions;
+
+                        perm.SetSticky(true);
+                        perm.SetDisableSounds(true);
+                        _ = _apiController.UserSetPairPermissions(new(_pair.UserData, perm));
+                    }
                 }
             }
 
-            ImGui.EndPopup();
-        }
 
-        return currentRightSide - spacingX;
-    }
+            if (Pair.LastLoadedVFXSinceRedrawTime != null)
+            {
+                var timepassed2 = DateTimeOffset.UtcNow - Pair.LastLoadedVFXSinceRedrawTime.Value;
+                var color2 = UiSharedService.TimePassedIconColor(timepassed2, ImGuiColors.ParsedPink);
+                if (timepassed2.TotalMinutes <= TableHelper.decaylimit)
+                {
+                    if (individualAnimDisabled || individualSoundsDisabled || individualVFXDisabled || individualIsSticky)
+                    {
+                        currentRightSide += iconspacing;
+                    }
+
+                    if (Pair.LastLoadedSoundSinceRedrawTime != null)
+                    {
+                        currentRightSide -= _uiSharedService.GetIconSize(icon2).X + spacingX;
+                    }
+                    else
+                    {
+                        currentRightSide -= iconspacing * 3f;
+                    }
+                    ImGui.SameLine(currentRightSide);
+                    _uiSharedService.IconText(icon2, color2);
+
+                    UiSharedService.AttachToolTip(
+                        $"Started playing modded VFX {UiSharedService.ApproxElapsedTimeToString(timepassed2)}." +
+                        $"{UiSharedService.TooltipSeparator}CTRL + Click to disable VFX sync with {Pair.UserData.AliasOrUID}."
+                    );
+
+                    if (ImGui.IsItemClicked(ImGuiMouseButton.Left) && UiSharedService.CtrlPressed())
+                    {
+                        var perm = _pair.UserPair!.OwnPermissions;
+
+                        perm.SetSticky(true);
+                        perm.SetDisableVFX(true);
+                        _ = _apiController.UserSetPairPermissions(new(_pair.UserData, perm));
+                    }
+                }
+            }
+        }
+        if (ImGui.BeginPopup("User Flyout Menu"))
+            {
+                using (ImRaii.PushId($"buttons-{_pair.UserData.UID}"))
+                {
+                    ImGui.TextUnformatted("Common Pair Functions");
+                    DrawCommonClientMenu();
+                    ImGui.Separator();
+                    DrawPairedClientMenu();
+                    if (_menuWidth <= 0)
+                    {
+                        _menuWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
+                    }
+                }
+
+                ImGui.EndPopup();
+            }
+
+            return currentRightSide - spacingX;
+        }
 
     private void DrawSyncshellMenu(GroupFullInfoDto group, bool selfIsOwner, bool selfIsModerator, bool userIsPinned, bool userIsModerator)
     {

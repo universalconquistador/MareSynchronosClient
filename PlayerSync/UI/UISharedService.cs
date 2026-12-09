@@ -1430,10 +1430,9 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         return Vector4.Lerp(PlayerSyncLogoPalette[startColorIndex], PlayerSyncLogoPalette[endColorIndex], smoothedBlendAmount);
     }
 
-    public static Vector4 TimePassedIconColor(TimeSpan timepassed)
+    public static Vector4 TimePassedIconColor(TimeSpan timepassed, Vector4 fadeColor)
     {
         float seconds = (float)timepassed.TotalSeconds;
-        Vector4 fadeColor = ImGuiColors.HealerGreen;
 
         if (seconds <= 15f)
         {
