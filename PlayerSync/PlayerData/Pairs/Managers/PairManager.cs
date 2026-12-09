@@ -70,7 +70,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
         Mediator.Subscribe<ZoneSwitchStartMessage>(this, (_) => _isZoning = true);
         Mediator.Subscribe<CutsceneEndMessage>(this, (_) => ReapplyPairData());
-        Mediator.Subscribe<ChangeFilterMessage>(this, msg => ReapplyPairData(msg.ModFilteringOnly));
+        Mediator.Subscribe<ChangeFilterMessage>(this, msg => ReapplyPairData(msg.ModFilteringOnly, msg.PairUidOrAlias));
         Mediator.Subscribe<UnpauseByReasonMessage>(this, (msg) => _ = UnpauseByReasonAsync(msg.Reason, msg.OtherReason));
 
         _directPairsInternal = DirectPairsLazy();
@@ -540,10 +540,15 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         });
     }
 
-    private void ReapplyPairData(bool modFilteringOnly = false)
+    private void ReapplyPairData(bool modFilteringOnly = false, string? pairUidOrAlias = null)
     {
         foreach (var pair in _allClientPairs.Values)
         {
+            if (pairUidOrAlias != null && !string.Equals(pair.UserData.UID, pairUidOrAlias, StringComparison.OrdinalIgnoreCase)  && !string.Equals(pair.UserData.Alias, pairUidOrAlias, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             bool modFilteringChanged = pair.ShouldFilterMods != pair.AppearanceFilterReasons.HasFlag(AppearanceFilterReason.ModFiltering);
             if (!modFilteringOnly || modFilteringChanged)
             {

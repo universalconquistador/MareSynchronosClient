@@ -5,6 +5,7 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.UI.ModernUi;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.VramTools;
 using System.Numerics;
@@ -245,7 +246,7 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
             {
-                if (_performanceConfigurationManager.AddVisibilityOverride(uidToAdd))
+                if (_performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, new(uidToAdd), add: true))
                 {
                     Mediator.Publish(new AdaptiveVisibilityChangedMessage());
                 }
@@ -253,14 +254,13 @@ public partial class SettingsUi
             }
         }
 
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var overrides = _playerPerformanceConfigService.Current.UIDsToOverrideVisibility;
+        var overrides = _performanceConfigurationManager.GetOverrides(PairOverrideList.PairVisibility);
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         using (var list = ImRaii.ListBox("UID overrides"))
         {
             if (list)
             {
-                for (int i = 0; i < overrides.Length; i++)
+                for (int i = 0; i < overrides.Count; i++)
                 {
                     var uid = overrides[i];
                     if (ImGui.Selectable(uid + "##" + i, string.Equals(_selectedVisibilityOverride, uid, StringComparison.Ordinal)))
@@ -275,7 +275,7 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID") && _selectedVisibilityOverride != null)
             {
-                if (_performanceConfigurationManager.RemoveVisibilityOverride(_selectedVisibilityOverride))
+                if (_performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, new(_selectedVisibilityOverride), add: false))
                 {
                     Mediator.Publish(new AdaptiveVisibilityChangedMessage());
                 }
@@ -338,16 +338,11 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToOverride.Contains(uidToAdd, StringComparer.OrdinalIgnoreCase))
-                {
-                    _playerPerformanceConfigService.Current.UIDsToOverride.Add(uidToAdd);
-                    _playerPerformanceConfigService.Save();
-                }
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoTextureCompression, new(uidToAdd), add: true);
                 _uidToAddForOverride = string.Empty;
             }
         }
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var overrideList = _playerPerformanceConfigService.Current.UIDsToOverride;
+        var overrideList = _performanceConfigurationManager.GetOverrides(PairOverrideList.AutoTextureCompression);
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         using (var lb = ImRaii.ListBox("UID overrides"))
         {
@@ -365,11 +360,10 @@ public partial class SettingsUi
         }
         using (ImRaii.Disabled(_selectedOverrideEntry == null || !overrideList.Contains(_selectedOverrideEntry, StringComparer.Ordinal)))
         {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID") && _selectedOverrideEntry != null)
             {
-                _playerPerformanceConfigService.Current.UIDsToOverride.Remove(_selectedOverrideEntry!);
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoTextureCompression, new(_selectedOverrideEntry), add: false);
                 _selectedOverrideEntry = null;
-                _playerPerformanceConfigService.Save();
             }
         }
 
@@ -528,16 +522,11 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to whitelist"))
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToIgnore.Contains(uidToAdd, StringComparer.OrdinalIgnoreCase))
-                {
-                    _playerPerformanceConfigService.Current.UIDsToIgnore.Add(uidToAdd);
-                    _playerPerformanceConfigService.Save();
-                }
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, new(uidToAdd), add: true);
                 _uidToAddForIgnore = string.Empty;
             }
         }
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var playerList = _playerPerformanceConfigService.Current.UIDsToIgnore;
+        var playerList = _performanceConfigurationManager.GetOverrides(PairOverrideList.AutoThresholdPausing);
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         using (var lb = ImRaii.ListBox("UID whitelist"))
         {
@@ -555,11 +544,10 @@ public partial class SettingsUi
         }
         using (ImRaii.Disabled(_selectedEntry == null || !playerList.Contains(_selectedEntry, StringComparer.Ordinal)))
         {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID") && _selectedEntry != null)
             {
-                _playerPerformanceConfigService.Current.UIDsToIgnore.Remove(_selectedEntry!);
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, new(_selectedEntry), add: false);
                 _selectedEntry = null;
-                _playerPerformanceConfigService.Save();
             }
         }
 

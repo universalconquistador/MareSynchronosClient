@@ -97,7 +97,7 @@ public partial class IpcProvider
         {
             Mediator.Publish(new AdaptiveVisibilityChangedMessage());
         }
-        else if (_pairManager.GetPairByUID(user.UID) is { IsVisible: true, IsOnline: true, IsPaused: false } pair && !pair.UserPair.OtherPermissions.IsPaused())
+        else if (list != PairOverrideList.ModFiltering && _pairManager.GetPairByUID(user.UID) is { IsVisible: true, IsOnline: true, IsPaused: false } pair && !pair.UserPair.OtherPermissions.IsPaused())
         {
             Mediator.Publish(new CyclePauseMessage(user));
         }

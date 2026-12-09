@@ -4,6 +4,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.WebAPI.SignalR.Utils;
@@ -424,7 +425,6 @@ public partial class SettingsUi
         ImGuiHelpers.ScaledDummy(2);
 
         UiSharedService.TextWrapped("The entries in the list below will not have filtering applied.");
-        UiSharedService.ColorTextWrapped("This will attempt to cycle pause state on a pair when adding or removing them from the list.", ImGuiColors.DalamudYellow);
         ImGui.Dummy(new Vector2(10));
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         ImGui.InputText("##filteroverrideuids", ref _uidToAddForOverrideFilter, 20);
@@ -434,24 +434,14 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
             {
-                if (!_configService.Current.UIDsToOverrideFilter.Contains(uidToAdd, StringComparer.OrdinalIgnoreCase))
-                {
-                    var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, uidToAdd, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(u.UserData.Alias, uidToAdd, StringComparison.OrdinalIgnoreCase));
+                var pair = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, uidToAdd, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(u.UserData.Alias, uidToAdd, StringComparison.OrdinalIgnoreCase));
 
-                    if (pairToCycle != null && pairToCycle.IsVisible)
-                    {
-                        _ = _apiController.CyclePauseAsync(pairToCycle.UserData);
-                    }
-
-                    _configService.Current.UIDsToOverrideFilter.Add(uidToAdd);
-                    _configService.Save();
-                }
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.ModFiltering, pair?.UserData ?? new(uidToAdd), add: true);
                 _uidToAddForOverrideFilter = string.Empty;
             }
         }
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var overrideList = _configService.Current.UIDsToOverrideFilter;
+        var overrideList = _performanceConfigurationManager.GetOverrides(PairOverrideList.ModFiltering);
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         using (var lb = ImRaii.ListBox("UID Filter Overrides"))
         {
@@ -469,20 +459,13 @@ public partial class SettingsUi
         }
         using (ImRaii.Disabled(_selectedOverrideFilterEntry == null || !overrideList.Contains(_selectedOverrideFilterEntry, StringComparer.Ordinal)))
         {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID") && _selectedOverrideFilterEntry is { } pairId)
             {
-                var pairId = _selectedOverrideFilterEntry;
-                var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, pairId, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(u.UserData.Alias, pairId, StringComparison.OrdinalIgnoreCase));
+                var pair = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, pairId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(u.UserData.Alias, pairId, StringComparison.OrdinalIgnoreCase));
 
-                if (pairToCycle != null && pairToCycle.IsVisible)
-                {
-                    _ = _apiController.CyclePauseAsync(pairToCycle.UserData);
-                }
-
-                _configService.Current.UIDsToOverrideFilter.Remove(_selectedOverrideFilterEntry!);
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.ModFiltering, pair?.UserData ?? new(pairId), add: false);
                 _selectedOverrideFilterEntry = null;
-                _configService.Save();
             }
         }
     }
@@ -659,16 +642,11 @@ public partial class SettingsUi
         {
             if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to Whitelist"))
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Contains(uidToAdd, StringComparer.OrdinalIgnoreCase))
-                {
-                    _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Add(uidToAdd);
-                    _playerPerformanceConfigService.Save();
-                }
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoHeightPausing, new(uidToAdd), add: true);
                 _uidToAddForHeightIgnore = string.Empty;
             }
         }
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var playerHeightList = _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing;
+        var playerHeightList = _performanceConfigurationManager.GetOverrides(PairOverrideList.AutoHeightPausing);
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
         using (var lb = ImRaii.ListBox("UID Whitelist"))
         {
@@ -686,11 +664,10 @@ public partial class SettingsUi
         }
         using (ImRaii.Disabled(_selectedHeightEntry == null || !playerHeightList.Contains(_selectedHeightEntry, StringComparer.Ordinal)))
         {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete Selected UID"))
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete Selected UID") && _selectedHeightEntry != null)
             {
-                _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Remove(_selectedHeightEntry!);
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoHeightPausing, new(_selectedHeightEntry), add: false);
                 _selectedHeightEntry = null;
-                _playerPerformanceConfigService.Save();
             }
         }
         ImGui.Dummy(new Vector2(10));

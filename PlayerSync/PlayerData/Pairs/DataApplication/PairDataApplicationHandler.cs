@@ -349,6 +349,19 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
         }
     }
 
+    public void AddPerformanceFilterOverrides(AppearanceFilterReason filters)
+    {
+        if (filters.HasFlag(AppearanceFilterReason.Threshold))
+        {
+            _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, Pair.UserData, add: true);
+        }
+
+        if (filters.HasFlag(AppearanceFilterReason.APV) && _performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, Pair.UserData, add: true))
+        {
+            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
+        }
+    }
+
     public async Task<Dictionary<ObjectKind, List<FileReplacementData>>?> TryGetMissingFileReplacementData()
     {
         var cachedData = GetCopyOfPairCharacterData();
@@ -1101,7 +1114,7 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             return false;
         }
 
-        _performanceConfigurationManager.AddThresholdOverride(Pair.UserData.UID);
+        _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, Pair.UserData, add: true);
 
         return true;
     }
@@ -2041,19 +2054,6 @@ public sealed class PairDataApplicationHandler : DisposableMediatorSubscriberBas
             SetPairCharacterData(null);
             stopwatch.Stop();
             Logger.LogDebug("Disposing {name} complete in {elapsedMs}ms", name, stopwatch.ElapsedMilliseconds);
-        }
-    }
-
-    public void AddPerformanceFilterOverrides(AppearanceFilterReason filters)
-    {
-        if (filters.HasFlag(AppearanceFilterReason.Threshold))
-        {
-            _performanceConfigurationManager.AddThresholdOverride(Pair.UserData.UID);
-        }
-
-        if (filters.HasFlag(AppearanceFilterReason.APV) && _performanceConfigurationManager.AddVisibilityOverride(Pair.UserData.UID))
-        {
-            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
         }
     }
 

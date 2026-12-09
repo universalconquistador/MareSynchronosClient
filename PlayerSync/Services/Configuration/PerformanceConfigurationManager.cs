@@ -54,16 +54,8 @@ public class PerformanceConfigurationManager
 
     public bool BypassAdaptiveFiltering(UserData user, bool isDirectPair)
     {
-        return (isDirectPair && !_configService.Current.ApplyAdaptiveFilteringToDirectPairs) || HasVisibilityOverride(user);
+        return (isDirectPair && !_configService.Current.ApplyAdaptiveFilteringToDirectPairs) || HasOverride(PairOverrideList.PairVisibility, user);
     }
-
-    public bool HasVisibilityOverride(UserData user) => HasOverride(PairOverrideList.PairVisibility, user);
-
-    public bool AddVisibilityOverride(string uid) => ChangeOverride(PairOverrideList.PairVisibility, new(uid.Trim()), add: true);
-
-    public bool AddThresholdOverride(string uid) => ChangeOverride(PairOverrideList.AutoThresholdPausing, new(uid.Trim()), add: true);
-
-    public bool RemoveVisibilityOverride(string uid) => ChangeOverride(PairOverrideList.PairVisibility, new(uid), add: false);
 
     public IReadOnlyList<string> GetOverrides(PairOverrideList list) => list switch
     {
@@ -94,7 +86,7 @@ public class PerformanceConfigurationManager
         {
             _mediator.Publish(new AdaptiveVisibilityChangedMessage());
         }
-        else if (pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
+        else if (list != PairOverrideList.ModFiltering && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
         {
             _mediator.Publish(new CyclePauseMessage(user));
         }
@@ -141,6 +133,7 @@ public class PerformanceConfigurationManager
             if (list == PairOverrideList.ModFiltering)
             {
                 _mareConfigService.Save();
+                _mediator.Publish(new ChangeFilterMessage(PairUidOrAlias: user.UID));
             }
             else
             {

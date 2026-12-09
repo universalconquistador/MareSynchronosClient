@@ -602,7 +602,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             cancellationToken.ThrowIfCancellationRequested();
             if (forceLoad && filtered)
             {
-                if (_isConnected && !_isZoning && pair.IsVisible && _performanceConfigurationManager.AddVisibilityOverride(pair.UserData.UID))
+                if (_isConnected && !_isZoning && pair.IsVisible && _performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, pair.UserData, add: true))
                 {
                     RefreshAdaptiveVisibility();
                 }
