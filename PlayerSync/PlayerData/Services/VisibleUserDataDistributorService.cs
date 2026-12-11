@@ -58,7 +58,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
             }
             else
             {
-                Logger.LogTrace("Data hash {hash} equal to stored data", newData.DataHash.Value);
+                Logger.LogTrace("[REDRAW] sender snapshot unchanged hash: {hash}", newData.DataHash.Value);
             }
         });
         Mediator.Subscribe<PairOfflineMessage>(this, (msg) =>

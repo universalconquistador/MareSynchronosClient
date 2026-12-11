@@ -21,6 +21,7 @@ public partial class SettingsUi
     [
         new(SyncTabs.Zone, "ZoneSync", DrawSyncZone),
         new(SyncTabs.Broadcast, "Broadcasts", DrawSyncBroadcast),
+        new(SyncTabs.PairLoading, "Pair Loading", DrawPairLoading),
         new(SyncTabs.Duty, "Sync Pause", DrawDutyPause),
         new(SyncTabs.Filter, "Filtering", DrawSyncFilter),
         new(SyncTabs.Height, "Auto Height Pausing", DrawAutoHeightPausing),
@@ -31,6 +32,7 @@ public partial class SettingsUi
     {
         Zone,
         Broadcast,
+        PairLoading,
         Duty,
         Filter,
         Height,
@@ -279,6 +281,54 @@ public partial class SettingsUi
                 ? "Click to turn OFF broadcast features." + UiSharedService.TooltipSeparator + "Stops showing nearby Syncshell broadcasts."
                 : "Click to turn ON broadcast features." + UiSharedService.TooltipSeparator + "Shows Syncshells broadcasting in your location for easy joining."
         );
+    }
+
+    private void DrawPairLoading()
+    {
+        _uiShared.BigText("Pair Loading");
+        ImGuiHelpers.ScaledDummy(2);
+
+        _uiShared.HeaderText("General");
+        var config = _configService.Current;
+        int maxConcurrent = config.MaxConcurrentApplications;
+        ImGui.TextUnformatted("Max Concurrent Applications");
+        ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
+        if (ImGui.SliderInt("##maxConcurrent", ref maxConcurrent, 1, 20))
+        {
+            if (maxConcurrent < 1 || maxConcurrent > 99)
+            {
+                maxConcurrent = 10;
+            }
+
+            _dataManager.MaxConcurrentApplyData = maxConcurrent;
+        }
+
+        _uiShared.DrawHelpText("This affects how many pairs you download/apply mods to at the same time." + UiSharedService.TooltipSeparator +
+            "A lower number may help smooth loading and prevent lag/lockups for PCs with modest specs.");
+
+        ImGuiHelpers.ScaledDummy(5f);
+        _uiShared.HeaderText("Experimental");
+        bool redraw = config.UseExperimentalRedrawHandler;
+        if (ImGui.Checkbox("Use experimental redraw handler to reduce redraws", ref redraw))
+        {
+            config.UseExperimentalRedrawHandler = redraw;
+            _configService.Save();
+        }
+
+        using (ImRaii.PushIndent())
+        {
+            using (ImRaii.Disabled(!redraw))
+            {
+                bool audio = redraw && config.UseExperimentalAudio;
+                if (ImGui.Checkbox("Use experimental audio system for sync DJs", ref audio))
+                {
+                    config.UseExperimentalAudio = audio;
+                    _configService.Save();
+                }
+            }
+        }
+
+        UiSharedService.AttachToolTip("Requires the experimental redraw handler. Lets a sync DJ change songs while the dance continues.");
     }
 
     private void DrawDutyPause()

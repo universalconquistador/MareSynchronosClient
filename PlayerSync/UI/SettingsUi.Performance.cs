@@ -30,15 +30,13 @@ public partial class SettingsUi
             new(PerformanceTabs.AdaptiveVisibility, "Adaptive Pair Visibility", DrawAdaptivePairVisibility),
             new(PerformanceTabs.Texture, "Auto Texture Compression", DrawPerformanceTextureCompression),
             new(PerformanceTabs.Threshold, "Auto Threshold Pausing", DrawPerformanceThresholdPausing),
-            new(PerformanceTabs.PairLoading, "Pair Loading", DrawPairLoading),
         ];
 
     private enum PerformanceTabs
     {
         AdaptiveVisibility,
         Texture,
-        Threshold,
-        PairLoading
+        Threshold
     }
 
     private void DrawPerformanceSettings()
@@ -552,28 +550,5 @@ public partial class SettingsUi
         }
 
         ImGui.Dummy(new Vector2(10));
-    }
-
-    private void DrawPairLoading()
-    {
-        int maxConcurrent = _configService.Current.MaxConcurrentApplications;
-
-        _uiShared.BigText("Pair Loading");
-        ImGuiHelpers.ScaledDummy(2);
-        ImGui.TextUnformatted("Settings here affect how Pairs get loaded.");
-        ImGuiHelpers.ScaledDummy(5f);
-
-        ImGui.TextUnformatted("Max Concurrent Applications");
-        ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
-        if (ImGui.SliderInt("##maxConcurrent", ref maxConcurrent, 1, 20))
-        {
-            if (maxConcurrent < 1 || maxConcurrent > 99)
-            {
-                maxConcurrent = 10;
-            }
-            _dataManager.MaxConcurrentApplyData = maxConcurrent;
-        }
-        _uiShared.DrawHelpText("This affects how many pairs you download/apply mods to at the same time." + UiSharedService.TooltipSeparator +
-            "A lower number may help smooth loading and prevent lag/lockups for PCs with modest specs.");
     }
 }

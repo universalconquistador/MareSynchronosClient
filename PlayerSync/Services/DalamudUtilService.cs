@@ -1,4 +1,4 @@
-﻿using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin.Services;
@@ -890,6 +890,11 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         {
             throw new InvalidOperationException("Can only be run on Framework");
         }
+    }
+
+    public Task<T> RunAfterFrameworkTicks<T>(Func<T> action, int ticks, CancellationToken token)
+    {
+        return _framework.RunOnTick(action, delayTicks: ticks, cancellationToken: token);
     }
 
     public async Task RunOnFrameworkThread(System.Action act, [CallerMemberName] string callerMember = "", [CallerFilePath] string callerFilePath = "", [CallerLineNumber] int callerLineNumber = 0)

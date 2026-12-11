@@ -1,3 +1,4 @@
+using Dalamud.Plugin.Services;
 ﻿using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto.User;
@@ -29,7 +30,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
 
     private readonly object _applyDataLock = new();
     private readonly List<Pair> _applyDataQueue = [];
-    private readonly Dictionary<Pair, CharacterDataApplication> _applyQueuedDataQueue = [];
+    private readonly ConcurrentDictionary<Pair, CharacterDataApplication> _applyQueuedDataQueue = [];
     private readonly object _deferredApplicationLock = new();
     private readonly ConcurrentDictionary<Pair, CharacterDataApplication> _deferredPairDataApplications = [];
     private readonly HashSet<Pair> _runningApplyDataTasks = [];
@@ -49,9 +50,10 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
 
     public PairDataApplicationManager(ILogger<PairDataApplicationManager> logger, DalamudUtilService dalamudUtilService, IpcManager ipcManager,
                 MareConfigService configurationService, ServerConfigurationManager serverConfigurationManager, MareMediator mediator, PairManager pairManager,
-                PlayerPerformanceConfigService performanceConfig, PerformanceConfigurationManager performanceConfigurationManager, PlayerPerformanceService playerPerformanceService)
+                PlayerPerformanceConfigService performanceConfig, PerformanceConfigurationManager performanceConfigurationManager, PlayerPerformanceService playerPerformanceService, IFramework framework)
         : base(logger, mediator)
     {
+        _framework = framework;
         _configurationService = configurationService;
         _performanceConfig = performanceConfig;
         _performanceConfigurationManager = performanceConfigurationManager;
@@ -165,13 +167,12 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             throw new InvalidOperationException("No user found for " + dto.User);
         }
 
-        CharacterDataApplication queuedData;
-        queuedData = new(dto, Interlocked.Increment(ref _dataApplicationSequence));
+        var queuedData = new CharacterDataApplication(dto, Interlocked.Increment(ref _dataApplicationSequence));
 
         if (!pair.CanApplyModdedData || DeferringDataApplications) // defer this pair for now
         {
-            Logger.LogDebug("Pair is not in a valid state or we are deferring data application: {pair} CachedPlayer: {cached} " +
-                "IsDeferred: {deferred} IsVisible: {visible} ModelReady: {ready} HasTaskRunning: {task}",
+            Logger.LogTrace("[REDRAW] Pair is not in a valid state or we are deferring data application: {pair} cachedPlayer: {cached} " +
+                "isDeferred: {deferred} isVisible: {visible} modelReady: {ready} hasTaskRunning: {task}",
                 pair.PairUIDName, pair.HasCachedPlayer, IsDeferredDueToCombatOrPerforming, pair.IsVisible, pair.IsModelReady, pair.HasDataApplicationTaskRunning);
 
             QueueOrRequeueDeferredData(pair, queuedData);
@@ -200,6 +201,16 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 AddApplyDataToQueue(pair, queuedData);
             }
         }
+    }
+
+    public bool HasNewerFullUpdate(Pair pair, long sequence)
+    {
+        if (_deferredPairDataApplications.TryGetValue(pair, out var deferred) && deferred.Dto.AddonPlugin == null && deferred.DataApplicationSequence > sequence)
+        {
+            return true;
+        }
+
+        return _applyQueuedDataQueue.TryGetValue(pair, out var queued) && queued.Dto.AddonPlugin == null && queued.DataApplicationSequence > sequence;
     }
 
     private void ClearDataApplicationQueues(bool clearAppearanceReapplies = true)
@@ -549,7 +560,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                     continue;
                 }
 
-                _applyQueuedDataQueue.Remove(pair);
+                _applyQueuedDataQueue.TryRemove(pair, out _);
                 _applyDataQueue.Remove(pair);
                 _pendingAppearanceReapplies.Remove(pair);
                 _runningApplyDataTasks.Add(pair);
@@ -594,7 +605,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             stopwatch = Stopwatch.StartNew();
             hasStarted = true;
 
-            Logger.LogDebug("[BASE-{appBase}] Starting queued data application for {pair}", applicationBase, pair.PairUIDName);
+            Logger.LogDebug("[REDRAW] receiver start app: {app} uid: {uid} source: {source} sequence: {sequence} force: {force} forceLoad: {forceLoad}", applicationBase, pair.UserData.UID,
+                queuedData == null ? "cached" : "dto", queuedData?.DataApplicationSequence, force, forceLoad);
             // The entire pipeline chains a Task so we know when it's finished (or fails)
             // If a pair is no longer valid by the time it gets through the queue, the pipeline will throw and requeue the data application
             bool filterMods = pair.ShouldFilterMods;
@@ -635,7 +647,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Cancelled, pair.PlayerName,
                     pair.UserData, nameof(ApplyPairDataAsync), EventSeverity.Warning, $"Data application was cancelled for {pair.PairUIDName}")));
 
-            Logger.LogDebug("[BASE-{appBase}] Queued data application was cancelled for {pair}", applicationBase, pair.PairUIDName);
+            Logger.LogDebug("[REDRAW] [BASE-{appBase}] Queued data application was cancelled for {pair}", applicationBase, pair.PairUIDName);
         }
         catch (PairDataApplicationException ex)
         {
@@ -651,7 +663,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Failed, pair.PlayerName,
                     pair.UserData, nameof(ApplyPairDataAsync), EventSeverity.Error, $"Requeueing failed data application for {pair.PairUIDName}, {ex.Reason}")));
 
-                Logger.LogDebug("[BASE-{appBase}] Requeueing failed data application for {pair} due to {reason}", applicationBase, pair.PairUIDName, ex.Reason);
+                Logger.LogDebug("[REDRAW] [BASE-{appBase}] Requeueing failed data application for {pair} due to {reason}", applicationBase, pair.PairUIDName, ex.Reason);
                 QueueOrRequeueDeferredData(pair, queuedData, force, filterAppearance, forceLoad);
             }
         }
@@ -682,8 +694,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                         nameof(ApplyPairDataAsync), EventSeverity.Informational,
                         $"Data application task for {pair.PairUIDName} completed in {stopwatch!.ElapsedMilliseconds}ms")));
 
-                    Logger.LogDebug("[BASE-{appBase}] Queued data application finished for {pair} in {elapsedMs}ms",
-                        applicationBase, pair.PairUIDName, stopwatch!.ElapsedMilliseconds);
+                    Logger.LogDebug("[REDRAW] [BASE-{appBase}] Queued data application finished for {pair} in {elapsedMs}ms", applicationBase, pair.PairUIDName, stopwatch!.ElapsedMilliseconds);
                 }
 
                 await Task.Delay(20 + Random.Shared.Next(1, 10)).ConfigureAwait(false);

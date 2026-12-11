@@ -1,4 +1,4 @@
-﻿using Dalamud.Plugin;
+using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc.Exceptions;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using MareSynchronos.MareConfiguration.Models;
@@ -14,6 +14,10 @@ namespace MareSynchronos.Interop.Ipc;
 
 public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCaller
 {
+    public event Action<ModSettingChange, Guid, string>? ModSettingUpdated;
+    public event Action<nint, string, string>? ResourcePathResolved;
+    public event Action<Guid, IReadOnlyDictionary<string, string>?>? CollectionPathsChanging;
+
     private readonly IDalamudPluginInterface _pi;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly MareMediator _mareMediator;
@@ -37,6 +41,8 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly EventSubscriber _penumbraInit;
     private readonly EventSubscriber<ModSettingChange, Guid, string, bool> _penumbraModSettingChanged;
     private readonly EventSubscriber<nint, int> _penumbraObjectIsRedrawn;
+    private readonly EventSubscriber<nint, Guid, nint> _createdCharacterBase;
+    private readonly GetCollectionForObject _actorCollection;
     private readonly AddTemporaryMod _penumbraAddTemporaryMod;
     private readonly AssignTemporaryCollection _penumbraAssignTemporaryCollection;
     private readonly ConvertTextureFile _penumbraConvertTextureFile;
@@ -51,6 +57,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly GetModList _penumbraGetModList;
     private readonly ResolvePlayerPathsAsync _penumbraResolvePaths;
     private readonly GetGameObjectResourcePaths _penumbraResourcePaths;
+    private readonly ResolveGameObjectPath _resolveGameObjectPath;
 
     public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator) : base(logger, mareMediator)
     {
@@ -64,6 +71,9 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _penumbraGetModPath = new GetModPath(pi);
         _penumbraRedraw = new RedrawObject(pi);
         _penumbraObjectIsRedrawn = GameObjectRedrawn.Subscriber(pi, RedrawEvent);
+        _createdCharacterBase = CreatedCharacterBase.Subscriber(pi, (actor, collection, draw) =>
+            Logger.LogTrace("[REDRAW] observed Penumbra.CreatedCharacterBase actor: {actor:X} collection: {collection} draw: {draw:X}", actor, collection, draw));
+        _actorCollection = new(pi);
         _penumbraGetMetaManipulations = new GetPlayerMetaManipulations(pi);
         _penumbraRemoveTemporaryMod = new RemoveTemporaryMod(pi);
         _penumbraAddTemporaryMod = new AddTemporaryMod(pi);
@@ -72,13 +82,18 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _penumbraAssignTemporaryCollection = new AssignTemporaryCollection(pi);
         _penumbraResolvePaths = new ResolvePlayerPathsAsync(pi);
         _penumbraEnabled = new GetEnabledState(pi);
-        _penumbraModSettingChanged = ModSettingChanged.Subscriber(pi, (change, arg1, arg, b) =>
+        _penumbraModSettingChanged = ModSettingChanged.Subscriber(pi, (change, collection, directory, inherited) =>
         {
+            Logger.LogTrace("[REDRAW] Penumbra.ModSettingChanged type: {change} collection: {collection} mod: {directory} inherited: {inherited}", change, collection, directory, inherited);
+            ModSettingUpdated?.Invoke(change, collection, directory);
             if (change == ModSettingChange.EnableState)
+            {
                 _mareMediator.Publish(new PenumbraModSettingChangedMessage());
+            }
         });
         _penumbraConvertTextureFile = new ConvertTextureFile(pi);
         _penumbraResourcePaths = new GetGameObjectResourcePaths(pi);
+        _resolveGameObjectPath = new ResolveGameObjectPath(pi);
         _penumbraGameObjectResourcePathResolved = GameObjectResourcePathResolved.Subscriber(pi, ResourceLoaded);
 
         CheckAPI();
@@ -86,6 +101,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
 
         Mediator.Subscribe<PenumbraRedrawCharacterMessage>(this, (msg) =>
         {
+            Logger.LogTrace("[REDRAW] request Penumbra.RedrawObject origin: mediator index: {index} mode: AfterGPose", msg.Character.ObjectIndex);
             _penumbraRedraw.Invoke(msg.Character.ObjectIndex, RedrawType.AfterGPose);
         });
 
@@ -168,6 +184,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
 
         //_redrawManager.Cancel();
 
+        _createdCharacterBase.Dispose();
         _penumbraModSettingChanged.Dispose();
         _penumbraGameObjectResourcePathResolved.Dispose();
         _penumbraDispose.Dispose();
@@ -183,7 +200,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         }
 
         var retAssign = _penumbraAssignTemporaryCollection.Invoke(collName, idx, forceAssignment: true);
-        logger.LogTrace("Assigning Temp Collection {collName} to index {idx}, Success: {ret}", collName, idx, retAssign);
+        logger.LogTrace("[REDRAW] Assigning Temp Collection {collName} to index {idx}, success: {ret}", collName, idx, retAssign);
 
         return collName;
     }
@@ -233,6 +250,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
             var player = _dalamudUtil.GetPlayerCharacter();
             if (player != null)
             {
+                logger.LogTrace("[REDRAW] request Penumbra.RedrawObject origin: texture-conversion index: {index}", player.ObjectIndex);
                 _penumbraRedraw.Invoke(player.ObjectIndex, setting: RedrawType.Redraw);
             }
         }).ConfigureAwait(false);
@@ -285,9 +303,27 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     {
         _dalamudUtil.EnsureIsOnFramework();
 
-        return APIAvailable ? _penumbraResourcePaths.Invoke(index)[0] : null;
+        return APIAvailable ? _penumbraResourcePaths.Invoke(index).FirstOrDefault() : null;
     }
 
+    public string ResolveGameObjectPath(string gamePath, ushort index)
+    {
+        return _resolveGameObjectPath.Invoke(gamePath, index);
+    }
+
+    public (bool Valid, Guid Collection) GetEffectiveCollectionOnFramework(ushort index)
+    {
+        var (valid, _, effective) = _actorCollection.Invoke(index);
+
+        return (valid, effective.Id);
+    }
+
+    public bool UsesCollectionOnFramework(ushort index, Guid collection)
+    {
+        var (valid, effective) = GetEffectiveCollectionOnFramework(index);
+
+        return valid && effective == collection;
+    }
 
     public string GetMetaManipulationsOnFramework()
     {
@@ -313,11 +349,14 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _dalamudUtil.EnsureIsOnFramework();
         if (!APIAvailable || _dalamudUtil.IsZoning || address == nint.Zero)
         {
+            logger.LogTrace("[REDRAW] skipped Penumbra.RedrawObject app: {app} api: {api} zoning: {zoning} actor: {actor:X}", applicationId, APIAvailable, _dalamudUtil.IsZoning, address);
+
             return false;
         }
 
         var chara = (Character*)address;
         var idx = chara->ObjectIndex;
+        logger.LogTrace("[REDRAW] request Penumbra.RedrawObject app: {app} index: {index} actor: {actor:X}", applicationId, idx, address);
         _penumbraRedraw!.Invoke(idx, setting: RedrawType.Redraw);
         return true;
     }
@@ -329,8 +368,42 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         {
             return;
         }
+
+        CollectionPathsChanging?.Invoke(collId, null);
         var result = _penumbraRemoveTemporaryCollection.Invoke(collId);
         logger.LogTrace("[{applicationId}] RemoveTemporaryCollection: {result}", applicationId, result);
+    }
+
+    public bool SetPairAppearanceOnFramework(Guid app, Guid collection, string uid, Dictionary<string, string> paths, string metadata, bool clearingMetadata)
+    {
+        _dalamudUtil.EnsureIsOnFramework();
+        if (!APIAvailable)
+        {
+            return false;
+        }
+
+        CollectionPathsChanging?.Invoke(collection, paths);
+        var key = $"PS_{uid}";
+        // Penumbra uses the new mod's manipulation count to decide whether to invalidate metadata. Remove the old registration first when its last manipulation goes away
+        bool empty = paths.Count == 0 && metadata.Length == 0;
+        if (empty || clearingMetadata)
+        {
+            var removed = _penumbraRemoveTemporaryMod.Invoke(key, collection, 0);
+            if (removed is not (PenumbraApiEc.Success or PenumbraApiEc.NothingChanged))
+            {
+                return false;
+            }
+
+            if (empty)
+            {
+                return true;
+            }
+        }
+
+        var result = _penumbraAddTemporaryMod.Invoke(key, collection, paths, metadata, 0);
+        Logger.LogTrace("[REDRAW] app: {app} registered pair appearance uid: {uid} files: {files} result: {result}", app, uid, paths.Count, result);
+
+        return result == PenumbraApiEc.Success;
     }
 
     public void SetTemporaryModsOnFramework(ILogger logger, Guid applicationId, Guid collId, Dictionary<string, string> modPaths, string? uid = null)
@@ -342,9 +415,11 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         }
         string modKey = uid == null ? "MareChara_Files" : $"PS_{uid}_Files";
         var result = _penumbraRemoveTemporaryMod.Invoke(modKey, collId, 0);
+        logger.LogTrace("[REDRAW] remove temp files app: {app} collection: {collection} key: {key} result: {result}", applicationId, collId, modKey, result);
         if (modPaths.Count > 0)
         {
             result = _penumbraAddTemporaryMod.Invoke(modKey, collId, modPaths, string.Empty, 0);
+            logger.LogTrace("[REDRAW] add temp files app: {app} collection: {collection} count: {count} result: {result}", applicationId, collId, modPaths.Count, result);
         }
         logger.LogTrace("[{applicationId}] Setting temp files mod for {collId}, Success: {result}", applicationId, collId, result);
     }
@@ -364,17 +439,26 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         string modKey = uid == null ? "MareChara_Meta" : $"PS_{uid}_Meta";
 
         var result = string.IsNullOrEmpty(manipulationData) ? _penumbraRemoveTemporaryMod.Invoke(modKey, collId, 0) : _penumbraAddTemporaryMod.Invoke(modKey, collId, [], manipulationData, 0);
-        logger.LogTrace("[{applicationId}] Setting temp meta mod for {collId}, Success: {ret}", applicationId, collId, result);
+        logger.LogTrace("[REDRAW] temp metadata app: {app} collection: {collection} key: {key} operation: {operation} result: {result}",
+            applicationId, collId, modKey, string.IsNullOrEmpty(manipulationData) ? "remove" : "add", result);
     }
 
     private void RedrawEvent(IntPtr objectAddress, int objectTableIndex)
     {
+        Logger.LogTrace("[REDRAW] observed Penumbra.GameObjectRedrawn index: {index} actor: {actor:X}", objectTableIndex, objectAddress);
         _mareMediator.Publish(new PenumbraRedrawMessage(objectAddress, objectTableIndex, false));
     }
 
     private void ResourceLoaded(IntPtr ptr, string gamePath, string filePath)
     {
-        if (ptr == IntPtr.Zero || string.Compare(gamePath, filePath, ignoreCase: true, System.Globalization.CultureInfo.InvariantCulture) == 0)
+        if (ptr == IntPtr.Zero)
+        {
+            return;
+        }
+
+        ResourcePathResolved?.Invoke(ptr, gamePath, filePath);
+
+        if (string.Compare(gamePath, filePath, ignoreCase: true, System.Globalization.CultureInfo.InvariantCulture) == 0)
         {
             return;
         }
@@ -416,6 +500,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         APIAvailable = true;
         ModDirectory = _penumbraResolveModDir.Invoke();
         _mareMediator.Publish(new PenumbraInitializedMessage());
+        Logger.LogTrace("[REDRAW] request Penumbra.RedrawObject origin: PenumbraInit index: 0");
         _penumbraRedraw!.Invoke(0, setting: RedrawType.Redraw);
     }
 }

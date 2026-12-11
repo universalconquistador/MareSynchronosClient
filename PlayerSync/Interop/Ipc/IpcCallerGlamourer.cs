@@ -1,4 +1,4 @@
-﻿using Dalamud.Plugin;
+using Dalamud.Plugin;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using Glamourer.Api.Enums;
 using Glamourer.Api.Helpers;
@@ -19,12 +19,16 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
 
     private readonly ApiVersion _glamourerApiVersions;
     private readonly ApplyState? _glamourerApplyAll;
+    private readonly ReapplyState _glamourerReapply;
     private readonly GetStateBase64? _glamourerGetAllCustomization;
     private readonly RevertState _glamourerRevert;
     private readonly RevertStateName _glamourerRevertByName;
     private readonly UnlockState _glamourerUnlock;
     private readonly UnlockStateName _glamourerUnlockByName;
     private readonly EventSubscriber<nint>? _glamourerStateChanged;
+
+    private readonly EventSubscriber<nint, StateChangeType> _stateChangedWithType;
+    private readonly EventSubscriber<nint, StateFinalizationType> _stateFinalized;
 
     private bool _shownGlamourerUnavailable = false;
     private readonly uint LockCode = 0x73796E63;
@@ -34,6 +38,7 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         _glamourerApiVersions = new ApiVersion(pi);
         _glamourerGetAllCustomization = new GetStateBase64(pi);
         _glamourerApplyAll = new ApplyState(pi);
+        _glamourerReapply = new ReapplyState(pi);
         _glamourerRevert = new RevertState(pi);
         _glamourerRevertByName = new RevertStateName(pi);
         _glamourerUnlock = new UnlockState(pi);
@@ -47,6 +52,8 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
 
         _glamourerStateChanged = StateChanged.Subscriber(pi, GlamourerChanged);
         _glamourerStateChanged.Enable();
+        _stateChangedWithType = StateChangedWithType.Subscriber(pi, (actor, type) => logger.LogTrace("[REDRAW] observed Glamourer.StateChangedWithType actor: {actor:X} type: {type}", actor, type));
+        _stateFinalized = StateFinalized.Subscriber(pi, (actor, type) => logger.LogTrace("[REDRAW] observed Glamourer.StateFinalized actor: {actor:X} type: {type}", actor, type));
 
         Mediator.Subscribe<DalamudLoginMessage>(this, s => _shownGlamourerUnavailable = false);
     }
@@ -55,6 +62,8 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
     {
         base.Dispose(disposing);
 
+        _stateChangedWithType.Dispose();
+        _stateFinalized.Dispose();
         _glamourerStateChanged?.Dispose();
     }
 
@@ -111,11 +120,38 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
 
         try
         {
-            return _glamourerApplyAll!.Invoke(customization, index, LockCode, flags) == GlamourerApiEc.Success;
+            _logger.LogTrace("[REDRAW] request Glamourer.ApplyState app: {app} index: {index} flags: {flags}", applicationId, index, flags);
+            var result = _glamourerApplyAll!.Invoke(customization, index, LockCode, flags);
+            _logger.LogTrace("[REDRAW] result Glamourer.ApplyState app: {app} index: {index} result: {result}", applicationId, index, result);
+
+            return result == GlamourerApiEc.Success;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[{appid}] Failed to apply Glamourer data", applicationId);
+
+            return false;
+        }
+    }
+
+    public bool ReapplyOnFramework(ushort index, Guid app)
+    {
+        _dalamudUtil.EnsureIsOnFramework();
+        if (!APIAvailable || _dalamudUtil.IsZoning)
+        {
+            return false;
+        }
+
+        try
+        {
+            var result = _glamourerReapply.Invoke(index, LockCode, ApplyFlag.Lock);
+            _logger.LogTrace("[REDRAW] app: {app} Glamourer.ReapplyState index: {index} result: {result}", app, index, result);
+
+            return result == GlamourerApiEc.Success;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogTrace(ex, "[REDRAW] app: {app} Glamourer.ReapplyState unavailable for index: {index}", app, index);
 
             return false;
         }
@@ -126,6 +162,7 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         try
         {
             var revert = _glamourerRevert.Invoke(index, LockCode);
+            _logger.LogTrace("[REDRAW] vanilla Glamourer.RevertState app: {app} index: {index} result: {result}", applicationId, index, revert);
             if (revert != GlamourerApiEc.Success && revert != GlamourerApiEc.NothingDone)
             {
                 return false;
@@ -180,7 +217,10 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
             var idx = chara->ObjectIndex;
             _glamourerUnlock.Invoke(idx, LockCode);
 
-            return _glamourerRevert.Invoke(idx, LockCode) is GlamourerApiEc.Success or GlamourerApiEc.NothingDone or GlamourerApiEc.InvalidKey or GlamourerApiEc.ActorNotHuman;
+            var result = _glamourerRevert.Invoke(idx, LockCode);
+            logger.LogTrace("[REDRAW] Glamourer.RevertState app: {app} index: {index} actor: {actor:X} result: {result}", applicationId, idx, address, result);
+
+            return result is GlamourerApiEc.Success or GlamourerApiEc.NothingDone or GlamourerApiEc.InvalidKey or GlamourerApiEc.ActorNotHuman;
         }
         catch
         {
