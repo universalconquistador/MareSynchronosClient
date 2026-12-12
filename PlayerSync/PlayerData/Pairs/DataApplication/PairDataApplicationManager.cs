@@ -489,6 +489,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+                        SetAdaptivePruneCandidates(null);
                         Logger.LogWarning(ex, "[ADAPTIVE] Could not update pair visibility or device statistics!");
                     }
 

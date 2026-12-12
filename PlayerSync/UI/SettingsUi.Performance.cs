@@ -69,6 +69,10 @@ public partial class SettingsUi
         if (changed)
         {
             config.EnableAdaptivePairVisibility = enabled;
+            if (enabled)
+            {
+                _dataManager.RefreshAdaptiveVisibility();
+            }
         }
 
         using (ImRaii.PushIndent(2))
@@ -113,7 +117,7 @@ public partial class SettingsUi
                     }
                 }
             }
-            _uiShared.DrawHelpText("This controls how often APV will filter or reapply the modded appearance of others.");
+            _uiShared.DrawHelpText("APV reviews nearby pairs when enabled and then at this interval. If a scan finds memory over budget, APV filters one eligible pair per framework tick until usage is within the limit.");
 
             int maxLoaded = Math.Clamp(config.MaxLoadedPairs, 0, 100);
             ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
@@ -157,7 +161,6 @@ public partial class SettingsUi
         if (changed)
         {
             _playerPerformanceConfigService.Save();
-            _dataManager.RefreshAdaptiveVisibility();
         }
 
         DrawVisibilityOverrides();
