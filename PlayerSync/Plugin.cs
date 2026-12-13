@@ -102,6 +102,7 @@ public sealed class Plugin : IDalamudPlugin
             
             collection.AddSingleton(pluginInterface);
             collection.AddSingleton(gameData);
+            collection.AddSingleton(gameConfig);
             collection.AddSingleton(gameInteropProvider);
             collection.AddSingleton(sigScanner);
             collection.AddSingleton(framework);

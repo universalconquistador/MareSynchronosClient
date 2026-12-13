@@ -4,6 +4,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Services;
 using Dalamud.Utility;
 using MareSynchronos.API.Data;
 using MareSynchronos.FileCache;
@@ -42,6 +43,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly FileCompactor _fileCompactor;
     private readonly FileUploadManager _fileTransferManager;
     private readonly FileTransferOrchestrator _fileTransferOrchestrator;
+    private readonly IGameConfig _gameConfig;
     private readonly IpcManager _ipcManager;
     private readonly PairManager _pairManager;
     private readonly PairDataApplicationManager _dataManager;
@@ -102,7 +104,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         FileTransferOrchestrator fileTransferOrchestrator,
         FileCacheManager fileCacheManager,
         FileCompactor fileCompactor, ApiController apiController,
-        IpcManager ipcManager, CacheMonitor cacheMonitor,
+        IGameConfig gameConfig, IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
         PreloaderService preloaderService) : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
@@ -120,6 +122,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _fileTransferOrchestrator = fileTransferOrchestrator;
         _fileCacheManager = fileCacheManager;
         _apiController = apiController;
+        _gameConfig = gameConfig;
         _ipcManager = ipcManager;
         _cacheMonitor = cacheMonitor;
         _dalamudUtilService = dalamudUtilService;
@@ -146,6 +149,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             MaximumSize = new Vector2(1000, 2000),
         };
 
+        _gameConfig.SystemChanged += OnSystemConfigChanged;
         Mediator.Subscribe<OpenSettingsUiMessage>(this, (_) => Toggle());
         Mediator.Subscribe<SwitchToIntroUiMessage>(this, (_) => IsOpen = false);
         Mediator.Subscribe<CutsceneStartMessage>(this, (_) => UiSharedService_GposeStart());
@@ -164,6 +168,12 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
 
     public CharacterData? LastCreatedCharacterData { private get; set; }
     private ApiController ApiController => _uiShared.ApiController;
+
+    protected override void Dispose(bool disposing)
+    {
+        _gameConfig.SystemChanged -= OnSystemConfigChanged;
+        base.Dispose(disposing);
+    }
 
     protected override void DrawInternal()
     {
@@ -195,6 +205,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
 
     public override void OnOpen()
     {
+        _displayLimitsDirty = true;
         _nextAuthTokenTitleUpdate = 0;
         _gatewayLoadRequested = false;
         _uiShared.ResetOAuthTasksState();

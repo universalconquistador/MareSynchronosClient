@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.Config;
 using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
@@ -24,13 +25,22 @@ public partial class SettingsUi
     private (long Total, int Percent, string? Info) _sharedMemoryInfo;
     private (long Total, int Percent, string? Info) _systemMemoryInfo;
 
+    private volatile bool _displayLimitsDirty = true;
+    private readonly (SystemConfigOption Option, string Label, (uint Value, string Text)[] Choices, int Selected)[] _displayLimits =
+    [
+        (SystemConfigOption.DisplayObjectLimitType2, "Character and Object Quantity", [(0, "Automatic"), (1, "Maximum"), (2, "High"), (3, "Normal"), (4, "Low"), (5, "Minimum")], -1),
+        (SystemConfigOption.DynamicAroundRangeMode, "Character Display Range", [(2, "Maximum"), (1, "Extended"), (0, "Normal")], -1),
+        (SystemConfigOption.DisplayHouseIndoorPcLimitType, "Characters Displayed in Housing Areas", [(2, "Maximum"), (1, "Normal"), (0, "Minimum")], -1),
+    ];
+
     private IReadOnlyList<UiNav.Tab<PerformanceTabs>>? _performanceTabs;
     private IReadOnlyList<UiNav.Tab<PerformanceTabs>> PerformanceTabsList => _performanceTabs ??=
         [
             new(PerformanceTabs.AdaptiveVisibility, "Adaptive Pair Visibility", DrawAdaptivePairVisibility),
-            new(PerformanceTabs.Texture, "Auto Texture Compression", DrawPerformanceTextureCompression),
-            new(PerformanceTabs.Threshold, "Auto Threshold Pausing", DrawPerformanceThresholdPausing),
-            new(PerformanceTabs.Height, "Auto Height Pausing", DrawAutoHeightPausing),
+            new(PerformanceTabs.Texture, "Texture Compression", DrawPerformanceTextureCompression),
+            new(PerformanceTabs.Threshold, "Threshold Pausing", DrawPerformanceThresholdPausing),
+            new(PerformanceTabs.Height, "Height Pausing", DrawAutoHeightPausing),
+            new(PerformanceTabs.GameSettings, "Game Settings", DrawGameSettings),
         ];
 
     private enum PerformanceTabs
@@ -38,7 +48,8 @@ public partial class SettingsUi
         AdaptiveVisibility,
         Texture,
         Threshold,
-        Height
+        Height,
+        GameSettings
     }
 
     private void DrawPerformanceSettings()
@@ -50,6 +61,65 @@ public partial class SettingsUi
         using var child = ImRaii.Child("##panel", new Vector2(0, 0), false);
 
         _selectedTabPerformance.TabAction.Invoke();
+    }
+
+    private void OnSystemConfigChanged(object? sender, ConfigChangeEvent change)
+    {
+        if (change.Option is SystemConfigOption.DisplayObjectLimitType2 or SystemConfigOption.DynamicAroundRangeMode or SystemConfigOption.DisplayHouseIndoorPcLimitType)
+        {
+            _displayLimitsDirty = true;
+        }
+    }
+
+    private void DrawGameSettings()
+    {
+        _uiShared.BigText("Game Settings");
+        ImGuiHelpers.ScaledDummy(2);
+        _uiShared.HeaderText("Display Limits");
+
+        if (_displayLimitsDirty)
+        {
+            _displayLimitsDirty = false;
+            foreach (ref var limit in _displayLimits.AsSpan())
+            {
+                limit.Selected = _gameConfig.TryGet(limit.Option, out uint value) ? Array.FindIndex(limit.Choices, choice => choice.Value == value) : -1;
+            }
+        }
+
+        using var table = ImRaii.Table("##displayLimits", 2);
+        if (!table)
+        {
+            return;
+        }
+
+        ImGui.TableSetupColumn("Setting", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch);
+        foreach (var limit in _displayLimits)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(limit.Label);
+            ImGui.TableNextColumn();
+            using var id = ImRaii.PushId((int)limit.Option);
+            using var disabled = ImRaii.Disabled(limit.Selected < 0);
+            ImGui.SetNextItemWidth(Math.Min(245f * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X));
+            using var combo = ImRaii.Combo("##value", limit.Selected < 0 ? "Unavailable" : limit.Choices[limit.Selected].Text);
+            if (!combo)
+            {
+                continue;
+            }
+
+            for (int i = 0; i < limit.Choices.Length; i++)
+            {
+                var choice = limit.Choices[i];
+                if (ImGui.Selectable(choice.Text, i == limit.Selected) && i != limit.Selected)
+                {
+                    _gameConfig.Set(limit.Option, choice.Value);
+                    _displayLimitsDirty = true;
+                }
+            }
+        }
     }
 
     private void DrawAdaptivePairVisibility()

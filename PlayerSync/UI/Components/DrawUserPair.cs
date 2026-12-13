@@ -639,9 +639,10 @@ public class DrawUserPair
                 ImGui.EndPopup();
             }
         }
+
         currentRightSide -= pauseColumnWidth - pauseButtonSize.X;
-        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: true);
-        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: false);
+        var permissionColumnWidth = Math.Max(_uiSharedService.GetIconSize(FontAwesomeIcon.ArrowCircleUp).X, _uiSharedService.GetIconSize(FontAwesomeIcon.InfoCircle).X);
+        currentRightSide -= permissionColumnWidth + spacingX;
 
         if (_pair.IsPaired)
         {
@@ -653,8 +654,6 @@ public class DrawUserPair
 
             if (individualAnimDisabled || individualSoundsDisabled || individualVFXDisabled || individualIsSticky)
             {
-                currentRightSide -= (_uiSharedService.GetIconSize(individualIcon).X + spacingX);
-
                 ImGui.SameLine(currentRightSide);
                 using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow, individualAnimDisabled || individualSoundsDisabled || individualVFXDisabled))
                     _uiSharedService.IconText(individualIcon);
@@ -734,6 +733,9 @@ public class DrawUserPair
             }
         }
 
+        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: true);
+        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: false);
+
         if (_charaDataManager.SharedWithYouData.TryGetValue(_pair.UserData, out var sharedData))
         {
             currentRightSide -= (_uiSharedService.GetIconSize(FontAwesomeIcon.Running).X + (spacingX / 2f));
@@ -756,23 +758,10 @@ public class DrawUserPair
                 icon = FontAwesomeIcon.Crown;
                 text = "User is owner of this syncshell";
             }
-            else if (_currentGroup.GroupPairUserInfos.TryGetValue(_pair.UserData.UID, out var userinfo))
+            else if (_currentGroup.GroupPairUserInfos.TryGetValue(_pair.UserData.UID, out var userinfo) && userinfo.IsModerator())
             {
-                if (userinfo.IsModerator())
-                {
-                    icon = FontAwesomeIcon.UserShield;
-                    text = "User is moderator in this syncshell";
-                }
-                else if (userinfo.IsPinned())
-                {
-                    icon = FontAwesomeIcon.Thumbtack;
-                    text = "User is pinned in this syncshell";
-                }
-                else if (userinfo.IsGuest())
-                {
-                    icon = FontAwesomeIcon.PersonWalkingLuggage;
-                    text = "User is guest in this syncshell";
-                }
+                icon = FontAwesomeIcon.UserShield;
+                text = "User is moderator in this syncshell";
             }
 
             if (!string.IsNullOrEmpty(text))
