@@ -37,6 +37,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         public required bool UseExperimentalRedraw;
         public bool IncrementalPlayer;
         public Dictionary<string, string>? PlayerSounds;
+        public HashSet<string>? PlayerEffects;
         public HashSet<string>? SongSwaps;
         public HashSet<string>? PlayerFilePaths;
         public AppearanceCheck? Check;
@@ -56,7 +57,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
     }
 
     private static readonly SemaphoreSlim _dataApplicationGate = new(4, 4);
-    private static readonly IImmutableList<string> FileExtensionsToValidate = [".avfx", ".tmb", ".pap"];
+    private static readonly IImmutableList<string> FileExtensionsToValidate = [".avfx", ".tmb", ".pap", ".mdl"];
     private static readonly ConcurrentDictionary<string, byte> _filesThatHaveBeenVerifiedGood = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, byte> _filesThatHaveBeenVerifiedBad = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<PlayerChanges, AddonPlugin> _playerChangesToAddonPlugin = new()
@@ -1382,6 +1383,11 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                         dataApplication.PlayerSounds ??= new(StringComparer.OrdinalIgnoreCase);
                         dataApplication.PlayerSounds[path] = sounds;
                     }
+                    else if (path.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase) && moddedPathsData.TryGetValue(path, out var effect) && Path.IsPathFullyQualified(effect))
+                    {
+                        dataApplication.PlayerEffects ??= new(StringComparer.OrdinalIgnoreCase);
+                        dataApplication.PlayerEffects.Add(effect.Replace('\\', '/'));
+                    }
                 }
             }
 
@@ -1610,7 +1616,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                                         throw new PairDataApplicationException(PairDataExceptionReason.IpcInvocationError, "Could not register the pair's Penumbra appearance.");
                                     }
 
-                                    _music.RegisterPairOnFramework(penumbraCollection, Pair, player, dataApplication.PlayerSounds, dataApplication.SongSwaps);
+                                    _music.RegisterPairOnFramework(penumbraCollection, Pair, player, dataApplication.PlayerSounds, dataApplication.SongSwaps, dataApplication.PlayerEffects);
                                     _registeredPaths = moddedPathsData;
                                     _registeredMetadata = metadata;
                                     _frameworkTimings[objectKind][updateModdedPaths ? PlayerChanges.ModFiles : PlayerChanges.ModManip] = penumbraAssignTempTime + penumbraSetTempTime;
