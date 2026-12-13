@@ -705,8 +705,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         var appliedData = GetCopyOfPairCharacterData(appliedOnly: true);
         await ValidatePairDataApplicationReadiness(dataApplication, appliedData, linkedToken).ConfigureAwait(false);
 
-        dataApplication.FilteredByAdaptiveVisibility = appearanceFilter == AppearanceFilterReason.APV && _performanceConfigurationManager.IsAdaptiveVisibilityEnabled(_dalamudUtil.IsInInstancedContent)
-            && !_performanceConfigurationManager.BypassAdaptiveFiltering(Pair.UserData, Pair.IsDirectlyPaired);
+        dataApplication.FilteredByAdaptiveVisibility = appearanceFilter == AppearanceFilterReason.APV && _pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair);
         dataApplication.FilteredByThreshold = dataApplication.FilteredByAdaptiveVisibility && dataApplication.FilterInsteadOfPausing && IsFilteredByThreshold;
 
         if (_pendingAppearanceCheck == null && !dataApplication.FilterInsteadOfPausing && !dataApplication.IsAppearanceFiltered && !IsAppearanceFiltered && !_keepVanillaAppearance 
@@ -822,9 +821,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, DoAppearanceChecking: true));
         }
-        else if ((dataApplication.FilteredByThreshold && !_performanceConfig.Current.AutoPausePlayersExceedingThresholds) || (dataApplication.FilteredByAdaptiveVisibility
-            && (!_performanceConfigurationManager.IsAdaptiveVisibilityEnabled(_dalamudUtil.IsInInstancedContent)
-            || _performanceConfigurationManager.BypassAdaptiveFiltering(Pair.UserData, Pair.IsDirectlyPaired))))
+        else if ((dataApplication.FilteredByThreshold && !_performanceConfig.Current.AutoPausePlayersExceedingThresholds)
+            || (dataApplication.FilteredByAdaptiveVisibility && !_pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)))
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, ForceApplyMods: false, DoAppearanceChecking: true));
         }

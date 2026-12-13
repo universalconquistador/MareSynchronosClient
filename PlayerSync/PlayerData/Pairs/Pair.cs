@@ -126,6 +126,7 @@ public class Pair
             if (Interlocked.Exchange(ref _bpmPlaybackUntil, long.MaxValue) <= Environment.TickCount64)
             {
                 _mediator.Publish(new RefreshUiMessage());
+                _mediator.Publish(new AdaptiveVisibilityChangedMessage());
             }
         }
         else if (Volatile.Read(ref _bpmPlaybackUntil) == long.MaxValue)
@@ -378,6 +379,7 @@ public class Pair
         if (Interlocked.CompareExchange(ref _bpmPlaybackUntil, 0, until) == until)
         {
             _mediator.Publish(new RefreshUiMessage());
+            _mediator.Publish(new AdaptiveVisibilityChangedMessage());
         }
     }
 

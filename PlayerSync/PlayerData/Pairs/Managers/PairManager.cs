@@ -107,6 +107,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         }
 
         Mediator.Publish(new RefreshUiMessage());
+        Mediator.Publish(new AdaptiveVisibilityChangedMessage());
     }
 
     public List<Pair> DirectPairs => _directPairsInternal.Value;

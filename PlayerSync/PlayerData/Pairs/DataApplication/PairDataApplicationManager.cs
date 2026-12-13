@@ -435,38 +435,23 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         }
     }
 
+    private bool HasTopLoadingPriority(Pair pair) => pair.IsDirectlyPaired || _pairManager.IsDj(pair);
+
     // enqueues a pair and dto, or updates the dto if the data application hasn't run yet for the pair
     private void AddApplyDataToQueue(Pair pair, CharacterDataApplication queuedData)
     {
         lock (_applyDataLock)
         {
-            if (_applyQueuedDataQueue.TryGetValue(pair, out var existingQueuedData) &&
-                existingQueuedData.DataApplicationSequence > queuedData.DataApplicationSequence)
+            if (!_applyQueuedDataQueue.TryGetValue(pair, out var existingQueuedData))
+            {
+                _applyDataQueue.Add(pair);
+            }
+            else if (existingQueuedData.DataApplicationSequence > queuedData.DataApplicationSequence)
             {
                 return;
             }
-            _applyQueuedDataQueue[pair] = queuedData; // save the pair-to-dto mapping and only allow one instance/latest dto
 
-            // as a default action, we put direct pairs in the front of the queue
-            if (_applyDataQueue.Contains(pair))
-            {
-                if (pair.IsDirectlyPaired)
-                {
-                    _applyDataQueue.Remove(pair);
-                    _applyDataQueue.Insert(0, pair);
-                }
-            }
-            else
-            {
-                if (pair.IsDirectlyPaired)
-                {
-                    _applyDataQueue.Insert(0, pair);
-                }
-                else
-                {
-                    _applyDataQueue.Add(pair);
-                }
-            }
+            _applyQueuedDataQueue[pair] = queuedData;
         }
         Mediator.Publish(new EventMessage(new DataApplicationEvent(Guid.Empty, DataApplicationStatus.Queued, pair.PlayerName, pair.UserData,
             nameof(AddApplyDataToQueue), EventSeverity.Informational, $"Queueing data application for {pair.PairUIDName}.")));
@@ -525,9 +510,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 _pendingAppearanceReapplies.Remove(pair);
             }
 
-            if (_runningApplyDataTasks.Count >= _maxConcurrentApplyData)
+            if (_runningApplyDataTasks.Count >= _maxConcurrentApplyData || (_applyDataQueue.Count == 0 && _pendingAppearanceReapplies.Count == 0))
             {
-
                 return applications;
             }
 
@@ -541,6 +525,11 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             {
                 ready = ready.OrderByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).ForceLoad)
                     .ThenByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).Filter).ThenBy(GetAdaptivePriority);
+            }
+            else
+            {
+                // DJ status can change while queued. Keep newest updates first for direct pairs and DJs, and FIFO for everyone else
+                ready = ready.OrderByDescending(pair => HasTopLoadingPriority(pair) ? _applyQueuedDataQueue.GetValueOrDefault(pair)?.DataApplicationSequence ?? 0 : -1);
             }
 
             foreach (var pair in ready.ToArray())

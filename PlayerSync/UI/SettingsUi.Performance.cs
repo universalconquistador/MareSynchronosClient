@@ -63,7 +63,7 @@ public partial class SettingsUi
         //ImGuiHelpers.ScaledDummy(5f);
         ImGuiHelpers.ScaledDummy(2);
         _uiShared.HeaderText("Appearance Filtering");
-        UiSharedService.TextWrapped("Automatically filter pair mod data to save system resources. Direct pairs take priority, then Friend list, then party and alliance members, then nearby players. " +
+        UiSharedService.TextWrapped("Automatically filter pair mods to save system resources. Direct pairs and active DJs load first, followed by friends, party and alliance members, then nearby players. " +
             "Filtered pairs will appear \"greyed out\" in the UI lists, but they will keep syncing other addons.");
 
         bool enabled = config.EnableAdaptivePairVisibility;
@@ -101,7 +101,7 @@ public partial class SettingsUi
         using (ImRaii.Disabled(!enabled))
         {
             _uiShared.HeaderText("Pair Limits");
-            UiSharedService.TextWrapped("Direct pairs and visibility overrides count toward the limit. Visibility overrides can exceed it. " +
+            UiSharedService.TextWrapped("Direct pairs, active DJs and visibility overrides count toward the limit. Active DJs and visibility overrides are exempt from APV and can exceed the limit. " +
                 "Direct pairs can exceed it when direct pair filtering is off. Set the limit to 0 for unlimited pairs.");
             int frequency = config.PairVisibilityUpdateFrequencySeconds;
             ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);

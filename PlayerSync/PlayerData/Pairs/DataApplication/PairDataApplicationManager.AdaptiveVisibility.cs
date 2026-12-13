@@ -1,5 +1,6 @@
 using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Extensions;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.VramTools;
 using Microsoft.Extensions.Logging;
@@ -32,6 +33,8 @@ public sealed partial class PairDataApplicationManager
         Interlocked.Exchange(ref _lastAdaptiveScan, 0);
     }
 
+    public bool CanApplyAdaptiveFiltering(Pair pair) => IsAdaptiveVisibilityEnabled && !BypassAdaptiveFiltering(pair);
+
     private void ResetAdaptiveVisibility()
     {
         lock (_applyDataLock)
@@ -47,13 +50,13 @@ public sealed partial class PairDataApplicationManager
         _playerPerformanceService.ClearAdaptiveFileSizes();
     }
 
-    private bool BypassAdaptiveFiltering(Pair pair) => _performanceConfigurationManager.BypassAdaptiveFiltering(pair.UserData, pair.IsDirectlyPaired);
+    private bool BypassAdaptiveFiltering(Pair pair) => _pairManager.IsDj(pair) || _performanceConfigurationManager.BypassAdaptiveFiltering(pair.UserData, pair.IsDirectlyPaired);
 
     private (int Priority, float Distance) GetAdaptivePriority(Pair pair)
     {
         var (priority, distance) = _nearbyPairs.GetValueOrDefault(pair, (2, float.PositiveInfinity));
 
-        return (pair.IsDirectlyPaired ? -2 : BypassAdaptiveFiltering(pair) ? -1 : priority, distance);
+        return (HasTopLoadingPriority(pair) ? -2 : _performanceConfigurationManager.HasOverride(PairOverrideList.PairVisibility, pair.UserData) ? -1 : priority, distance);
     }
 
     // we need to subtract exempt pairs so we have a proper cap to how many pairs we can load
@@ -170,7 +173,7 @@ public sealed partial class PairDataApplicationManager
 
     private async Task<bool> FilterAdaptiveAppearanceAsync(Pair pair, CharacterData? incoming, bool force, bool filter, CancellationToken cancellationToken)
     {
-        if (!IsAdaptiveVisibilityEnabled || BypassAdaptiveFiltering(pair))
+        if (!CanApplyAdaptiveFiltering(pair))
         {
             return false;
         }
@@ -209,7 +212,10 @@ public sealed partial class PairDataApplicationManager
                 var applied = !force && pair.HasAppliedUnfilteredAppearance ? cached : null;
                 var (total, additional) = await _playerPerformanceService.GetAdaptiveAppearanceBytesAsync(data, applied, cancellationToken).ConfigureAwait(false);
                 Interlocked.Exchange(ref pair.AdaptiveAppearanceBytes, total ?? -1);
-                CheckAdaptiveMemory(pair, additional);
+                if (CanApplyAdaptiveFiltering(pair))
+                {
+                    CheckAdaptiveMemory(pair, additional);
+                }
             }
             catch (PairDataApplicationException ex) when (ex.Reason == PairDataExceptionReason.AdaptiveVisibilityLimit)
             {
@@ -226,7 +232,7 @@ public sealed partial class PairDataApplicationManager
     {
         lock (_applyDataLock)
         {
-            if (IsAdaptiveVisibilityEnabled && _isConnected && !_isZoning && pair.IsOnline && pair.IsVisible && pair.HasAppliedUnfilteredAppearance && !BypassAdaptiveFiltering(pair))
+            if (_isConnected && !_isZoning && pair.IsOnline && pair.IsVisible && pair.HasAppliedUnfilteredAppearance && CanApplyAdaptiveFiltering(pair))
             {
                 _loadedPairs.TryAdd(pair, 0);
             }
