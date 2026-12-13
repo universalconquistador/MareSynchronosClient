@@ -196,12 +196,13 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddSingleton((s) => new PlayerIdleStatusService(s.GetRequiredService<ILogger<PlayerIdleStatusService>>(), s.GetRequiredService<MareMediator>(), s.GetRequiredService<DalamudUtilService>(),
                 s.GetRequiredService<MareConfigService>()));
             collection.AddSingleton((s) => new PairContextMenuHandler(s.GetRequiredService<ILogger<PairContextMenuHandler>>(), s.GetRequiredService<MareMediator>(), contextMenu, s.GetRequiredService<MareConfigService>(),
-                s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<PairManager>(), s.GetRequiredService<ApiController>(), s.GetRequiredService<ServerConfigurationManager>(), 
+                s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<PairManager>(), s.GetRequiredService<ApiController>(),
                 s.GetRequiredService<PairInviteManager>(), s.GetRequiredService<PerformanceConfigurationManager>(), s.GetRequiredService<IpcManager>()));
             collection.AddSingleton((s) => new DtrEntry(s.GetRequiredService<ILogger<DtrEntry>>(), dtrBar, s.GetRequiredService<MareConfigService>(),
                 s.GetRequiredService<MareMediator>(), s.GetRequiredService<PairManager>(), s.GetRequiredService<IBroadcastManager>(), s.GetRequiredService<ApiController>()));
-            collection.AddSingleton(s => new ExperimentalMusic(s.GetRequiredService<ILogger<ExperimentalMusic>>(), framework, objectTable, gameInteropProvider, sigScanner,
-                s.GetRequiredService<IpcCallerPenumbra>(), s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<MareConfigService>(), s.GetRequiredService<MareMediator>()));
+            collection.AddSingleton(s => new ExperimentalMusic(s.GetRequiredService<IpcCallerPenumbra>(), s.GetRequiredService<ILogger<ExperimentalMusic>>(), framework, s.GetRequiredService<DalamudUtilService>(),
+                gameInteropProvider, clientState, s.GetRequiredService<MareConfigService>(), new Lazy<PairManager>(s.GetRequiredService<PairManager>),
+                s.GetRequiredService<IpcCallerGlamourer>(), s.GetRequiredService<MareMediator>()));
             collection.AddSingleton((s) => new IpcCallerPenumbra(s.GetRequiredService<ILogger<IpcCallerPenumbra>>(), pluginInterface,
                 s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<MareMediator>()));
             collection.AddSingleton((s) => new IpcCallerGlamourer(s.GetRequiredService<ILogger<IpcCallerGlamourer>>(), pluginInterface,
@@ -309,7 +310,6 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddHostedService(p => p.GetRequiredService<NamePlateManagerService>());
             collection.AddHostedService(p => p.GetRequiredService<FileCacheManager>());
             collection.AddHostedService(p => p.GetRequiredService<ConfigurationMigrator>());
-            collection.AddHostedService(p => p.GetRequiredService<ExperimentalMusic>());
             collection.AddHostedService(p => p.GetRequiredService<DalamudUtilService>());
             collection.AddHostedService(p => p.GetRequiredService<PerformanceCollectorService>());
             collection.AddHostedService(p => p.GetRequiredService<DtrEntry>());
@@ -325,6 +325,7 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddHostedService<StageSavedNotificationService>();
             //collection.AddHostedService(p => p.GetRequiredService<PlayerIdleStatusService>());
             collection.AddHostedService<SkeletonMappingFix>();
+            collection.AddHostedService(p => p.GetRequiredService<ExperimentalMusic>());
         })
         .Build();
 

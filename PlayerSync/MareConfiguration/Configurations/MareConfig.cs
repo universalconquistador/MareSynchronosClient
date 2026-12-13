@@ -1,4 +1,4 @@
-﻿using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.UI;
 using Microsoft.Extensions.Logging;
 using MareSynchronos.PlayerData.Handlers;
@@ -14,6 +14,7 @@ public class MareConfig : IMareConfiguration
     public bool DisableOptionalPluginWarnings { get; set; } = false;
     public bool UseExperimentalRedrawHandler { get; set; } = true;
     public bool UseExperimentalAudio { get; set; } = true;
+    public bool AutoPlaySongOnTrackSelection { get; set; } = false;
     public bool ShowPairingRequestNotification { get; set; } = true;
     public bool ShowAvailableBroadcastsNotification { get; set; } = true;
     public bool EnableDtrEntry { get; set; } = false;

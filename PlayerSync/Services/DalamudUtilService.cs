@@ -598,6 +598,12 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return ((BattleChara*)ptr)->Character.ContentId.ToString().GetHash256();
     }
 
+    public static unsafe bool IsLocalPlayerAddress(nint address)
+    {
+        // Compare addresses directly because the AVFX hook can run outside the framework thread
+        return address != 0 && address == (nint)Control.GetLocalPlayer();
+    }
+
     public IntPtr GetPlayerPtr()
     {
         EnsureIsOnFramework();

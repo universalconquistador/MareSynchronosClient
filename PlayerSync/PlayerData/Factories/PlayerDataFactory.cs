@@ -26,7 +26,6 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
     private readonly FileCacheManager _fileCacheManager;
     private readonly IpcManager _ipcManager;
     private readonly MareConfigService _configService;
-    private readonly ExperimentalMusic _music;
     private readonly ILogger<PlayerDataFactory> _logger;
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly XivDataAnalyzer _modelAnalyzer;
@@ -38,13 +37,12 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
     public PlayerDataFactory(ILogger<PlayerDataFactory> logger, DalamudUtilService dalamudUtil, IpcManager ipcManager,
         TransientResourceManager transientResourceManager, FileCacheManager fileReplacementFactory,
         PerformanceCollectorService performanceCollector, XivDataAnalyzer modelAnalyzer, MareMediator mareMediator,
-        MareConfigService configService, ExperimentalMusic music) : base(logger, mareMediator)
+        MareConfigService configService) : base(logger, mareMediator)
     {
         _logger = logger;
         _dalamudUtil = dalamudUtil;
         _ipcManager = ipcManager;
         _configService = configService;
-        _music = music;
         _transientResourceManager = transientResourceManager;
         _fileCacheManager = fileReplacementFactory;
         _performanceCollector = performanceCollector;
@@ -245,7 +243,6 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
             var bindings = penumbra.GetCharacterDataOnFramework(actor.ObjectIndex);
             if (characterFunc == null && objectKind == ObjectKind.Player && bindings != null && _configService.Current.UseExperimentalRedrawHandler)
             {
-                _music.CaptureSongOnFramework(actor.ObjectIndex, actor.Address, bindings);
                 PairMetadataRedraw.CaptureMissingEquipmentMaterials(penumbra, _logger, actor.ObjectIndex, actor.Address, bindings);
             }
 

@@ -1,7 +1,5 @@
-using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.Interop;
-using MareSynchronos.Interop.Ipc;
 using MareSynchronos.PlayerData.Handlers;
 using Microsoft.Extensions.Logging;
 
@@ -13,16 +11,13 @@ public sealed partial class PairDataApplicationHandler
     {
         public int RedrawCount;
         public bool EquipmentApplied;
-        public string? SelectedSong;
-        public string? PreviousSong;
-        public Task<bool>? SongStarted;
     }
     private AppearanceCheck? _pendingAppearanceCheck;
     private Dictionary<string, string> _registeredPaths = [];
     private string _registeredMetadata = string.Empty;
     private bool _registrationUncommitted;
 
-    private AppearanceCheck? PrepareAppearanceCheck(DataApplication application, CharacterData? appliedData, Dictionary<string, string> paths, string metadata, Guid collection)
+    private AppearanceCheck? PrepareAppearanceCheck(DataApplication application, Dictionary<string, string> paths, string metadata, Guid collection)
     {
         if (!application.IncrementalPlayer || application.IsAppearanceFiltered || _charaHandler is not { } handler
             || !application.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var changes) || changes.Contains(PlayerChanges.ForcedRedraw))
@@ -36,6 +31,7 @@ public sealed partial class PairDataApplicationHandler
             return pending;
         }
 
+        HashSet<string>? songSwaps = null;
         var changedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (changes.Contains(PlayerChanges.ModFiles))
         {
@@ -60,31 +56,19 @@ public sealed partial class PairDataApplicationHandler
                 changedPaths.IntersectWith(application.PlayerFilePaths);
             }
 
-            if (_music.IsEnabled && pending == null && !changes.Contains(PlayerChanges.ModManip)
-                && changedPaths.Contains(ExperimentalMusic.Song) && paths.TryGetValue(ExperimentalMusic.Song, out var song)
-                && paths.TryGetValue(ExperimentalMusic.Cue, out var cue) && _registeredPaths.TryGetValue(ExperimentalMusic.Cue, out var previousCue)
-                && string.Equals(cue, previousCue, StringComparison.OrdinalIgnoreCase))
+            if (application.PlayerSounds != null)
             {
-                var previousSong = _registeredPaths.GetValueOrDefault(ExperimentalMusic.Song);
-                if (changedPaths.Count == 1)
-                {
-                    return new(handler, collection, [], null) { SelectedSong = song, PreviousSong = previousSong };
-                }
-
-                // A DJ track can replace several game paths. All of them must switch recordings together
-                if (appliedData != null && changedPaths.All(path => path.EndsWith(".scd", StringComparison.OrdinalIgnoreCase) && _registeredPaths.ContainsKey(path) && paths.ContainsKey(path))
-                    && GetSharedSoundHash(appliedData, changedPaths) is { } oldHash && GetSharedSoundHash(application.CharacterData, changedPaths) is { } newHash
-                    && !string.Equals(oldHash, newHash, StringComparison.OrdinalIgnoreCase))
-                {
-                    Logger.LogTrace("[MUSIC] Receiver grouped {pathCount} SCD paths into one song change app: {app} old: {oldHash} new: {newHash}",
-                        changedPaths.Count, application.ApplicationBase, oldHash, newHash);
-
-                    return new(handler, collection, [], null) { SelectedSong = song, PreviousSong = previousSong };
-                }
+                songSwaps = _music.ExcludeSongSwapsFromRedraw(collection, changedPaths, application.PlayerSounds);
             }
 
             if (changedPaths.Any(path => !PairMetadataRedraw.IsAppearanceResource(path)))
             {
+                if (Logger.IsEnabled(LogLevel.Trace)) // Collect the remaining redraw paths only for the trace
+                {
+                    var redrawPaths = changedPaths.Where(path => !PairMetadataRedraw.IsAppearanceResource(path));
+                    Logger.LogTrace("[REDRAW] Fallback app: {app} paths: {paths}", application.ApplicationBase, string.Join(", ", redrawPaths));
+                }
+
                 changes.Add(PlayerChanges.ForcedRedraw);
 
                 return null;
@@ -104,6 +88,7 @@ public sealed partial class PairDataApplicationHandler
             }
         }
 
+        application.SongSwaps = songSwaps;
         if (pending != null)
         {
             changedPaths.UnionWith(pending.Paths);
@@ -112,33 +97,7 @@ public sealed partial class PairDataApplicationHandler
         return changedPaths.Count > 0 || delta is { IsEquivalent: false } ? new(handler, collection, changedPaths, delta) : null;
     }
 
-    private static string? GetSharedSoundHash(CharacterData data, HashSet<string> changedPaths)
-    {
-        string? hash = null;
-        var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in data.FileReplacements.Values.SelectMany(files => files))
-        {
-            foreach (var path in file.GamePaths)
-            {
-                if (!changedPaths.Contains(path))
-                {
-                    continue;
-                }
-
-                if (!string.IsNullOrWhiteSpace(file.FileSwapPath) || string.IsNullOrWhiteSpace(file.Hash) || (hash != null && !string.Equals(hash, file.Hash, StringComparison.OrdinalIgnoreCase)))
-                {
-                    return null;
-                }
-
-                hash = file.Hash;
-                matched.Add(path);
-            }
-        }
-
-        return matched.Count == changedPaths.Count ? hash : null;
-    }
-
-    private enum AppearanceVerification { CheckingBindings, CheckingMusic, Complete, Superseded, WaitingForDraw, Reapplied, MappingRepaired, Redrawn, BindingsUnavailable }
+    private enum AppearanceVerification { CheckingBindings, Complete, Superseded, WaitingForDraw, Reapplied, MappingRepaired, Redrawn, BindingsUnavailable }
 
     private async Task VerifyAppearanceUpdateAsync(DataApplication application, AppearanceCheck check, CancellationToken token)
     {
@@ -152,7 +111,7 @@ public sealed partial class PairDataApplicationHandler
             {
                 token.ThrowIfCancellationRequested();
                 // File paths can be carried into a newer update. Finish registered metadata before comparing the next delta
-                if (check.SelectedSong == null && check.Metadata is not { IsEquivalent: false } && _pairDataApplicationManager.HasNewerFullUpdate(Pair, application.Sequence))
+                if (check.Metadata is not { IsEquivalent: false } && _pairDataApplicationManager.HasNewerFullUpdate(Pair, application.Sequence))
                 {
                     return AppearanceVerification.Superseded;
                 }
@@ -209,7 +168,6 @@ public sealed partial class PairDataApplicationHandler
                 case AppearanceVerification.BindingsUnavailable:
                     retriedBindings = true;
                     continue;
-                case AppearanceVerification.CheckingMusic:
                 case AppearanceVerification.CheckingBindings:
                 case AppearanceVerification.Reapplied:
                     continue;
@@ -244,23 +202,6 @@ public sealed partial class PairDataApplicationHandler
         var impact = meta?.GetEquipmentImpactOnFramework(address) ?? PairMetadataRedraw.EquipmentImpact.None;
         bool worn = impact != PairMetadataRedraw.EquipmentImpact.None;
         bool fallback = !alreadyRedrawn && impact == PairMetadataRedraw.EquipmentImpact.Redraw;
-        if (!alreadyRedrawn && check.SelectedSong != null)
-        {
-            check.SongStarted ??= _music.TryReplaceSong(index, address, check.PreviousSong, check.SelectedSong, check.Collection, app);
-            if (!check.SongStarted.IsCompleted)
-            {
-                return AppearanceVerification.CheckingMusic;
-            }
-
-            if (check.SongStarted.IsCompletedSuccessfully && check.SongStarted.Result)
-            {
-                return AppearanceVerification.Complete;
-            }
-
-            Logger.LogTrace("[MUSIC] Receiver using normal redraw app: {app} actor: {actor:X}", app, address);
-            fallback = true;
-        }
-
         bool? visibility = worn && meta is { CanVerifyVisibility: true } ? meta.IsVisibilityCurrentOnFramework(address, Logger, app) : null;
         bool checkAll = worn && meta is { IsVisibilityOnly: false };
         if (!fallback && !alreadyRedrawn && !check.EquipmentApplied && (staleAttributes || check.Paths.Count > 0 || checkAll || (worn && visibility != true)))

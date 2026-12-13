@@ -34,6 +34,7 @@ public class DrawUserPair
     protected Pair _pair;
     private readonly string _id;
     private readonly SelectTagForPairUi _selectTagForPairUi;
+    private readonly PairManager _pairManager;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly UiSharedService _uiSharedService;
     private readonly PlayerPerformanceConfigService _performanceConfigService;
@@ -51,7 +52,7 @@ public class DrawUserPair
         GroupFullInfoDto? currentGroup,
         ApiController apiController, IdDisplayHandler uIDDisplayHandler,
         MareMediator mareMediator, SelectTagForPairUi selectTagForPairUi,
-        ServerConfigurationManager serverConfigurationManager,
+        PairManager pairManager, ServerConfigurationManager serverConfigurationManager,
         UiSharedService uiSharedService, PlayerPerformanceConfigService performanceConfigService,
         PerformanceConfigurationManager performanceConfigurationManager, MareConfigService mareConfigService, StageConfigService stageConfigService, CharaDataManager charaDataManager, IpcManager ipcManager)
     {
@@ -63,6 +64,7 @@ public class DrawUserPair
         _displayHandler = uIDDisplayHandler;
         _mediator = mareMediator;
         _selectTagForPairUi = selectTagForPairUi;
+        _pairManager = pairManager;
         _serverConfigurationManager = serverConfigurationManager;
         _uiSharedService = uiSharedService;
         _performanceConfigService = performanceConfigService;
@@ -169,6 +171,14 @@ public class DrawUserPair
             }
             UiSharedService.AttachToolTip("Loads this pair's appearance and adds the applicable filter overrides");
         }
+
+        if (_uiSharedService.IconTextButton(FontAwesomeIcon.Music, _pairManager.ActiveDj == _pair ? "Clear active DJ" : "Set as active DJ", _menuWidth, true))
+        {
+            _pairManager.ToggleActiveDj(_pair);
+            ImGui.CloseCurrentPopup();
+        }
+
+        UiSharedService.AttachToolTip("Use experimental audio for this pair's modded AVFX sounds. Selecting another DJ replaces the current selection.");
         DrawAddToOverridesMenu();
         ImGui.Separator();
 
@@ -528,7 +538,7 @@ public class DrawUserPair
 
     private void DrawName(float leftSide, float rightSide)
     {
-        _displayHandler.DrawPairText(_id, _pair, leftSide, () => rightSide - leftSide);
+        _displayHandler.DrawPairText(_id, _pair, leftSide, () => rightSide - leftSide, _pairManager.IsDj(_pair));
     }
 
     private void DrawPairedClientMenu()

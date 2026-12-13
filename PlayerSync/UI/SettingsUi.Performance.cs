@@ -30,13 +30,15 @@ public partial class SettingsUi
             new(PerformanceTabs.AdaptiveVisibility, "Adaptive Pair Visibility", DrawAdaptivePairVisibility),
             new(PerformanceTabs.Texture, "Auto Texture Compression", DrawPerformanceTextureCompression),
             new(PerformanceTabs.Threshold, "Auto Threshold Pausing", DrawPerformanceThresholdPausing),
+            new(PerformanceTabs.Height, "Auto Height Pausing", DrawAutoHeightPausing),
         ];
 
     private enum PerformanceTabs
     {
         AdaptiveVisibility,
         Texture,
-        Threshold
+        Threshold,
+        Height
     }
 
     private void DrawPerformanceSettings()
@@ -552,6 +554,209 @@ public partial class SettingsUi
             }
         }
 
+        ImGui.Dummy(new Vector2(10));
+    }
+
+    private void DrawAutoHeightPausing()
+    {
+        var maxHeightManual = _playerPerformanceConfigService.Current.MaxHeightManual;
+        var maxHeightActual = _playerPerformanceConfigService.Current.MaxHeightAbsolute;
+        var maxHeightMultiplier = _playerPerformanceConfigService.Current.MaxHeightMultiplier;
+        var shouldPauseHeight = _playerPerformanceConfigService.Current.AutoPausePlayersExceedingHeightThresholds;
+        var shouldNotifyOnHeight = _playerPerformanceConfigService.Current.WarnOnAutoHeightExceedingThreshold;
+        var noAutoPausePairs = _playerPerformanceConfigService.Current.NoAutoPauseDirectPairs;
+        var notifyOnPausedHeightThreshold = _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold;
+
+        _uiShared.BigText("Auto Height Pausing");
+
+        UiSharedService.TextWrapped("Configure auto pausing for players based on their scaled height.");
+        ImGui.Dummy(new Vector2(10));
+
+        if (ImGui.Checkbox("Warn on loading player who exceed your height thresholds", ref shouldNotifyOnHeight))
+        {
+            _playerPerformanceConfigService.Current.WarnOnAutoHeightExceedingThreshold = shouldNotifyOnHeight;
+            _playerPerformanceConfigService.Save();
+        }
+
+        if (ImGui.Checkbox("Auto pause players exceeding thresholds", ref shouldPauseHeight))
+        {
+            _playerPerformanceConfigService.Current.AutoPausePlayersExceedingHeightThresholds = shouldPauseHeight;
+            _playerPerformanceConfigService.Save();
+            if (shouldPauseHeight)
+            {
+                Mediator.Publish(new ChangeFilterMessage());
+            }
+            else
+            {
+                Mediator.Publish(new UnpauseByReasonMessage(PauseReason.ThresholdHeight));
+            }
+        }
+        UiSharedService.ColorTextWrapped("Toggle this feature off/on again after changing values to refresh pairs immediately.", ImGuiColors.DalamudRed);
+
+        if (ImGui.Checkbox("Don't auto pause direct pairs exceeding thresholds", ref noAutoPausePairs))
+        {
+            _playerPerformanceConfigService.Current.NoAutoPauseDirectPairs = noAutoPausePairs;
+            _playerPerformanceConfigService.Save();
+            if (!noAutoPausePairs && shouldPauseHeight)
+            {
+                Mediator.Publish(new ChangeFilterMessage());
+            }
+        }
+
+        if (ImGui.Checkbox("Warn when automatically pausing a pair##height", ref notifyOnPausedHeightThreshold))
+        {
+            _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold = notifyOnPausedHeightThreshold;
+            _playerPerformanceConfigService.Save();
+        }
+        _uiShared.DrawHelpText("PlayerSync will print a warning in chat when a player is paused for exceeding a threshold.");
+
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        _uiShared.DrawCombo("Auto Pause Duration##autoPauseHeight", [
+                PauseDuration.ThirtyMinutes,
+                PauseDuration.FourHours,
+                PauseDuration.EightHours,
+                PauseDuration.Indefinitely
+            ],
+            (s) => s switch
+            {
+                PauseDuration.ThirtyMinutes => "Pause for 30 minutes",
+                PauseDuration.FourHours => "Pause for 4 hours",
+                PauseDuration.EightHours => "Pause for 8 hours",
+                PauseDuration.Indefinitely => "Indefinitely",
+                _ => throw new NotSupportedException()
+            }, (s) =>
+            {
+                _playerPerformanceConfigService.Current.PauseDurationAutoPauseExceedingHeightThresholds = s;
+                _playerPerformanceConfigService.Save();
+            }, PauseDuration.Indefinitely);
+        _uiShared.DrawHelpText("Pairs paused indefinitely require a manual unpause unless unpaused via a Syncshell resume.");
+
+        ImGui.Dummy(new Vector2(4));
+        UiSharedService.ColorTextWrapped("Values are scaled by race and M/F vanilla defaults.", ImGuiColors.DalamudYellow);
+        UiSharedService.ColorTextWrapped("Set slider to 100% to pause anyone not vanilla height.", ImGuiColors.DalamudYellow);
+
+        using (ImRaii.Disabled(maxHeightManual))
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted("Pause players above ");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(130f * ImGuiHelpers.GlobalScale);
+            if (ImGui.SliderFloat("##max", ref maxHeightMultiplier, 100.0f, 500.0f, "%.0f%%"))
+            {
+                _playerPerformanceConfigService.Current.MaxHeightMultiplier = maxHeightMultiplier;
+                _playerPerformanceConfigService.Save();
+            }
+            ImGui.SameLine();
+            ImGui.TextUnformatted("their normal max height.");
+        }
+
+        if (ImGui.Checkbox("Manually set max height threshold applied to all players", ref maxHeightManual))
+        {
+            _playerPerformanceConfigService.Current.MaxHeightManual = maxHeightManual;
+            _playerPerformanceConfigService.Save();
+        }
+        _uiShared.DrawHelpText("This will effectivley pause all players beyond a specified height.");
+
+        using (ImRaii.Disabled(!maxHeightManual))
+        {
+            using var ident = ImRaii.PushIndent(2);
+            bool changedImperial = false;
+            bool changedMetric = false;
+            int _maxHeightCm = _playerPerformanceConfigService.Current.MaxHeightAbsolute;
+            CmToFeetInches(_maxHeightCm, out var _maxHeightFeet, out var _maxHeightInches);
+
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted("Max height:");
+            ImGui.SameLine();
+
+            // Feet
+            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
+            changedImperial |= ImGui.InputInt("##maxFeet", ref _maxHeightFeet);
+            ImGui.SameLine();
+            ImGui.TextUnformatted("feet");
+
+            ImGui.SameLine();
+
+            // Inches
+            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
+            changedImperial |= ImGui.InputInt("##maxInches", ref _maxHeightInches);
+            ImGui.SameLine();
+            ImGui.TextUnformatted("inches or");
+
+            ImGui.SameLine();
+
+            // Centimeters
+            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
+            changedMetric |= ImGui.InputInt("##maxCm", ref _maxHeightCm);
+            ImGui.SameLine();
+            ImGui.TextUnformatted("cm");
+
+            if (changedImperial)
+            {
+                if (_maxHeightFeet < 0) _maxHeightFeet = 0;
+                if (_maxHeightInches < 0) _maxHeightInches = 0;
+
+                int totalInches = _maxHeightFeet * 12 + _maxHeightInches;
+                if (totalInches < 0) totalInches = 0;
+
+                _maxHeightFeet = totalInches / 12;
+                _maxHeightInches = totalInches % 12;
+                _maxHeightCm = FeetInchesToCm(_maxHeightFeet, _maxHeightInches);
+
+                _playerPerformanceConfigService.Current.MaxHeightAbsolute = _maxHeightCm;
+                _playerPerformanceConfigService.Save();
+            }
+            else if (changedMetric)
+            {
+                if (_maxHeightCm < 0) _maxHeightCm = 0;
+
+                _playerPerformanceConfigService.Current.MaxHeightAbsolute = _maxHeightCm;
+                _playerPerformanceConfigService.Save();
+            }
+        }
+
+        //UiSharedService.ColorTextWrapped("Paused pairs must be manually unpaused.", ImGuiColors.DalamudYellow);
+        ImGui.Dummy(new Vector2(10));
+
+        _uiShared.BigText("Whitelisted UIDs");
+        UiSharedService.TextWrapped("The entries in the list below will be ignored for all warnings and auto HEIGHT pause operations.");
+        ImGui.Dummy(new Vector2(10));
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        ImGui.InputText("##ignoreheightuid", ref _uidToAddForHeightIgnore, 20);
+        ImGui.SameLine();
+        var uidToAdd = _uidToAddForHeightIgnore.Trim();
+        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
+        {
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to Whitelist"))
+            {
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoHeightPausing, new(uidToAdd), add: true);
+                _uidToAddForHeightIgnore = string.Empty;
+            }
+        }
+        var playerHeightList = _performanceConfigurationManager.GetOverrides(PairOverrideList.AutoHeightPausing);
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        using (var lb = ImRaii.ListBox("UID Whitelist"))
+        {
+            if (lb)
+            {
+                for (int i = 0; i < playerHeightList.Count; i++)
+                {
+                    bool shouldBeSelected = string.Equals(_selectedHeightEntry, playerHeightList[i], StringComparison.Ordinal);
+                    if (ImGui.Selectable(playerHeightList[i] + "##" + i, shouldBeSelected))
+                    {
+                        _selectedHeightEntry = playerHeightList[i];
+                    }
+                }
+            }
+        }
+        using (ImRaii.Disabled(_selectedHeightEntry == null || !playerHeightList.Contains(_selectedHeightEntry, StringComparer.Ordinal)))
+        {
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete Selected UID") && _selectedHeightEntry != null)
+            {
+                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoHeightPausing, new(_selectedHeightEntry), add: false);
+                _selectedHeightEntry = null;
+            }
+        }
         ImGui.Dummy(new Vector2(10));
     }
 }

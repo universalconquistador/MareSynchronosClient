@@ -361,6 +361,8 @@ public class TopTabMenu : IMediatorSubscriber
         string warningText = "You must go to Pairing Settings first in the Settings to enable this feature.";
         UiSharedService.AttachToolTip(warningAccepted ? zoneSyncText : warningText);
 
+        _uiSharedService.DrawClearSyncDjButton(_pairManager, availableXWidth);
+
         if (showBroadcastingSyncshells)
         {
             string? broadcastGroupId = _broadcastManager.BroadcastingGroupId;

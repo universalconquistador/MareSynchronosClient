@@ -686,6 +686,21 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         DrawHelpText("The storage is automatically governed by PlayerSync. It will clear itself automatically once it reaches the set capacity by removing the oldest unused files. You typically do not need to clear it yourself.");
     }
 
+    public void DrawClearSyncDjButton(PairManager pairManager, float? width = null)
+    {
+        var dj = pairManager.ActiveDj;
+        var name = dj?.PlayerName;
+        var label = dj == null ? "Clear Sync DJ" : $"Clear Sync DJ ({(string.IsNullOrWhiteSpace(name) ? dj.UserData.UID : name)})";
+
+        using (ImRaii.Disabled(dj == null))
+        {
+            if (IconTextButton(FontAwesomeIcon.Music, label, width) && dj != null && pairManager.ActiveDj == dj)
+            {
+                pairManager.ToggleActiveDj(dj);
+            }
+        }
+    }
+
     public string? DrawPausedPairFilters(string id, ref string filter)
     {
         const string filterLabel = "Filter";

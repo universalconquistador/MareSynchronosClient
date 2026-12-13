@@ -84,7 +84,7 @@ public class DrawEntityFactory
     public DrawUserPair CreateDrawPair(string id, Pair user, List<GroupFullInfoDto> groups, GroupFullInfoDto? currentGroup)
     {
         return new DrawUserPair(id + user.UserData.UID, user, groups, currentGroup, _apiController, _uidDisplayHandler,
-            _mediator, _selectTagForPairUi, _serverConfigurationManager, _uiSharedService, _playerPerformanceConfigService,
+            _mediator, _selectTagForPairUi, _pairManager, _serverConfigurationManager, _uiSharedService, _playerPerformanceConfigService,
             _performanceConfigurationManager, _configService, _stageConfigService, _charaDataManager, _ipcManager);
     }
 

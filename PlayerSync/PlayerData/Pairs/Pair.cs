@@ -26,6 +26,7 @@ public class Pair
 
     private OnlineUserIdentDto? _onlineUserIdentDto = null;
     private bool? _hasProfile = null;
+    private long _bpmPlaybackUntil;
 
     public Pair(ILogger<Pair> logger, UserFullPairDto userPair, PairHandlerFactory cachedPlayerFactory, PairDataApplicationHandlerFactory pairDataApplicationHandlerFactory,
         MareMediator mediator, ServerConfigurationManager serverConfigurationManager, MareConfigService mareConfigService)
@@ -46,6 +47,7 @@ public class Pair
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
     public bool IsOneSidedPair => IndividualPairStatus == IndividualPairStatus.OneSided;
     public bool IsOnline { get; set; } = false;
+    public bool HasRecentBpmPlayback => Volatile.Read(ref _bpmPlaybackUntil) > Environment.TickCount64;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
     public bool IsPaired => IndividualPairStatus == IndividualPairStatus.Bidirectional || UserPair.Groups.Any();
     public bool IsZoneSyncOnlyPair => IndividualPairStatus != IndividualPairStatus.Bidirectional && UserPair.Groups.All(g => g.StartsWith(Constants.GroupZoneSyncPrefix));
@@ -115,6 +117,21 @@ public class Pair
     public override string ToString()
     {
         return UserData.AliasOrUID + ":" + PlayerName + ":" + (IsVisible ? "HasChar" : "NoChar");
+    }
+
+    public void SetBpmPlaying(bool playing)
+    {
+        if (playing)
+        {
+            if (Interlocked.Exchange(ref _bpmPlaybackUntil, long.MaxValue) <= Environment.TickCount64)
+            {
+                _mediator.Publish(new RefreshUiMessage());
+            }
+        }
+        else if (Volatile.Read(ref _bpmPlaybackUntil) == long.MaxValue)
+        {
+            _ = ExpireBpmPlaybackAsync();
+        }
     }
 
     public void UpdateVisibility(bool visible)
@@ -348,6 +365,20 @@ public class Pair
     internal void SetIsUploading()
     {
         DataHandler?.SetUploading();
+    }
+
+    private async Task ExpireBpmPlaybackAsync()
+    {
+        const int waitPeriodMs = 5000;
+        long until = Environment.TickCount64 + waitPeriodMs;
+        Volatile.Write(ref _bpmPlaybackUntil, until);
+        await Task.Delay(waitPeriodMs).ConfigureAwait(false);
+
+        // A new song may have started during the wait period
+        if (Interlocked.CompareExchange(ref _bpmPlaybackUntil, 0, until) == until)
+        {
+            _mediator.Publish(new RefreshUiMessage());
+        }
     }
 
     private void CreateCachedPlayer()

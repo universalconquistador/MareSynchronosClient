@@ -38,6 +38,8 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
     private readonly ConcurrentDictionary<string, byte> _initializingPairs = new(StringComparer.Ordinal);
     private bool _isConnected = false;
     private bool _isZoning = false;
+    private readonly Lock _activeDjLock = new();
+    private volatile Pair? _activeDj;
 
     public PairManager(ILogger<PairManager> logger, PairFactory pairFactory, MareConfigService configurationService, DalamudUtilService dalamudUtilService,
         ServerConfigurationManager serverConfigurationManager, MareMediator mediator)
@@ -84,6 +86,29 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         Logger.LogTrace("{class} created.", nameof(PairManager));
     }
 
+    public Pair? ActiveDj => _activeDj;
+
+    public bool IsDj(Pair pair) => _activeDj == pair || pair.HasRecentBpmPlayback;
+
+    public void ToggleActiveDj(Pair pair)
+    {
+        lock (_activeDjLock)
+        {
+            if (!_allClientPairs.TryGetValue(pair.UserData, out var current) || current != pair)
+            {
+                Logger.LogDebug("[MUSIC] Manual DJ selection ignored for stale pair uid: {uid} name: {name}", pair.UserData.UID, pair.PlayerName);
+
+                return;
+            }
+
+            var previousUid = _activeDj?.UserData.UID;
+            _activeDj = _activeDj == pair ? null : pair;
+            Logger.LogDebug("[MUSIC] Manual DJ selection uid: {uid} name: {name} selected: {selected} previous uid: {previous}", pair.UserData.UID, pair.PlayerName, _activeDj == pair, previousUid);
+        }
+
+        Mediator.Publish(new RefreshUiMessage());
+    }
+
     public List<Pair> DirectPairs => _directPairsInternal.Value;
     public Dictionary<GroupFullInfoDto, List<Pair>> GroupPairs => _groupPairsInternal.Value;
     public Dictionary<GroupData, GroupFullInfoDto> Groups => _allGroups.ToDictionary(k => k.Key, k => k.Value);
@@ -99,10 +124,46 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
     public void AddGroupPair(GroupPairFullInfoDto dto)
     {
-        if (!_allClientPairs.ContainsKey(dto.User))
-            _allClientPairs[dto.User] = _pairFactory.Create(new UserFullPairDto(dto.User, API.Data.Enum.IndividualPairStatus.None,
-                [dto.Group.GID], dto.SelfToOtherPermissions, dto.OtherToSelfPermissions));
-        else _allClientPairs[dto.User].UserPair.Groups.Add(dto.GID);
+        if (!_allClientPairs.TryGetValue(dto.User, out var pair))
+        {
+            _allClientPairs[dto.User] = _pairFactory.Create(new UserFullPairDto(dto.User, API.Data.Enum.IndividualPairStatus.None, [dto.GID], dto.SelfToOtherPermissions, dto.OtherToSelfPermissions));
+        }
+        else
+        {
+            var data = pair.UserPair;
+            if (!data.Groups.Contains(dto.GID, StringComparer.Ordinal))
+            {
+                data.Groups.Add(dto.GID);
+            }
+
+            // A ZoneSync join can change permissions for a pair already connected through another group
+            if (pair.IndividualPairStatus != API.Data.Enum.IndividualPairStatus.Bidirectional && _allGroups.TryGetValue(dto.Group, out var group) && group.PublicData.IsZoneSync
+                && (data.OwnPermissions != dto.SelfToOtherPermissions || data.OtherPermissions != dto.OtherToSelfPermissions))
+            {
+                if (pair.IsPaused && !dto.SelfToOtherPermissions.IsPaused())
+                {
+                    _serverConfigurationManager.RemovePauseReasonForUid(dto.UID);
+                    _serverConfigurationManager.RemovePendingPauseForUid(dto.UID);
+                }
+
+                data.OwnPermissions = dto.SelfToOtherPermissions;
+                data.OtherPermissions = dto.OtherToSelfPermissions;
+
+                // Older servers can send the pause in the join without sending a separate offline event
+                if (pair.IsOnline && (pair.IsPaused || data.OtherPermissions.IsPaused()))
+                {
+                    MarkPairOffline(dto.User);
+
+                    return;
+                }
+
+                if (pair.IsOnline)
+                {
+                    pair.ReapplyCachedData();
+                }
+            }
+        }
+
         RecreateLazy();
     }
 
@@ -591,8 +652,23 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         }
     }
 
+    private void ClearRemovedActiveDj()
+    {
+        lock (_activeDjLock)
+        {
+            if (_activeDj == null || (_allClientPairs.TryGetValue(_activeDj.UserData, out var current) && current == _activeDj))
+            {
+                return;
+            }
+
+            Logger.LogTrace("[MUSIC] Manual DJ cleared after pair removal uid: {uid} name: {name}", _activeDj.UserData.UID, _activeDj.PlayerName);
+            _activeDj = null;
+        }
+    }
+
     public void RecreateLazy()
     {
+        ClearRemovedActiveDj();
         _directPairsInternal = DirectPairsLazy();
         _groupPairsInternal = GroupPairsLazy();
         _pairsWithGroupsInternal = PairsWithGroupsLazy();

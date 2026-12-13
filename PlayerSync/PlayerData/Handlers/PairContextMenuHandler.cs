@@ -51,22 +51,20 @@ namespace MareSynchronos.PlayerData.Handlers
         private readonly DalamudUtilService _dalamudUtilService;
         private readonly PairManager _pairManager;
         private readonly ApiController _apiController;
-        private readonly ServerConfigurationManager _serverConfigurationManager;
         private readonly PairInviteManager _inviteManager;
         private readonly PerformanceConfigurationManager _performanceConfigurationManager;
         private readonly IpcManager _ipcManager;
 
         public PairContextMenuHandler(ILogger<PairContextMenuHandler> logger, MareMediator mediator, IContextMenu dalamudContextMenu,
             MareConfigService mareConfigService, DalamudUtilService dalamudUtilService, PairManager pairManager,
-            ApiController apiController, ServerConfigurationManager serverConfigurationManager,
-            PairInviteManager pairInviteManager, PerformanceConfigurationManager performanceConfigurationManager, IpcManager ipcManager) : base(logger, mediator)
+            ApiController apiController, PairInviteManager pairInviteManager, PerformanceConfigurationManager performanceConfigurationManager, IpcManager ipcManager)
+            : base(logger, mediator)
         {
             _dalamudContextMenu = dalamudContextMenu;
             _dalamudUtilService = dalamudUtilService;
             _configurationService = mareConfigService;
             _pairManager = pairManager;
             _apiController = apiController;
-            _serverConfigurationManager = serverConfigurationManager;
             _inviteManager = pairInviteManager;
             _performanceConfigurationManager = performanceConfigurationManager;
             _ipcManager = ipcManager;
@@ -250,6 +248,12 @@ namespace MareSynchronos.PlayerData.Handlers
         private void DrawPairDataContenxtSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
         {
             var menuItems = new List<MenuItem>();
+
+            menuItems.Add(new MenuItem()
+            {
+                Name = new SeStringBuilder().AddText(_pairManager.ActiveDj == pair ? "Clear active DJ" : "Set as active DJ").Build(),
+                OnClicked = _ => _pairManager.ToggleActiveDj(pair)
+            });
 
             menuItems.Add(new MenuItem()
             {

@@ -14,10 +14,6 @@ namespace MareSynchronos.Interop.Ipc;
 
 public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCaller
 {
-    public event Action<ModSettingChange, Guid, string>? ModSettingUpdated;
-    public event Action<nint, string, string>? ResourcePathResolved;
-    public event Action<Guid, IReadOnlyDictionary<string, string>?>? CollectionPathsChanging;
-
     private readonly IDalamudPluginInterface _pi;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly MareMediator _mareMediator;
@@ -58,6 +54,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly ResolvePlayerPathsAsync _penumbraResolvePaths;
     private readonly GetGameObjectResourcePaths _penumbraResourcePaths;
     private readonly ResolveGameObjectPath _resolveGameObjectPath;
+    private Func<nint, nint>? _actorFromDrawObject;
 
     public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator) : base(logger, mareMediator)
     {
@@ -85,10 +82,13 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _penumbraModSettingChanged = ModSettingChanged.Subscriber(pi, (change, collection, directory, inherited) =>
         {
             Logger.LogTrace("[REDRAW] Penumbra.ModSettingChanged type: {change} collection: {collection} mod: {directory} inherited: {inherited}", change, collection, directory, inherited);
-            ModSettingUpdated?.Invoke(change, collection, directory);
             if (change == ModSettingChange.EnableState)
             {
                 _mareMediator.Publish(new PenumbraModSettingChangedMessage());
+            }
+            else if (change == ModSettingChange.Setting)
+            {
+                _mareMediator.Publish(new PenumbraModOptionChangedMessage());
             }
         });
         _penumbraConvertTextureFile = new ConvertTextureFile(pi);
@@ -306,23 +306,23 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         return APIAvailable ? _penumbraResourcePaths.Invoke(index).FirstOrDefault() : null;
     }
 
+    public nint GetActorFromDrawObject(nint drawObject)
+    {
+        var resolve = _actorFromDrawObject ??= new GetGameObjectFromDrawObjectFunc(_pi).Invoke();
+
+        return resolve(drawObject);
+    }
+
     public string ResolveGameObjectPath(string gamePath, ushort index)
     {
         return _resolveGameObjectPath.Invoke(gamePath, index);
     }
 
-    public (bool Valid, Guid Collection) GetEffectiveCollectionOnFramework(ushort index)
+    public bool UsesCollectionOnFramework(ushort index, Guid collection)
     {
         var (valid, _, effective) = _actorCollection.Invoke(index);
 
-        return (valid, effective.Id);
-    }
-
-    public bool UsesCollectionOnFramework(ushort index, Guid collection)
-    {
-        var (valid, effective) = GetEffectiveCollectionOnFramework(index);
-
-        return valid && effective == collection;
+        return valid && effective.Id == collection;
     }
 
     public string GetMetaManipulationsOnFramework()
@@ -369,7 +369,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
             return;
         }
 
-        CollectionPathsChanging?.Invoke(collId, null);
         var result = _penumbraRemoveTemporaryCollection.Invoke(collId);
         logger.LogTrace("[{applicationId}] RemoveTemporaryCollection: {result}", applicationId, result);
     }
@@ -382,7 +381,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
             return false;
         }
 
-        CollectionPathsChanging?.Invoke(collection, paths);
         var key = $"PS_{uid}";
         // Penumbra uses the new mod's manipulation count to decide whether to invalidate metadata. Remove the old registration first when its last manipulation goes away
         bool empty = paths.Count == 0 && metadata.Length == 0;
@@ -456,8 +454,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
             return;
         }
 
-        ResourcePathResolved?.Invoke(ptr, gamePath, filePath);
-
         if (string.Compare(gamePath, filePath, ignoreCase: true, System.Globalization.CultureInfo.InvariantCulture) == 0)
         {
             return;
@@ -469,6 +465,10 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         if (gamePath.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
         {
             fileType = ResourceFileType.Scd;
+            if (ExperimentalMusic.ScdFileStartsWithBpm(gamePath))
+            {
+                Logger.LogTrace("[MUSIC] Sound resource actor: {actor:X} path: {path} file: {file}", ptr, gamePath, filePath);
+            }
         }
         else if (gamePath.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase))
         {
@@ -491,6 +491,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
 
     private void PenumbraDispose()
     {
+        _actorFromDrawObject = null;
         ModDirectory = string.Empty;
         _mareMediator.Publish(new PenumbraDisposedMessage());
     }

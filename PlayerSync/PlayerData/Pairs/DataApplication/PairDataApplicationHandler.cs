@@ -18,7 +18,6 @@ using MareSynchronos.Utils;
 using MareSynchronos.WebAPI.Files;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Penumbra.Api.Enums;
 using PlayerSync.FileCache;
 using PlayerSync.Validation;
 using System.Collections.Concurrent;
@@ -37,6 +36,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         public required long Sequence;
         public required bool UseExperimentalRedraw;
         public bool IncrementalPlayer;
+        public Dictionary<string, string>? PlayerSounds;
+        public HashSet<string>? SongSwaps;
         public HashSet<string>? PlayerFilePaths;
         public AppearanceCheck? Check;
         public bool ForceApplyCustomization = false;
@@ -73,7 +74,6 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
     private readonly FileCacheManager _fileDbManager;
     private readonly GameObjectHandlerFactory _gameObjectHandlerFactory;
     private readonly IpcManager _ipcManager;
-    private readonly ExperimentalMusic _music;
     private readonly PairDataApplicationManager _pairDataApplicationManager;
     private readonly PlayerPerformanceService _playerPerformanceService;
     private readonly PluginWarningNotificationService _pluginWarningNotificationManager;
@@ -99,6 +99,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
     private ulong _contentId;
     private CharacterData? _cachedData = null;
     private CharacterData? _pendingData = null;
+    private readonly ExperimentalMusic _music;
     private Guid? _penumbraCollection;
     private CancellationTokenSource? _dataApplicationCancellationTokenSource = new();
     private bool _forceApplyMods = false;
@@ -147,8 +148,13 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         _configService = configService;
         _zoneSyncConfig = zoneSyncConfig;
 
-        Mediator.Subscribe<PenumbraInitializedMessage>(this, (_) =>
+        Mediator.Subscribe<PenumbraInitializedMessage>(this, (msg) =>
         {
+            if (_penumbraCollection is { } previousCollection)
+            {
+                _ = _dalamudUtil.RunOnFrameworkThread(() => _music.RemovePairOnFramework(previousCollection));
+            }
+
             _pendingAppearanceCheck = null;
             _registeredPaths = [];
             _registeredMetadata = string.Empty;
@@ -344,6 +350,17 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                     {
                         //
                     }
+                }
+
+                if (_penumbraCollection is { } collection)
+                {
+                    _ = _dalamudUtil.RunOnFrameworkThread(() =>
+                    {
+                        if (!Pair.IsVisible)
+                        {
+                            _music.RemovePairOnFramework(collection);
+                        }
+                    });
                 }
             }
 
@@ -775,7 +792,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                 await ValidateCharacterModFilesAsync(dataApplication, moddedPaths, linkedToken).ConfigureAwait(false);
             }
 
-            await ApplyDataApplicationAsync(dataApplication, appliedData, moddedPaths, linkedToken).ConfigureAwait(false);
+            await ApplyDataApplicationAsync(dataApplication, moddedPaths, linkedToken).ConfigureAwait(false);
         }
         else
         {
@@ -1291,7 +1308,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         Logger.LogDebug("[BASE-{appBase}] Mod validation for {pair} took {totalTime:F3}ms", applicationBase, Pair.PairUIDName, totalTime);
     }
 
-    private async Task ApplyDataApplicationAsync(DataApplication dataApplication, CharacterData? appliedData, Dictionary<(string GamePath, string? Hash), string> moddedPaths,
+    private async Task ApplyDataApplicationAsync(DataApplication dataApplication, Dictionary<(string GamePath, string? Hash), string> moddedPaths,
         CancellationToken cancellationToken)
     {
         Logger.LogTrace("[BASE-{appBase}] {method} {pair}", dataApplication.ApplicationBase, nameof(ApplyDataApplicationAsync), Pair.PairUIDName);
@@ -1358,8 +1375,20 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                     Pair.UserData, nameof(ApplyDataApplicationAsync), EventSeverity.Informational, $"Applying Penumbra updates for {Pair.PairUIDName}")));
             }
 
+            if ((dataApplication.UpdateModdedPaths || dataApplication.UpdateManip) && !dataApplication.IsAppearanceFiltered && charaData.FileReplacements.TryGetValue(ObjectKind.Player, out var playerFiles))
+            {
+                foreach (var path in playerFiles.SelectMany(file => file.GamePaths))
+                {
+                    if (path.EndsWith(".scd", StringComparison.OrdinalIgnoreCase) && moddedPathsData.TryGetValue(path, out var sounds) && Path.IsPathFullyQualified(sounds))
+                    {
+                        dataApplication.PlayerSounds ??= new(StringComparer.OrdinalIgnoreCase);
+                        dataApplication.PlayerSounds[path] = sounds;
+                    }
+                }
+            }
+
             var metadata = dataApplication.UpdateManip ? PenumbraMetadata.NormalizeEmpty(charaData.ManipulationData) : _registeredMetadata;
-            dataApplication.Check = PrepareAppearanceCheck(dataApplication, appliedData, moddedPathsData, metadata, _penumbraCollection.Value);
+            dataApplication.Check = PrepareAppearanceCheck(dataApplication, moddedPathsData, metadata, _penumbraCollection.Value);
 
             // This runs against each object kind, player, pet, etc. and applies the changes
             bool penumbraApplied = false;
@@ -1583,6 +1612,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                                         throw new PairDataApplicationException(PairDataExceptionReason.IpcInvocationError, "Could not register the pair's Penumbra appearance.");
                                     }
 
+                                    _music.RegisterPairOnFramework(penumbraCollection, Pair, player, dataApplication.PlayerSounds, dataApplication.SongSwaps);
                                     _registeredPaths = moddedPathsData;
                                     _registeredMetadata = metadata;
                                     _frameworkTimings[objectKind][updateModdedPaths ? PlayerChanges.ModFiles : PlayerChanges.ModManip] = penumbraAssignTempTime + penumbraSetTempTime;
@@ -2130,6 +2160,11 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                 if (_keepVanillaAppearance)
                 {
                     objectKinds.Add(ObjectKind.Player);
+                }
+
+                if (_penumbraCollection is { } collection)
+                {
+                    _music.RemovePairOnFramework(collection);
                 }
 
                 _pairDataApplicationManager.RevertOrQueuePairOnFramework(contentId, name ?? string.Empty, applicationId, _penumbraCollection, _customizeIds.Values, objectKinds);
