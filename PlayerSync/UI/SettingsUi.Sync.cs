@@ -22,7 +22,7 @@ public partial class SettingsUi
         new(SyncTabs.Zone, "ZoneSync", DrawSyncZone),
         new(SyncTabs.Broadcast, "Broadcasts", DrawSyncBroadcast),
         new(SyncTabs.PairLoading, "Pair Loading", DrawPairLoading),
-        new(SyncTabs.Music, "Sync Music", DrawMusicSync),
+        new(SyncTabs.Music, "Sync Music", DrawSyncMusic),
         new(SyncTabs.Duty, "Sync Pause", DrawDutyPause),
         new(SyncTabs.Filter, "Filtering", DrawSyncFilter),
         new(SyncTabs.AddonPlugins, "Addon Plugins", DrawAddonPlugins),
@@ -316,6 +316,7 @@ public partial class SettingsUi
             config.UseExperimentalRedrawHandler = redraw;
             _configService.Save();
         }
+        _uiShared.DrawHelpText("This option limits the redraws required when a pair changes mod settings/their appearance.");
     }
 
     private string _djSoundToAdd = string.Empty;
@@ -325,7 +326,7 @@ public partial class SettingsUi
     {
         ImGuiHelpers.ScaledDummy(5f);
         _uiShared.BigText("Additional DJ Sound Files");
-        UiSharedService.TextWrapped("Files matching bpm*.scd are always detected. Add exact game filenames such as lolo.scd to detect other DJs the next time playback starts.");
+        UiSharedService.TextWrapped("Add exact scd filenames such as mycoolsong.scd to detect DJs the next time a song starts.");
 
         var config = _playerPerformanceConfigService.Current;
         ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
@@ -369,7 +370,7 @@ public partial class SettingsUi
         }
     }
 
-    private void DrawMusicSync()
+    private void DrawSyncMusic()
     {
         var config = _configService.Current;
         bool redraw = config.UseExperimentalRedrawHandler;
@@ -378,7 +379,7 @@ public partial class SettingsUi
         {
             _uiShared.BigText("Sync Music");
             ImGuiHelpers.ScaledDummy(2);
-            UiSharedService.TextWrapped("These settings are experimental as this system is a WIP and subject to change.");
+            UiSharedService.ColorTextWrapped("These settings are experimental as this system is a WIP and subject to change.", ImGuiColors.DalamudRed);
             ImGui.Dummy(new Vector2(10));
             bool audio = config.UseExperimentalAudio;
             if (ImGui.Checkbox("Use experimental audio system for sync DJs", ref audio))
@@ -386,8 +387,7 @@ public partial class SettingsUi
                 config.UseExperimentalAudio = audio;
                 _configService.Save();
             }
-            UiSharedService.TextWrapped("This should reduce/eliminate redraws when sync DJs swap songs.");
-            UiSharedService.TextWrapped("Automatic and manually selected DJs use the same sound filenames. Add other filenames under Additional DJ Sound Files below.");
+            UiSharedService.TextWrapped("This should reduce/eliminate redraws when sync DJs swap songs if and only if the scd is the only change. Dance emote or VFX changes will still issue a redraw.");
 
             ImGuiHelpers.ScaledDummy(5f);
             bool autoReload = _ipcManager.Glamourer.AutoReloadGearEnabled;
@@ -431,7 +431,7 @@ public partial class SettingsUi
 
         if (!redraw)
         {
-            UiSharedService.AttachToolTip("Enable \"Use experimental redraw handler to reduce redraws\" under Sync Settings > Pair Loading to use MusicSync.");
+            UiSharedService.AttachToolTip("Enable \"Use experimental redraw handler to reduce redraws\" under Sync Settings > Pair Loading to use Sync Music.");
         }
     }
 

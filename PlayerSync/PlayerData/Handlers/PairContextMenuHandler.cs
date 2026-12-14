@@ -249,11 +249,14 @@ namespace MareSynchronos.PlayerData.Handlers
         {
             var menuItems = new List<MenuItem>();
 
-            menuItems.Add(new MenuItem()
+            if (_pairManager.CanUpdateSyncDj)
             {
-                Name = new SeStringBuilder().AddText(_pairManager.ActiveDj == pair ? "Clear active DJ" : "Set as active DJ").Build(),
-                OnClicked = _ => _pairManager.ToggleActiveDj(pair)
-            });
+                menuItems.Add(new MenuItem()
+                {
+                    Name = new SeStringBuilder().AddText(_pairManager.ActiveDj == pair ? "Clear active DJ" : "Set as active DJ").Build(),
+                    OnClicked = _ => _pairManager.ToggleActiveDj(pair)
+                });
+            }
 
             menuItems.Add(new MenuItem()
             {

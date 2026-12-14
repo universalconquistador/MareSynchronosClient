@@ -295,7 +295,7 @@ public partial class SettingsUi
             _configService.Current.ShowProfileIconByNames = showProfileIcon;
             _configService.Save();
         }
-        _uiShared.DrawHelpText("Shows a portrain icon by player entries in the main UI if they have a profile picture set.");
+        _uiShared.DrawHelpText("Shows a portrait icon by player entries in the main UI if they have a profile picture set.");
         if (ImGui.Checkbox("Mystery Setting", ref mysterySetting))
         {
             _configService.Current.MysterySetting = mysterySetting;

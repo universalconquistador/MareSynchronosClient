@@ -172,13 +172,17 @@ public class DrawUserPair
             UiSharedService.AttachToolTip("Loads this pair's appearance and adds the applicable filter overrides");
         }
 
-        if (_uiSharedService.IconTextButton(FontAwesomeIcon.Music, _pairManager.ActiveDj == _pair ? "Clear active DJ" : "Set as active DJ", _menuWidth, true))
+        if (_pairManager.CanUpdateSyncDj)
         {
-            _pairManager.ToggleActiveDj(_pair);
-            ImGui.CloseCurrentPopup();
+            if (_uiSharedService.IconTextButton(FontAwesomeIcon.Music, _pairManager.ActiveDj == _pair ? "Clear active DJ" : "Set as active DJ", _menuWidth, true))
+            {
+                _pairManager.ToggleActiveDj(_pair);
+                ImGui.CloseCurrentPopup();
+            }
+
+            UiSharedService.AttachToolTip("Prioritize this pair as the active DJ. Only bpm*.scd and filenames listed in Sync Music are treated as music.");
         }
 
-        UiSharedService.AttachToolTip("Prioritize this pair as the active DJ. Only bpm*.scd and filenames listed in Sync Music are treated as music.");
         DrawAddToOverridesMenu();
         ImGui.Separator();
 
@@ -803,15 +807,21 @@ public class DrawUserPair
             return position;
         }
 
+        const double vfxLifetimeSeconds = 30; // fade out sooner
         var elapsed = DateTimeOffset.UtcNow - timestamp;
-        if (elapsed.TotalMinutes > TableHelper.decaylimit)
+        if (isSound ? elapsed.TotalMinutes > TableHelper.decaylimit : elapsed.TotalSeconds >= vfxLifetimeSeconds)
         {
             return position;
         }
 
-        var color = isSound ? ImGuiColors.HealerGreen : ImGuiColors.ParsedPink;
+        var color = isSound ? UiSharedService.TimePassedIconColor(elapsed, ImGuiColors.HealerGreen) : ImGuiColors.ParsedPink;
+        if (!isSound)
+        {
+            color.W *= (float)(1 - Math.Max(0, elapsed.TotalSeconds) / vfxLifetimeSeconds);
+        }
+
         ImGui.SameLine(position);
-        _uiSharedService.IconText(icon, UiSharedService.TimePassedIconColor(elapsed, color));
+        _uiSharedService.IconText(icon, color);
 
         var resource = isSound ? "audio" : "VFX";
         var permission = isSound ? "sound" : "VFX";
