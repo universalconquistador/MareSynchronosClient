@@ -3,6 +3,7 @@ using Dalamud.Plugin.Ipc.Exceptions;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Services;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Models;
 using Microsoft.Extensions.Logging;
@@ -17,6 +18,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly IDalamudPluginInterface _pi;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly MareMediator _mareMediator;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private bool _shownPenumbraUnavailable = false;
     private string? _penumbraModDirectory;
     public string? ModDirectory
@@ -56,11 +58,13 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly ResolveGameObjectPath _resolveGameObjectPath;
     private Func<nint, nint>? _actorFromDrawObject;
 
-    public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator) : base(logger, mareMediator)
+    public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator,
+        PerformanceConfigurationManager performanceConfigurationManager) : base(logger, mareMediator)
     {
         _pi = pi;
         _dalamudUtil = dalamudUtil;
         _mareMediator = mareMediator;
+        _performanceConfigurationManager = performanceConfigurationManager;
         _penumbraInit = Initialized.Subscriber(pi, PenumbraInit);
         _penumbraDispose = Disposed.Subscriber(pi, PenumbraDispose);
         _penumbraResolveModDir = new GetModDirectory(pi);
@@ -465,7 +469,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         if (gamePath.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
         {
             fileType = ResourceFileType.Scd;
-            if (ExperimentalMusic.ScdFileStartsWithBpm(gamePath))
+            if (Logger.IsEnabled(LogLevel.Trace) && _performanceConfigurationManager.IsDjSound(gamePath)) // Only check filenames here for the resource trace
             {
                 Logger.LogTrace("[MUSIC] Sound resource actor: {actor:X} path: {path} file: {file}", ptr, gamePath, filePath);
             }

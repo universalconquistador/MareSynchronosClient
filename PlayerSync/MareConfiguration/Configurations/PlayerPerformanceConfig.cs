@@ -44,6 +44,7 @@ public class PlayerPerformanceConfig : IMareConfiguration
     public bool ApplyAdaptiveFilteringToDirectPairs { get; set; } = false;
     public bool EnableAdaptivePairVisibilityDuringInstancedContent { get; set; } = true;
     public string[] UIDsToOverrideVisibility { get; set; } = [];
+    public string[] AdditionalDjSoundFiles { get; set; } = ["dam.scd", "lolo.scd"];
     public int MaxLoadedPairs { get; set; }
     public int PairVisibilityUpdateFrequencySeconds { get; set; } = 15;
     public int MaxPairLoadingVramPercent { get; set; } = 95;

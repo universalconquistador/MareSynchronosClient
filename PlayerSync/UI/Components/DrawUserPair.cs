@@ -178,7 +178,7 @@ public class DrawUserPair
             ImGui.CloseCurrentPopup();
         }
 
-        UiSharedService.AttachToolTip("Use experimental audio for this pair's modded AVFX sounds. Selecting another DJ replaces the current selection.");
+        UiSharedService.AttachToolTip("Prioritize this pair as the active DJ. Only bpm*.scd and filenames listed in Sync Music are treated as music.");
         DrawAddToOverridesMenu();
         ImGui.Separator();
 

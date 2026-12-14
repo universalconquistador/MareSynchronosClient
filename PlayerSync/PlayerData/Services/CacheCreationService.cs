@@ -17,8 +17,6 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
     private readonly MareConfigService _configService;
     private readonly CharacterData _playerData = new();
 
-    private readonly ExperimentalMusic _music;
-    private volatile HashSet<string> _moddedSounds = [];
     private int _requestedCacheKinds;
     private int _debouncedCacheKinds;
     private long _cacheDueAt;
@@ -40,11 +38,10 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
     private bool _isZoning = false;
 
     public CacheCreationService(ILogger<CacheCreationService> logger, MareMediator mediator, GameObjectHandlerFactory gameObjectHandlerFactory,
-        PlayerDataFactory characterDataFactory, DalamudUtilService dalamudUtil, MareConfigService configService, ExperimentalMusic music) : base(logger, mediator)
+        PlayerDataFactory characterDataFactory, DalamudUtilService dalamudUtil, MareConfigService configService) : base(logger, mediator)
     {
         _characterDataFactory = characterDataFactory;
         _configService = configService;
-        _music = music;
         _playerRelatedObjects[ObjectKind.Player] = gameObjectHandlerFactory.Create(ObjectKind.Player, dalamudUtil.GetPlayerPtr, isOwnObject: true)
             .GetAwaiter().GetResult();
         _playerRelatedObjects[ObjectKind.MinionOrMount] = gameObjectHandlerFactory.Create(ObjectKind.MinionOrMount, () => dalamudUtil.GetMinionOrMountPtrFromFramework(), isOwnObject: true)
@@ -106,16 +103,6 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
             AddCacheToCreate(ObjectKind.Pet);
             AddCacheToCreate(ObjectKind.MinionOrMount);
             AddCacheToCreate(ObjectKind.Companion);
-        });
-
-        Mediator.Subscribe<PenumbraModOptionChangedMessage>(this, _ =>
-        {
-            var sounds = _moddedSounds;
-            if (_configService.Current.UseExperimentalAudio && _configService.Current.UseExperimentalRedrawHandler
-                && (sounds.Any(ExperimentalMusic.ScdFileStartsWithBpm) || _music.HasActiveLocalCue(sounds)))
-            {
-                AddCacheToCreate(ObjectKind.Player);
-            }
         });
 
         // Glamourer
@@ -324,12 +311,6 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
                         // Keep the previous wire representation before computing the snapshot hash for all recipients
                         player.ManipulationString = _playerData.ManipulationString;
                         Logger.LogTrace("[REDRAW] sender retained equivalent metadata; record ordering or compression changed");
-                    }
-
-                    if (kvp.Key == ObjectKind.Player)
-                    {
-                        _moddedSounds = kvp.Value?.FileReplacements.Where(file => file.HasFileReplacement).SelectMany(file => file.GamePaths)
-                            .Where(path => path.EndsWith(".scd", StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
                     }
 
                     _playerData.SetFragment(kvp.Key, kvp.Value);

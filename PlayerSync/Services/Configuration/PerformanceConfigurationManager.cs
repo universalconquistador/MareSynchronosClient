@@ -38,6 +38,30 @@ public class PerformanceConfigurationManager
         _mediator = mediator;
     }
 
+    public bool IsDjSound(ReadOnlySpan<char> gamePath)
+    {
+        var name = Path.GetFileName(gamePath);
+        if (!name.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (name.StartsWith("bpm", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (var file in _configService.Current.AdditionalDjSoundFiles)
+        {
+            if (name.Equals(file, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public bool IsAdaptiveVisibilityEnabled(bool isInInstancedContent)
     {
         var config = _configService.Current;

@@ -22,7 +22,7 @@ public partial class SettingsUi
         new(SyncTabs.Zone, "ZoneSync", DrawSyncZone),
         new(SyncTabs.Broadcast, "Broadcasts", DrawSyncBroadcast),
         new(SyncTabs.PairLoading, "Pair Loading", DrawPairLoading),
-        new(SyncTabs.Music, "Music Sync", DrawMusicSync),
+        new(SyncTabs.Music, "Sync Music", DrawMusicSync),
         new(SyncTabs.Duty, "Sync Pause", DrawDutyPause),
         new(SyncTabs.Filter, "Filtering", DrawSyncFilter),
         new(SyncTabs.AddonPlugins, "Addon Plugins", DrawAddonPlugins),
@@ -109,7 +109,7 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("3) No nuisance behavior (crashing people, taking up entire screen, etc.)");
         UiSharedService.TextWrapped("4) All player actions are subject to the PlayerSync Terms of Service.");
         ImGuiHelpers.ScaledDummy(5f);
-        UiSharedService.ColorTextWrapped("Absolutely no kitten mods, underage looking characters, bestiality, or politically/racially offensive mods in ZoneSync.", UiSharedService.ColorRGBWave());
+        UiSharedService.ColorTextWrapped("Absolutely no kitten mods, bestiality, or politically/racially offensive mods in ZoneSync.", UiSharedService.ColorRGBWave());
         ImGuiHelpers.ScaledDummy(5f);
 
         bool warningConfirmed = !_zoneSyncConfigService.Current.UserHasConfirmedWarning;
@@ -287,6 +287,8 @@ public partial class SettingsUi
     {
         _uiShared.BigText("Pair Loading");
         ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("These settings affect how pairs get loaded.");
+        ImGui.Dummy(new Vector2(10));
 
         _uiShared.HeaderText("General");
         var config = _configService.Current;
@@ -316,6 +318,57 @@ public partial class SettingsUi
         }
     }
 
+    private string _djSoundToAdd = string.Empty;
+    private string? _selectedDjSound;
+
+    private void DrawDjSoundFiles()
+    {
+        ImGuiHelpers.ScaledDummy(5f);
+        _uiShared.BigText("Additional DJ Sound Files");
+        UiSharedService.TextWrapped("Files matching bpm*.scd are always detected. Add exact game filenames such as lolo.scd to detect other DJs the next time playback starts.");
+
+        var config = _playerPerformanceConfigService.Current;
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        ImGui.InputText("##djSoundFile", ref _djSoundToAdd, 256);
+        ImGui.SameLine();
+        var name = _djSoundToAdd.Trim();
+        bool valid = name.Length > 4 && name.EndsWith(".scd", StringComparison.OrdinalIgnoreCase) && !name.AsSpan().ContainsAny("\\/:*?\"<>|");
+        using (ImRaii.Disabled(!valid || _performanceConfigurationManager.IsDjSound(name)))
+        {
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add sound file"))
+            {
+                config.AdditionalDjSoundFiles = [.. config.AdditionalDjSoundFiles, name];
+                _playerPerformanceConfigService.Save();
+                _djSoundToAdd = string.Empty;
+            }
+        }
+
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        using (var list = ImRaii.ListBox("DJ sound files"))
+        {
+            if (list)
+            {
+                foreach (var file in config.AdditionalDjSoundFiles)
+                {
+                    if (ImGui.Selectable(file, string.Equals(file, _selectedDjSound, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _selectedDjSound = file;
+                    }
+                }
+            }
+        }
+
+        using (ImRaii.Disabled(_selectedDjSound == null))
+        {
+            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected sound file"))
+            {
+                config.AdditionalDjSoundFiles = Array.FindAll(config.AdditionalDjSoundFiles, file => !string.Equals(file, _selectedDjSound, StringComparison.OrdinalIgnoreCase));
+                _playerPerformanceConfigService.Save();
+                _selectedDjSound = null;
+            }
+        }
+    }
+
     private void DrawMusicSync()
     {
         var config = _configService.Current;
@@ -323,48 +376,62 @@ public partial class SettingsUi
         using (ImRaii.Group())
         using (ImRaii.Disabled(!redraw))
         {
-            _uiShared.BigText("Music Sync");
+            _uiShared.BigText("Sync Music");
             ImGuiHelpers.ScaledDummy(2);
-
+            UiSharedService.TextWrapped("These settings are experimental as this system is a WIP and subject to change.");
+            ImGui.Dummy(new Vector2(10));
             bool audio = config.UseExperimentalAudio;
             if (ImGui.Checkbox("Use experimental audio system for sync DJs", ref audio))
             {
                 config.UseExperimentalAudio = audio;
                 _configService.Save();
             }
+            UiSharedService.TextWrapped("This should reduce/eliminate redraws when sync DJs swap songs.");
+            UiSharedService.TextWrapped("Automatic and manually selected DJs use the same sound filenames. Add other filenames under Additional DJ Sound Files below.");
 
             ImGuiHelpers.ScaledDummy(5f);
             bool autoReload = _ipcManager.Glamourer.AutoReloadGearEnabled;
-            using (ImRaii.Group())
             using (ImRaii.Disabled(!audio || !autoReload))
             {
                 bool autoPlay = config.AutoPlaySongOnTrackSelection;
-                if (ImGui.Checkbox("DJ Live Playback Mode", ref autoPlay))
+                if (ImGui.Checkbox("DJ Live Playback Mode (Sync DJ only)", ref autoPlay))
                 {
                     config.AutoPlaySongOnTrackSelection = autoPlay;
                     _configService.Save();
                 }
+                if (redraw)
+                {
+                    UiSharedService.AttachToolTip(audio
+                        ? "DJ Live Playback Mode requires Auto-Reload Gear in Glamourer."
+                        : "Enable the experimental audio system for sync DJs to use DJ Live Playback Mode.");
+                }
+                _uiShared.DrawHelpText("Auto play song on track selection in Penumbra without needing to redraw self.");
 
-                UiSharedService.TextWrapped("Auto play song on track selection in Penumbra without restarting your dance.");
-            }
-
-            if (redraw)
-            {
-                UiSharedService.AttachToolTip(audio
-                    ? "DJ Live Playback Mode requires Auto-Reload Gear in Glamourer."
-                    : "Enable the experimental audio system for sync DJs to use DJ Live Playback Mode.");
+                UiSharedService.TextWrapped("Selecting this option will auto start the music track for you the moment you select it in your Penumbra mod (if emote is active). " +
+                    "With the Glamourer \"Auto-Reload Gear\" option enabled, this will also start playing immediatley for paired uses as well. Basically, this means what you hear is what " +
+                    "they get, without needing to redraw self to update the listened music track.");
             }
 
             ImGuiHelpers.ScaledDummy(5f);
             using (ImRaii.Disabled(!audio))
             {
+                bool disableVisuals = config.DisableDjVisualEffects;
+                if (ImGui.Checkbox("Hide DJ Visual Effects (Viewer only)", ref disableVisuals))
+                {
+                    config.DisableDjVisualEffects = disableVisuals;
+                    _configService.Save();
+                }
+
+                _uiShared.DrawHelpText("Hide VFX from users marked as a sync DJ.");
+                ImGuiHelpers.ScaledDummy(5f);
                 _uiShared.DrawClearSyncDjButton(_pairManager);
+                DrawDjSoundFiles();
             }
         }
 
         if (!redraw)
         {
-            UiSharedService.AttachToolTip("Enable \"Use experimental redraw handler to reduce redraws\" under Sync Settings > Pair Loading to use Music Sync.");
+            UiSharedService.AttachToolTip("Enable \"Use experimental redraw handler to reduce redraws\" under Sync Settings > Pair Loading to use MusicSync.");
         }
     }
 
@@ -377,7 +444,9 @@ public partial class SettingsUi
         bool isConnectingOrConnected = _apiController.ServerState is ServerState.Connected or ServerState.Connecting or ServerState.Reconnecting;
 
         _uiShared.BigText("Sync Pause");
-        ImGuiHelpers.ScaledDummy(5f);
+        ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("These settings will disable syncing under certain conditions.");
+        ImGui.Dummy(new Vector2(10));
         if (ImGui.Checkbox("Auto disconnect when bound by duty", ref disableSyncDuringDuty))
         {
             if (isConnectingOrConnected && !_serverConfigurationManager.CurrentServer.FullPause && IsBoundByDuty && disableSyncDuringDuty)
@@ -561,6 +630,8 @@ public partial class SettingsUi
     {
         _uiShared.BigText("Addon Plugins");
         ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("Addon Plugins may have feature support or settings to affect PlayerSync behavior.");
+        ImGui.Dummy(new Vector2(10));
 
         bool enableStageFeatures = _stageConfigService.Current.EnableStageFeatures;
         if (ImGui.Checkbox("Enable stage features", ref enableStageFeatures))
