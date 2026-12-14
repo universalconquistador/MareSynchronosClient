@@ -315,6 +315,7 @@ public partial class SettingsUi
         {
             config.UseExperimentalRedrawHandler = redraw;
             _configService.Save();
+            _pairManager.RefreshDjPriority();
         }
         _uiShared.DrawHelpText("This option limits the redraws required when a pair changes mod settings/their appearance.");
     }
@@ -386,6 +387,7 @@ public partial class SettingsUi
             {
                 config.UseExperimentalAudio = audio;
                 _configService.Save();
+                _pairManager.RefreshDjPriority();
             }
             UiSharedService.TextWrapped("This should reduce/eliminate redraws when sync DJs swap songs if and only if the scd is the only change. Dance emote or VFX changes will still issue a redraw.");
 

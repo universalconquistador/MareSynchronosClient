@@ -85,7 +85,7 @@ public sealed partial class ExperimentalMusic
                     cue.Playing = cue.Pending || (clip != null && (clip->IsPlaying() || clip->GetIsLoadingSoundResource()));
                 }
 
-                pair.Owner.SetDjPlaying(cue.Playing && _performanceConfigurationManager.IsDjSound(cue.Path));
+                pair.Owner.SetDjPlaying(Enabled && cue.Playing && _performanceConfigurationManager.IsDjSound(cue.Path));
             }
         }
     }

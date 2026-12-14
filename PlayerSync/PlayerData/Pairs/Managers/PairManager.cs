@@ -86,11 +86,11 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         Logger.LogTrace("{class} created.", nameof(PairManager));
     }
 
-    public Pair? ActiveDj => _activeDj;
+    public Pair? ActiveDj => CanUpdateSyncDj ? _activeDj : null;
 
     public bool CanUpdateSyncDj => _configurationService.Current.UseExperimentalAudio && _configurationService.Current.UseExperimentalRedrawHandler;
 
-    public bool IsDj(Pair pair) => _activeDj == pair || pair.HasRecentDjPlayback;
+    public bool IsDj(Pair pair) => (_activeDj == pair || pair.HasRecentDjPlayback) && CanUpdateSyncDj;
 
     public void ToggleActiveDj(Pair pair)
     {
@@ -108,6 +108,11 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
             Logger.LogDebug("[MUSIC] Manual DJ selection uid: {uid} name: {name} selected: {selected} previous uid: {previous}", pair.UserData.UID, pair.PlayerName, _activeDj == pair, previousUid);
         }
 
+        RefreshDjPriority();
+    }
+
+    public void RefreshDjPriority()
+    {
         Mediator.Publish(new RefreshUiMessage());
         Mediator.Publish(new AdaptiveVisibilityChangedMessage());
     }
