@@ -72,7 +72,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
         Mediator.Subscribe<ZoneSwitchStartMessage>(this, (_) => _isZoning = true);
         Mediator.Subscribe<CutsceneEndMessage>(this, (_) => ReapplyPairData());
-        Mediator.Subscribe<ChangeFilterMessage>(this, msg => ReapplyPairData(msg.ModFilteringOnly, msg.PairUidOrAlias));
+        Mediator.Subscribe<FilteringSettingChangeMessage>(this, msg => ReapplyPairData(msg.Type, msg.PairUidOrAlias));
         Mediator.Subscribe<UnpauseByReasonMessage>(this, (msg) => _ = UnpauseByReasonAsync(msg.Reason, msg.OtherReason));
 
         _directPairsInternal = DirectPairsLazy();
@@ -602,7 +602,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         });
     }
 
-    private void ReapplyPairData(bool modFilteringOnly = false, string? pairUidOrAlias = null)
+    private void ReapplyPairData(FilteringType type = FilteringType.All, string? pairUidOrAlias = null)
     {
         foreach (var pair in _allClientPairs.Values)
         {
@@ -611,8 +611,18 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                 continue;
             }
 
+            if (type == FilteringType.Teleports)
+            {
+                if (pair.ShouldReapplyTeleportFilter)
+                {
+                    pair.ReapplyCachedData(forced: true);
+                }
+
+                continue;
+            }
+
             bool modFilteringChanged = pair.ShouldFilterMods != pair.AppearanceFilterReasons.HasFlag(AppearanceFilterReason.ModFiltering);
-            if (!modFilteringOnly || modFilteringChanged)
+            if (type == FilteringType.All || modFilteringChanged)
             {
                 pair.ReapplyCachedData(forced: true, doAppearanceChecking: modFilteringChanged);
             }

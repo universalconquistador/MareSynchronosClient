@@ -83,6 +83,7 @@ public class MareConfig : IMareConfiguration
     public bool ShowAnalysisCompactUiColor {  get; set; } = true;
     public bool ShowCompactStats { get; set; } = true;
     public bool FilterAnimations { get; set; } = false;
+    public bool FilterModdedTeleports { get; set; } = false;
     public bool FilterSounds { get; set; } = false;
     public bool FilterVfx { get; set; } = false;
     public bool FilterMods { get; set; } = false;

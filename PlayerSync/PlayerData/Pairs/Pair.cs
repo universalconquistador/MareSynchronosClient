@@ -59,6 +59,7 @@ public class Pair
     public bool CanForceLoadAppearance => IsAppearanceFiltered && IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
     public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
     public bool ShouldFilterMods => _configService.Current.FilterMods && !BypassesModFiltering;
+    public bool ShouldReapplyTeleportFilter => DataHandler?.HasFilterableTeleports == true && !BypassesModFiltering;
     public bool BypassesModFiltering
     {
         get

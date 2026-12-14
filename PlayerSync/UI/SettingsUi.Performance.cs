@@ -603,7 +603,7 @@ public partial class SettingsUi
             _playerPerformanceConfigService.Save();
             if (shouldPauseHeight)
             {
-                Mediator.Publish(new ChangeFilterMessage());
+                Mediator.Publish(new FilteringSettingChangeMessage());
             }
             else
             {
@@ -618,7 +618,7 @@ public partial class SettingsUi
             _playerPerformanceConfigService.Save();
             if (!noAutoPausePairs && shouldPauseHeight)
             {
-                Mediator.Publish(new ChangeFilterMessage());
+                Mediator.Publish(new FilteringSettingChangeMessage());
             }
         }
 

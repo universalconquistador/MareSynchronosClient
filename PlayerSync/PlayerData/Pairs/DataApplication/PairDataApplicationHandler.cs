@@ -36,6 +36,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         public required long Sequence;
         public required bool UseExperimentalRedraw;
         public bool IncrementalPlayer;
+        public bool FilteredTeleports;
         public Dictionary<string, string>? PlayerSounds;
         public HashSet<string>? PlayerEffects;
         public HashSet<string>? SongSwaps;
@@ -68,6 +69,17 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                 { PlayerChanges.Loci, AddonPlugin.Loci },
                 { PlayerChanges.PetNames, AddonPlugin.PetNames }
             };
+    // teleport and return share the cast effect
+    private static readonly HashSet<string> _teleportPaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chara/action/normal/telepo.tmb",
+        "chara/action/normal/dejon.tmb",
+        "vfx/common/eff/cmpp_djcas0c.avfx",
+        "vfx/common/eff/pop_dejo1t0c.avfx",
+        "vfx/common/eff/pop_dejo1t1c.avfx",
+        "vfx/common/eff/pop_tlep1t0h.avfx",
+        "vfx/common/eff/pop_tlep1t1h.avfx"
+    };
     private static int _pendingDataIpcCounts = 0;
 
     private readonly DalamudUtilService _dalamudUtil;
@@ -99,6 +111,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
     private GameObjectHandler? _charaHandler;
     private ulong _contentId;
     private CharacterData? _cachedData = null;
+    private bool _teleportsFiltered;
     private CharacterData? _pendingData = null;
     private readonly ExperimentalMusic _music;
     private Guid? _penumbraCollection;
@@ -213,6 +226,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
     public ConcurrentDictionary<string, string> MissingFiles { get; private set; } = new ConcurrentDictionary<string, string>();
     public long LastAppliedDataBytes { get; private set; }
     public long PendingDataSequenceNumber => Volatile.Read(ref _pendingVersion);
+    public bool HasFilterableTeleports => !IsAppearanceFiltered && HasModdedTeleports(_cachedData ?? _pendingData);
     public bool IsFilteredByThreshold => _appliedAppearanceFilters.HasFlag(AppearanceFilterReason.Threshold);
     public bool IsFilteredByAdaptiveVisibility => _appliedAppearanceFilters.HasFlag(AppearanceFilterReason.APV);
     private bool IsAppearanceFiltered => _appliedAppearanceFilters != AppearanceFilterReason.None;
@@ -528,7 +542,13 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                 }
             }
 
-            return (_cachedData ?? (includePending ? _pendingData : null))?.DeepClone();
+            var data = (_cachedData ?? (includePending ? _pendingData : null))?.DeepClone();
+            if (!includePending && _teleportsFiltered && data != null)
+            {
+                RemoveModdedTeleports(data);
+            }
+
+            return data;
         }
     }
 
@@ -713,7 +733,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             && dataApplication.CharacterDataToUpdate.Count == 1 && dataApplication.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var playerChanges) && playerChanges.Count == 1)
         {
             var playerChange = playerChanges.First();
-            if (_playerChangesToAddonPlugin.ContainsKey(playerChange))
+            if (!_teleportsFiltered && !dataApplication.FilteredTeleports && _playerChangesToAddonPlugin.ContainsKey(playerChange))
             {
                 // this updates the cached data so we don't need to do it again
                 await HandleOptionalPluginDataAsync(_playerChangesToAddonPlugin[playerChange], characterData).ConfigureAwait(false);
@@ -808,7 +828,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
 
         linkedToken.ThrowIfCancellationRequested();
         bool adaptiveChanged = IsFilteredByAdaptiveVisibility != dataApplication.FilteredByAdaptiveVisibility;
-        SetPairCharacterData(characterData, dataApplication.FilterReasons);
+        SetPairCharacterData(characterData, dataApplication.FilterReasons, dataApplication.FilteredTeleports);
         _registrationUncommitted = false;
         _currentVersion = sequence;
         LastDataApplicationTime = DateTimeOffset.UtcNow;
@@ -849,12 +869,13 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         await ApplyCharacterDataAsync(applicationBase, charaData, _currentVersion, topLevelToken, forceApplyCustomization, appearanceFilter, forceLoad).ConfigureAwait(false);
     }
 
-    private void SetPairCharacterData(CharacterData? data, AppearanceFilterReason filters = AppearanceFilterReason.None)
+    private void SetPairCharacterData(CharacterData? data, AppearanceFilterReason filters = AppearanceFilterReason.None, bool filteredTeleports = false)
     {
         lock (_cachedDataLock)
         {
             // keep the full update for cached data and future threshold checks
             _cachedData = data?.DeepClone();
+            _teleportsFiltered = filteredTeleports;
             _appliedAppearanceFilters = filters;
             _hasAppliedUnfilteredAppearance = data != null && filters == AppearanceFilterReason.None;
             _pendingData = null;
@@ -883,6 +904,14 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             $"Preparing to start data application for {Pair.PairUIDName}")));
 
         characterData = RemoveNotSyncedFiles(characterData)!;
+        if (_configService.Current.FilterModdedTeleports && !Pair.BypassesModFiltering && HasModdedTeleports(characterData))
+        {
+            // Keep the source mappings for reapplying the pair when the filter is turned off
+            dataApplication.FilteredTeleports = true;
+            characterData = characterData.DeepClone();
+            dataApplication.CharacterData = characterData;
+            RemoveModdedTeleports(characterData);
+        }
 
         // Check if we are in combat or performing and need to defer pair loading
         if ((_configService.Current.AutoPauseDataApplicationWhenPerforming && _dalamudUtil.IsPerforming) || _dalamudUtil.IsInCombat)
@@ -2235,6 +2264,30 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             {
                 throw new InvalidDataException("Got an unknown AddonPlugin type!");
             }
+        }
+    }
+
+    // this is all going to get refactored later into a better generic filter system so we aren't having to redraw the room
+    private static bool IsTeleportPath(string path) => _teleportPaths.Contains(path.Replace('\\', '/'));
+
+    private static bool HasModdedTeleports(CharacterData? data) => data != null && data.FileReplacements.Values.Any(files => files.Exists(file => Array.Exists(file.GamePaths, IsTeleportPath)));
+
+    private static void RemoveModdedTeleports(CharacterData data)
+    {
+        foreach (var files in data.FileReplacements.Values)
+        {
+            files.RemoveAll(file =>
+            {
+                if (!Array.Exists(file.GamePaths, IsTeleportPath))
+                {
+                    return false;
+                }
+
+                // One hash or file swap can supply multiple unrelated game paths
+                file.GamePaths = Array.FindAll(file.GamePaths, path => !IsTeleportPath(path));
+
+                return file.GamePaths.Length == 0;
+            });
         }
     }
 

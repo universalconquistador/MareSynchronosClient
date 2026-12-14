@@ -233,7 +233,7 @@ public partial class SettingsUi
         {
             _zoneSyncConfigService.Current.ZoneSyncFilterSounds = filterSounds;
             _zoneSyncConfigService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("Prevent the loading of modded sounds for players only paired via ZoneSync.");
 
@@ -241,7 +241,7 @@ public partial class SettingsUi
         {
             _zoneSyncConfigService.Current.ZoneSyncFilterVfx = filterVfx;
             _zoneSyncConfigService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("Prevent the loading of modded VFX for players only paired via ZoneSync.");
 
@@ -249,7 +249,7 @@ public partial class SettingsUi
         {
             _zoneSyncConfigService.Current.ZoneSyncFilterAnimations = filterAnimations;
             _zoneSyncConfigService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("Prevent the loading of modded animations for players only paired via ZoneSync.");
 
@@ -496,6 +496,7 @@ public partial class SettingsUi
         bool filterSounds = _configService.Current.FilterSounds;
         bool filterVfx = _configService.Current.FilterVfx;
         bool filterAnimations = _configService.Current.FilterAnimations;
+        bool filterTeleports = _configService.Current.FilterModdedTeleports;
         bool filterInvalidFiles = _configService.Current.EnableValidationChecks;
         bool filterMods = _configService.Current.FilterMods;
         bool filterDirectPairs = _configService.Current.DoFilteringBidirectionDirectPairs;
@@ -506,41 +507,48 @@ public partial class SettingsUi
         ImGuiHelpers.ScaledDummy(2);
         UiSharedService.TextWrapped("These options do NOT change your per-pair permissions. Think of these as global overrides you can toggle on/off.");
         UiSharedService.TextWrapped("You will not see the filtered sfx/ani/vfx for other players, but they will still be able to see you (if permissions allow).");
-        UiSharedService.ColorTextWrapped("Changing these options will redraw all visible pairs around you.", ImGuiColors.DalamudRed);
+        UiSharedService.ColorTextWrapped("Changing these options may redraw affected visible pairs.", ImGuiColors.DalamudRed);
         ImGuiHelpers.ScaledDummy(5f);
         if (ImGui.Checkbox("Filter out modded sounds", ref filterSounds))
         {
             _configService.Current.FilterSounds = filterSounds;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded sounds from being heard.");
         if (ImGui.Checkbox("Filter out modded vfx", ref filterVfx))
         {
             _configService.Current.FilterVfx = filterVfx;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded vfx from being displayed.");
         if (ImGui.Checkbox("Filter out modded animations", ref filterAnimations))
         {
             _configService.Current.FilterAnimations = filterAnimations;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded animations from being displayed.");
+        if (ImGui.Checkbox("Filter out modded teleports", ref filterTeleports))
+        {
+            _configService.Current.FilterModdedTeleports = filterTeleports;
+            _configService.Save();
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Teleports));
+        }
+        _uiShared.DrawHelpText("This setting will prevent modded teleports from being displayed.");
         if (ImGui.Checkbox("Filter out modded minions and mounts (also affects Fashion Accessories)", ref filterMinionsAndMounts))
         {
             _configService.Current.FilterMinionsAndMounts = filterMinionsAndMounts;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded minions and mounts from being displayed. (Also affects Fashion Accessories.)");
         if (ImGui.Checkbox("Filter out modded pets", ref filterPets))
         {
             _configService.Current.FilterPets = filterPets;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded pets from being displayed.");
 
@@ -557,7 +565,7 @@ public partial class SettingsUi
         {
             _configService.Current.FilterMods = filterMods;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage(ModFilteringOnly: true));
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.ModFiltering));
         }
         _uiShared.DrawHelpText("This setting will prevent all mods from other players from loading." + UiSharedService.TooltipSeparator +
             "Note: This does NOT prevent others from seeing your mods.");
@@ -570,10 +578,10 @@ public partial class SettingsUi
         {
             _configService.Current.DoFilteringBidirectionDirectPairs = filterDirectPairs;
             _configService.Save();
-            bool hasOtherFilters = filterAnimations || filterSounds || filterVfx || filterMinionsAndMounts || filterPets;
+            bool hasOtherFilters = filterAnimations || filterTeleports || filterSounds || filterVfx || filterMinionsAndMounts || filterPets;
             if (filterMods || hasOtherFilters)
             {
-                Mediator.Publish(new ChangeFilterMessage(ModFilteringOnly: !hasOtherFilters));
+                Mediator.Publish(new FilteringSettingChangeMessage(hasOtherFilters ? FilteringType.All : FilteringType.ModFiltering));
             }
         }
 

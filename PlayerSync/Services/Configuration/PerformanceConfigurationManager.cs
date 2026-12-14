@@ -157,7 +157,7 @@ public class PerformanceConfigurationManager
             if (list == PairOverrideList.ModFiltering)
             {
                 _mareConfigService.Save();
-                _mediator.Publish(new ChangeFilterMessage(PairUidOrAlias: user.UID));
+                _mediator.Publish(new FilteringSettingChangeMessage(PairUidOrAlias: user.UID));
             }
             else
             {
