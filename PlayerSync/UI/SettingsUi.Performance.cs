@@ -71,57 +71,6 @@ public partial class SettingsUi
         }
     }
 
-    private void DrawGameSettings()
-    {
-        _uiShared.BigText("Game Settings");
-        ImGuiHelpers.ScaledDummy(2);
-        _uiShared.HeaderText("Display Limits");
-
-        if (_displayLimitsDirty)
-        {
-            _displayLimitsDirty = false;
-            foreach (ref var limit in _displayLimits.AsSpan())
-            {
-                limit.Selected = _gameConfig.TryGet(limit.Option, out uint value) ? Array.FindIndex(limit.Choices, choice => choice.Value == value) : -1;
-            }
-        }
-
-        using var table = ImRaii.Table("##displayLimits", 2);
-        if (!table)
-        {
-            return;
-        }
-
-        ImGui.TableSetupColumn("Setting", ImGuiTableColumnFlags.WidthFixed);
-        ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch);
-        foreach (var limit in _displayLimits)
-        {
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(limit.Label);
-            ImGui.TableNextColumn();
-            using var id = ImRaii.PushId((int)limit.Option);
-            using var disabled = ImRaii.Disabled(limit.Selected < 0);
-            ImGui.SetNextItemWidth(Math.Min(245f * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X));
-            using var combo = ImRaii.Combo("##value", limit.Selected < 0 ? "Unavailable" : limit.Choices[limit.Selected].Text);
-            if (!combo)
-            {
-                continue;
-            }
-
-            for (int i = 0; i < limit.Choices.Length; i++)
-            {
-                var choice = limit.Choices[i];
-                if (ImGui.Selectable(choice.Text, i == limit.Selected) && i != limit.Selected)
-                {
-                    _gameConfig.Set(limit.Option, choice.Value);
-                    _displayLimitsDirty = true;
-                }
-            }
-        }
-    }
-
     private void DrawAdaptivePairVisibility()
     {
         var config = _playerPerformanceConfigService.Current;
@@ -189,7 +138,7 @@ public partial class SettingsUi
                     }
                 }
             }
-            _uiShared.DrawHelpText("APV reviews nearby pairs when enabled and then at this interval. If a scan finds memory over budget, APV filters one eligible pair per framework tick until usage is within the limit.");
+            _uiShared.DrawHelpText("This is the refresh interval in which APV will make decissions to filter or unfilter pairs. This keeps players from flipping between modded and vanilla every frame, etc.");
 
             int maxLoaded = Math.Clamp(config.MaxLoadedPairs, 0, 100);
             ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
@@ -638,7 +587,7 @@ public partial class SettingsUi
         var notifyOnPausedHeightThreshold = _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold;
 
         _uiShared.BigText("Auto Height Pausing");
-
+        ImGuiHelpers.ScaledDummy(2);
         UiSharedService.TextWrapped("Configure auto pausing for players based on their scaled height.");
         ImGui.Dummy(new Vector2(10));
 
@@ -828,5 +777,58 @@ public partial class SettingsUi
             }
         }
         ImGui.Dummy(new Vector2(10));
+    }
+
+    private void DrawGameSettings()
+    {
+        _uiShared.BigText("Game Settings");
+        ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("These settings are the exact settings from the game, listed here only for convenience as they control nothing within PlayerSync itself.");
+        ImGui.Dummy(new Vector2(10));
+        _uiShared.HeaderText("Display Limits");
+        UiSharedService.ColorTextWrapped("Settings set to \"Automatic\" will dynamically reduce visible players when your FPS drops.", ImGuiColors.DalamudYellow);
+        if (_displayLimitsDirty)
+        {
+            _displayLimitsDirty = false;
+            foreach (ref var limit in _displayLimits.AsSpan())
+            {
+                limit.Selected = _gameConfig.TryGet(limit.Option, out uint value) ? Array.FindIndex(limit.Choices, choice => choice.Value == value) : -1;
+            }
+        }
+
+        using var table = ImRaii.Table("##displayLimits", 2);
+        if (!table)
+        {
+            return;
+        }
+
+        ImGui.TableSetupColumn("Setting", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch);
+        foreach (var limit in _displayLimits)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(limit.Label);
+            ImGui.TableNextColumn();
+            using var id = ImRaii.PushId((int)limit.Option);
+            using var disabled = ImRaii.Disabled(limit.Selected < 0);
+            ImGui.SetNextItemWidth(Math.Min(245f * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X));
+            using var combo = ImRaii.Combo("##value", limit.Selected < 0 ? "Unavailable" : limit.Choices[limit.Selected].Text);
+            if (!combo)
+            {
+                continue;
+            }
+
+            for (int i = 0; i < limit.Choices.Length; i++)
+            {
+                var choice = limit.Choices[i];
+                if (ImGui.Selectable(choice.Text, i == limit.Selected) && i != limit.Selected)
+                {
+                    _gameConfig.Set(limit.Option, choice.Value);
+                    _displayLimitsDirty = true;
+                }
+            }
+        }
     }
 }
