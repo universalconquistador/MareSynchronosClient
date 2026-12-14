@@ -93,28 +93,9 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         _performanceCollector = performanceCollector;
         _configService = configService;
         gameInteropProvider.InitializeFromAttributes(this);
-        WorldData = new(() =>
-        {
-            return gameData.GetExcelSheet<World>(Dalamud.Game.ClientLanguage.English)!
-                .Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.Name.ToString()[0])))
-                .ToDictionary(w => (ushort)w.RowId, w => w.Name.ToString());
-        });
-        WorldToDataCenterData = new(() =>
-        {
-            return gameData.GetExcelSheet<World>(Dalamud.Game.ClientLanguage.English)!
-                .Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.Name.ToString()[0])))
-                .ToDictionary(
-                    w => (ushort)w.RowId,
-                    w => w.DataCenter.Value.Name.ToString());
-        });
-        WorldToDataCenterIdData = new(() =>
-        {
-            return gameData.GetExcelSheet<World>(Dalamud.Game.ClientLanguage.English)!
-                .Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.Name.ToString()[0])))
-                .ToDictionary(
-                    w => (ushort)w.RowId,
-                    w => w.DataCenter.RowId);
-        });
+        WorldData = new(() => GetPlayerWorlds().ToDictionary(w => (ushort)w.RowId, w => w.Name.ToString()));
+        WorldToDataCenterData = new(() => GetPlayerWorlds().ToDictionary(w => (ushort)w.RowId, w => w.DataCenter.Value.Name.ToString()));
+        WorldToDataCenterIdData = new(() => GetPlayerWorlds().ToDictionary(w => (ushort)w.RowId, w => w.DataCenter.RowId));
         JobData = new(() =>
         {
             return gameData.GetExcelSheet<ClassJob>(Dalamud.Game.ClientLanguage.English)!
@@ -182,6 +163,13 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
                 }
             }
         }
+    }
+
+    private IEnumerable<World> GetPlayerWorlds()
+    {
+        // Fix for CN and KR worlds
+        return _gameData.GetExcelSheet<World>().Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0
+            && (w.IsPublic || char.IsUpper(w.InternalName.ToString().FirstOrDefault())));
     }
 
     public string GetWorldName(int worldId)
