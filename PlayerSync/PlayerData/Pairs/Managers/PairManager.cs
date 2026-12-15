@@ -186,24 +186,20 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         return null;
     }
 
-    public UserData? GetUserDataByAliasOrUid(string aliasOrUid)
+    public Pair? GetPairByAliasOrUID(string aliasOrUid)
     {
         if (_allClientPairs.TryGetValue(new(aliasOrUid), out var pair))
         {
-            return pair.UserData;
+            return pair;
         }
 
-        return _allClientPairs.Select(entry => entry.Value.UserData).FirstOrDefault(user => string.Equals(user.Alias, aliasOrUid, StringComparison.Ordinal));
-    }
-
-    public Pair? GetPairByAliasOrUID(string aliasOrUid)
-    {
-        var existingPair = _allClientPairs.FirstOrDefault(f => string.Equals(f.Key.UID, aliasOrUid, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(f.Key.Alias, aliasOrUid, StringComparison.OrdinalIgnoreCase));
-
-        if (!Equals(existingPair, default(KeyValuePair<UserData, Pair>)))
+        foreach (var entry in _allClientPairs)
         {
-            return existingPair.Value;
+            var user = entry.Value.UserData;
+            if (string.Equals(user.UID, aliasOrUid, StringComparison.OrdinalIgnoreCase) || string.Equals(user.Alias, aliasOrUid, StringComparison.OrdinalIgnoreCase))
+            {
+                return entry.Value;
+            }
         }
 
         return null;

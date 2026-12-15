@@ -179,6 +179,7 @@ public sealed class Plugin : IDalamudPlugin
                 s.GetRequiredService<MareConfigService>()));
             collection.AddSingleton(s => new PairManager(s.GetRequiredService<ILogger<PairManager>>(), s.GetRequiredService<PairFactory>(), s.GetRequiredService<MareConfigService>(), 
                 s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<ServerConfigurationManager>(), s.GetRequiredService<MareMediator>()));
+            collection.AddSingleton(s => new Lazy<PairManager>(s.GetRequiredService<PairManager>));
             collection.AddSingleton<PairDataApplicationManager>();
             // The manager depends on the handler factory through PairManager
             collection.AddSingleton(s => new Lazy<PairDataApplicationManager>(() => s.GetRequiredService<PairDataApplicationManager>()));
@@ -202,7 +203,7 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddSingleton((s) => new DtrEntry(s.GetRequiredService<ILogger<DtrEntry>>(), dtrBar, s.GetRequiredService<MareConfigService>(),
                 s.GetRequiredService<MareMediator>(), s.GetRequiredService<PairManager>(), s.GetRequiredService<IBroadcastManager>(), s.GetRequiredService<ApiController>()));
             collection.AddSingleton(s => new ExperimentalMusic(s.GetRequiredService<IpcCallerPenumbra>(), s.GetRequiredService<ILogger<ExperimentalMusic>>(), framework, s.GetRequiredService<DalamudUtilService>(),
-                gameInteropProvider, clientState, s.GetRequiredService<MareConfigService>(), new Lazy<PairManager>(s.GetRequiredService<PairManager>),
+                gameInteropProvider, clientState, s.GetRequiredService<MareConfigService>(), s.GetRequiredService<Lazy<PairManager>>(),
                 s.GetRequiredService<IpcCallerGlamourer>(), s.GetRequiredService<MareMediator>(), s.GetRequiredService<PerformanceConfigurationManager>()));
             collection.AddSingleton((s) => new IpcCallerPenumbra(s.GetRequiredService<ILogger<IpcCallerPenumbra>>(), pluginInterface,
                 s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<MareMediator>(), s.GetRequiredService<PerformanceConfigurationManager>()));

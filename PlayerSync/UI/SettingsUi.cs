@@ -335,6 +335,19 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         
     }
 
+    private void DrawUidOverrides(PairOverrideList list, string title, string description, ref string input, ref string? selectedUid)
+    {
+        using var id = ImRaii.PushId((int)list);
+        var (uid, add) = _uiShared.DrawListEditorControls(title, description, "UID or vanity ID", 20, ref input, ref selectedUid);
+        bool changed = uid != null && _performanceConfigurationManager.ChangeOverride(list, new(uid), add);
+        if (changed && list == PairOverrideList.PairVisibility)
+        {
+            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
+        }
+
+        UiSharedService.DrawListEntries(_performanceConfigurationManager.GetOverrides(list), ref selectedUid);
+    }
+
     private static bool InputColorPicker(string label, ref SeStringTextColors colors, bool drawDtr = false, bool showGlow = true)
     {
         using var id = ImRaii.PushId(label);

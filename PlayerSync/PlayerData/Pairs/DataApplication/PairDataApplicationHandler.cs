@@ -399,6 +399,12 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
 
     public void AddPerformanceFilterOverrides(AppearanceFilterReason filters)
     {
+        if (filters.HasFlag(AppearanceFilterReason.ModFiltering))
+        {
+            // ForceLoadAppearance already reapplies the pair after all overrides are saved
+            _performanceConfigurationManager.ChangeOverride(PairOverrideList.ModFiltering, Pair.UserData, add: true, reapplyModFilter: false);
+        }
+
         if (filters.HasFlag(AppearanceFilterReason.Threshold))
         {
             _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, Pair.UserData, add: true);

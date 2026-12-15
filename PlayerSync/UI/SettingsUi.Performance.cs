@@ -184,7 +184,8 @@ public partial class SettingsUi
             _playerPerformanceConfigService.Save();
         }
 
-        DrawVisibilityOverrides();
+        DrawUidOverrides(PairOverrideList.PairVisibility, "Override Visibility", "Adaptive Pair Visibility never filters pairs on this list.", 
+            ref _uidToAddForVisibilityOverride, ref _selectedVisibilityOverride);
     }
 
     private void DrawAdaptiveUsage(VramSystemData? systemData)
@@ -252,62 +253,6 @@ public partial class SettingsUi
         return changed;
     }
 
-    private void DrawVisibilityOverrides()
-    {
-        ImGuiHelpers.ScaledDummy(5f);
-        _uiShared.BigText("Override Visibility");
-        ImGuiHelpers.ScaledDummy(2);
-        UiSharedService.TextWrapped("Pairs in this list will never be subject to APV filtering.");
-
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##visibilityoverrideuids", ref _uidToAddForVisibilityOverride, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForVisibilityOverride.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
-            {
-                if (_performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, new(uidToAdd), add: true))
-                {
-                    Mediator.Publish(new AdaptiveVisibilityChangedMessage());
-                }
-                _uidToAddForVisibilityOverride = string.Empty;
-            }
-        }
-
-        var overrides = _performanceConfigurationManager.GetOverrides(PairOverrideList.PairVisibility);
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var list = ImRaii.ListBox("UID overrides"))
-        {
-            if (list)
-            {
-                for (int i = 0; i < overrides.Count; i++)
-                {
-                    var uid = overrides[i];
-                    if (ImGui.Selectable(uid + "##" + i, string.Equals(_selectedVisibilityOverride, uid, StringComparison.Ordinal)))
-                    {
-                        _selectedVisibilityOverride = uid;
-                    }
-                }
-            }
-        }
-
-        using (ImRaii.Disabled(_selectedVisibilityOverride == null))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID") && _selectedVisibilityOverride != null)
-            {
-                if (_performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, new(_selectedVisibilityOverride), add: false))
-                {
-                    Mediator.Publish(new AdaptiveVisibilityChangedMessage());
-                }
-                _selectedVisibilityOverride = null;
-            }
-        }
-
-        ImGui.Dummy(new Vector2(10));
-    }
-
     private static readonly int[] AdaptiveVisibilityUpdateIntervals = [15, 30, 60, 120];
 
     private void DrawPerformanceTextureCompression()
@@ -347,49 +292,9 @@ public partial class SettingsUi
             _uiShared.DrawHelpText("Downloads and applies automatically-compressed versions of other players' uncompressed textures.\n\nThis choice saves the most bandwidth, storage, and VRAM, but it does not clear out any uncompressed textures that have been already downloaded.");
         }
 
-        _uiShared.BigText("Override UIDs");
-        ImGuiHelpers.ScaledDummy(2);
-
-        UiSharedService.TextWrapped("The entries in the list below will always use source quality.");
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##overrideuids", ref _uidToAddForOverride, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForOverride.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
-            {
-                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoTextureCompression, new(uidToAdd), add: true);
-                _uidToAddForOverride = string.Empty;
-            }
-        }
-        var overrideList = _performanceConfigurationManager.GetOverrides(PairOverrideList.AutoTextureCompression);
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var lb = ImRaii.ListBox("UID overrides"))
-        {
-            if (lb)
-            {
-                for (int i = 0; i < overrideList.Count; i++)
-                {
-                    bool shouldBeSelected = string.Equals(_selectedOverrideEntry, overrideList[i], StringComparison.Ordinal);
-                    if (ImGui.Selectable(overrideList[i] + "##" + i, shouldBeSelected))
-                    {
-                        _selectedOverrideEntry = overrideList[i];
-                    }
-                }
-            }
-        }
-        using (ImRaii.Disabled(_selectedOverrideEntry == null || !overrideList.Contains(_selectedOverrideEntry, StringComparer.Ordinal)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID") && _selectedOverrideEntry != null)
-            {
-                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoTextureCompression, new(_selectedOverrideEntry), add: false);
-                _selectedOverrideEntry = null;
-            }
-        }
-
-        ImGui.Dummy(new Vector2(10));
+        DrawUidOverrides(PairOverrideList.AutoTextureCompression, "Override UIDs",
+            "Pairs on this list always use source quality.",
+            ref _uidToAddForOverride, ref _selectedOverrideEntry);
     }
 
     private void DrawPerformanceThresholdPausing()
@@ -532,48 +437,7 @@ public partial class SettingsUi
         }, PauseDuration.Indefinitely);
         _uiShared.DrawHelpText("Applies to fully paused pairs. Pairs paused indefinitely require a manual unpause.");
 
-        ImGui.Dummy(new Vector2(10));
-        _uiShared.BigText("Whitelisted UIDs");
-        UiSharedService.TextWrapped("The entries below are exempt from performance warnings and automatic threshold actions.");
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##ignoreuid", ref _uidToAddForIgnore, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForIgnore.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to whitelist"))
-            {
-                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, new(uidToAdd), add: true);
-                _uidToAddForIgnore = string.Empty;
-            }
-        }
-        var playerList = _performanceConfigurationManager.GetOverrides(PairOverrideList.AutoThresholdPausing);
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var lb = ImRaii.ListBox("UID whitelist"))
-        {
-            if (lb)
-            {
-                for (int i = 0; i < playerList.Count; i++)
-                {
-                    bool shouldBeSelected = string.Equals(_selectedEntry, playerList[i], StringComparison.Ordinal);
-                    if (ImGui.Selectable(playerList[i] + "##" + i, shouldBeSelected))
-                    {
-                        _selectedEntry = playerList[i];
-                    }
-                }
-            }
-        }
-        using (ImRaii.Disabled(_selectedEntry == null || !playerList.Contains(_selectedEntry, StringComparer.Ordinal)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID") && _selectedEntry != null)
-            {
-                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, new(_selectedEntry), add: false);
-                _selectedEntry = null;
-            }
-        }
-
-        ImGui.Dummy(new Vector2(10));
+        DrawUidOverrides(PairOverrideList.AutoThresholdPausing, "Override UIDs", "Pairs on this list are exempt from performance warnings and automatic threshold actions.", ref _uidToAddForIgnore, ref _selectedEntry);
     }
 
     private void DrawAutoHeightPausing()
@@ -735,48 +599,9 @@ public partial class SettingsUi
         }
 
         //UiSharedService.ColorTextWrapped("Paused pairs must be manually unpaused.", ImGuiColors.DalamudYellow);
-        ImGui.Dummy(new Vector2(10));
-
-        _uiShared.BigText("Whitelisted UIDs");
-        UiSharedService.TextWrapped("The entries in the list below will be ignored for all warnings and auto HEIGHT pause operations.");
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##ignoreheightuid", ref _uidToAddForHeightIgnore, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForHeightIgnore.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to Whitelist"))
-            {
-                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoHeightPausing, new(uidToAdd), add: true);
-                _uidToAddForHeightIgnore = string.Empty;
-            }
-        }
-        var playerHeightList = _performanceConfigurationManager.GetOverrides(PairOverrideList.AutoHeightPausing);
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var lb = ImRaii.ListBox("UID Whitelist"))
-        {
-            if (lb)
-            {
-                for (int i = 0; i < playerHeightList.Count; i++)
-                {
-                    bool shouldBeSelected = string.Equals(_selectedHeightEntry, playerHeightList[i], StringComparison.Ordinal);
-                    if (ImGui.Selectable(playerHeightList[i] + "##" + i, shouldBeSelected))
-                    {
-                        _selectedHeightEntry = playerHeightList[i];
-                    }
-                }
-            }
-        }
-        using (ImRaii.Disabled(_selectedHeightEntry == null || !playerHeightList.Contains(_selectedHeightEntry, StringComparer.Ordinal)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete Selected UID") && _selectedHeightEntry != null)
-            {
-                _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoHeightPausing, new(_selectedHeightEntry), add: false);
-                _selectedHeightEntry = null;
-            }
-        }
-        ImGui.Dummy(new Vector2(10));
+        DrawUidOverrides(PairOverrideList.AutoHeightPausing, "Override UIDs",
+            "Pairs on this list are exempt from height warnings and automatic height pausing.",
+            ref _uidToAddForHeightIgnore, ref _selectedHeightEntry);
     }
 
     private void DrawGameSettings()

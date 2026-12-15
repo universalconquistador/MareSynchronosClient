@@ -1,13 +1,16 @@
 using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Text.Json;
 
 namespace MareSynchronos.MareConfiguration;
 
 public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, TransientConfigService transientConfigService,
     ServerConfigService serverConfigService, NotesConfigService notesConfigService, ServerTagConfigService serverTagConfigService,
-    ZoneSyncConfigService zoneSyncConfigService, MareConfigService mareConfigService, CharaDataConfigService charaDataConfigService) : IHostedService
+    ZoneSyncConfigService zoneSyncConfigService, MareConfigService mareConfigService, CharaDataConfigService charaDataConfigService,
+    PlayerPerformanceConfigService performanceConfigService, ServerConfigurationManager serverConfigurationManager) : IHostedService
 {
     private readonly ILogger<ConfigurationMigrator> _logger = logger;
 
@@ -153,7 +156,12 @@ public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, Transi
             }
             notesConfigService.Current.Version = 1;
             notesConfigService.Save();
+        }
 
+        if (performanceConfigService.Current.Version == 1)
+        {
+            // we move this all into notes.json by service uri
+            MigratePerformanceOverrides();
         }
 
         // server tags migration
@@ -210,6 +218,45 @@ public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, Transi
 
             zoneSyncConfigService.Current.Version = 2;
             zoneSyncConfigService.Save();
+        }
+    }
+
+    private void MigratePerformanceOverrides()
+    {
+        var path = performanceConfigService.ConfigurationPath;
+        ServerNotesStorage? previous = null;
+        try
+        {
+            if (File.Exists(path))
+            {
+                previous = JsonSerializer.Deserialize<ServerNotesStorage>(File.ReadAllText(path));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _logger.LogWarning(ex, "Could not read performance overrides from {path}", path);
+
+            return;
+        }
+
+        if (previous != null && (previous.UIDsToOverrideVisibility?.Count > 0 || previous.UIDsToOverride?.Count > 0 || previous.UIDsToIgnore?.Count > 0 || previous.UIDsToIgnoreForHeightPausing?.Count > 0))
+        {
+            // Global overrides have no service identifiers, we default to whatever you connect to first #yolo
+            var notes = serverConfigurationManager.CurrentNotesStorage();
+            Merge(notes.UIDsToOverrideVisibility, previous.UIDsToOverrideVisibility);
+            Merge(notes.UIDsToOverride, previous.UIDsToOverride);
+            Merge(notes.UIDsToIgnore, previous.UIDsToIgnore);
+            Merge(notes.UIDsToIgnoreForHeightPausing, previous.UIDsToIgnoreForHeightPausing);
+            notesConfigService.Save();
+        }
+
+        performanceConfigService.Current.Version = 2;
+        performanceConfigService.Save();
+
+        static void Merge(List<string> current, List<string>? previous)
+        {
+            var entries = (previous ?? []).Where(uid => !string.IsNullOrWhiteSpace(uid)).Select(uid => uid.Trim());
+            current.AddRange(entries.Except(current, StringComparer.OrdinalIgnoreCase));
         }
     }
 

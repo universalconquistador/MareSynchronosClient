@@ -635,7 +635,7 @@ public class ServerConfigurationManager
         }
     }
 
-    internal void SaveNotes()
+    public void SaveNotes()
     {
         _notesConfig.Save();
     }
@@ -735,10 +735,17 @@ public class ServerConfigurationManager
         SetNoteForUid(uid, note, save: true);
     }
 
-    private ServerNotesStorage CurrentNotesStorage()
+    public ServerNotesStorage CurrentNotesStorage()
     {
-        TryCreateCurrentNotesStorage();
-        return _notesConfig.Current.ServerNotes[RealApiUrl];
+        var notes = _notesConfig.Current.ServerNotes;
+        var service = RealApiUrl;
+        if (!notes.TryGetValue(service, out var storage))
+        {
+            storage = new();
+            notes[service] = storage;
+        }
+
+        return storage;
     }
 
     private ServerTagStorage CurrentServerTagStorage()
@@ -749,19 +756,22 @@ public class ServerConfigurationManager
 
     private void EnsureMainExists()
     {
-        if (_configService.Current.ServerStorage.Count == 0 || !string.Equals(_configService.Current.ServerStorage[0].ServerUri, ApiController.MainServiceUri, StringComparison.OrdinalIgnoreCase))
-        {
-            _configService.Current.ServerStorage.Insert(0, new ServerStorage() { ServerUri = ApiController.MainServiceUri, ServerName = ApiController.MainServer, UseOAuth2 = true });
-        }
-        Save();
-    }
+        var servers = _configService.Current.ServerStorage;
+        var selected = servers.ElementAtOrDefault(_configService.Current.CurrentServer);
+        var main = servers.Find(server => string.Equals(server.ServerUri, ApiController.MainServiceUri, StringComparison.OrdinalIgnoreCase));
 
-    private void TryCreateCurrentNotesStorage()
-    {
-        if (!_notesConfig.Current.ServerNotes.ContainsKey(RealApiUrl))
+        if (main == null)
         {
-            _notesConfig.Current.ServerNotes[RealApiUrl] = new();
+            servers.Insert(0, new ServerStorage { ServerUri = ApiController.MainServiceUri, ServerName = ApiController.MainServer, UseOAuth2 = true });
         }
+        else if (main != servers[0])
+        {
+            servers.Remove(main);
+            servers.Insert(0, main);
+        }
+
+        _configService.Current.CurrentServer = selected == null ? 0 : servers.IndexOf(selected);
+        Save();
     }
 
     private void TryCreateCurrentServerTagStorage()

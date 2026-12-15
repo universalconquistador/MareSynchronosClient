@@ -1,5 +1,4 @@
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
@@ -325,50 +324,26 @@ public partial class SettingsUi
 
     private void DrawDjSoundFiles()
     {
-        ImGuiHelpers.ScaledDummy(5f);
-        _uiShared.BigText("Additional DJ Sound Files");
-        UiSharedService.TextWrapped("Add exact scd filenames such as mycoolsong.scd to detect DJs the next time a song starts.");
+        var (file, add) = _uiShared.DrawListEditorControls("Additional DJ Sound Files",
+            "Add exact scd filenames such as mycoolsong.scd to detect DJs the next time a song starts.",
+            "Filename.scd", 256, ref _djSoundToAdd, ref _selectedDjSound, CanAddDjSound);
 
         var config = _playerPerformanceConfigService.Current;
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##djSoundFile", ref _djSoundToAdd, 256);
-        ImGui.SameLine();
-        var name = _djSoundToAdd.Trim();
-        bool valid = name.Length > 4 && name.EndsWith(".scd", StringComparison.OrdinalIgnoreCase) && !name.AsSpan().ContainsAny("\\/:*?\"<>|");
-        using (ImRaii.Disabled(!valid || _performanceConfigurationManager.IsDjSound(name)))
+        if (file != null)
         {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add sound file"))
-            {
-                config.AdditionalDjSoundFiles = [.. config.AdditionalDjSoundFiles, name];
-                _playerPerformanceConfigService.Save();
-                _djSoundToAdd = string.Empty;
-            }
+            config.AdditionalDjSoundFiles = add
+                ? [.. config.AdditionalDjSoundFiles, file]
+                : Array.FindAll(config.AdditionalDjSoundFiles, name => !string.Equals(name, file, StringComparison.OrdinalIgnoreCase));
+            _playerPerformanceConfigService.Save();
         }
 
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var list = ImRaii.ListBox("DJ sound files"))
-        {
-            if (list)
-            {
-                foreach (var file in config.AdditionalDjSoundFiles)
-                {
-                    if (ImGui.Selectable(file, string.Equals(file, _selectedDjSound, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        _selectedDjSound = file;
-                    }
-                }
-            }
-        }
+        UiSharedService.DrawListEntries(config.AdditionalDjSoundFiles.Select(name => (name, (string?)null)), ref _selectedDjSound, StringComparison.OrdinalIgnoreCase);
+    }
 
-        using (ImRaii.Disabled(_selectedDjSound == null))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected sound file"))
-            {
-                config.AdditionalDjSoundFiles = Array.FindAll(config.AdditionalDjSoundFiles, file => !string.Equals(file, _selectedDjSound, StringComparison.OrdinalIgnoreCase));
-                _playerPerformanceConfigService.Save();
-                _selectedDjSound = null;
-            }
-        }
+    private bool CanAddDjSound(string name)
+    {
+        return name.Length > 4 && name.EndsWith(".scd", StringComparison.OrdinalIgnoreCase) && !name.AsSpan().ContainsAny("\\/:*?\"<>|")
+            && !_performanceConfigurationManager.IsDjSound(name);
     }
 
     private void DrawSyncMusic()
@@ -587,53 +562,7 @@ public partial class SettingsUi
             }
         }
 
-        _uiShared.BigText("Override UIDs");
-        ImGuiHelpers.ScaledDummy(2);
-
-        UiSharedService.TextWrapped("The entries in the list below will not have filtering applied.");
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##filteroverrideuids", ref _uidToAddForOverrideFilter, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForOverrideFilter.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
-            {
-                var pair = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, uidToAdd, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(u.UserData.Alias, uidToAdd, StringComparison.OrdinalIgnoreCase));
-
-                _performanceConfigurationManager.ChangeOverride(PairOverrideList.ModFiltering, pair?.UserData ?? new(uidToAdd), add: true);
-                _uidToAddForOverrideFilter = string.Empty;
-            }
-        }
-        var overrideList = _performanceConfigurationManager.GetOverrides(PairOverrideList.ModFiltering);
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var lb = ImRaii.ListBox("UID Filter Overrides"))
-        {
-            if (lb)
-            {
-                for (int i = 0; i < overrideList.Count; i++)
-                {
-                    bool shouldBeSelected = string.Equals(_selectedOverrideFilterEntry, overrideList[i], StringComparison.Ordinal);
-                    if (ImGui.Selectable(overrideList[i] + "##" + i, shouldBeSelected))
-                    {
-                        _selectedOverrideFilterEntry = overrideList[i];
-                    }
-                }
-            }
-        }
-        using (ImRaii.Disabled(_selectedOverrideFilterEntry == null || !overrideList.Contains(_selectedOverrideFilterEntry, StringComparer.Ordinal)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID") && _selectedOverrideFilterEntry is { } pairId)
-            {
-                var pair = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, pairId, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(u.UserData.Alias, pairId, StringComparison.OrdinalIgnoreCase));
-
-                _performanceConfigurationManager.ChangeOverride(PairOverrideList.ModFiltering, pair?.UserData ?? new(pairId), add: false);
-                _selectedOverrideFilterEntry = null;
-            }
-        }
+        DrawUidOverrides(PairOverrideList.ModFiltering, "Override UIDs", "Pairs on this list are exempt from mod filtering.", ref _uidToAddForOverrideFilter, ref _selectedOverrideFilterEntry);
     }
 
     private void DrawAddonPlugins()

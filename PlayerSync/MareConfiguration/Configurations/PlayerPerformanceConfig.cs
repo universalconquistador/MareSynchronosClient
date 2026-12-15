@@ -43,7 +43,6 @@ public class PlayerPerformanceConfig : IMareConfiguration
     public bool EnableAdaptivePairVisibility { get; set; } = false;
     public bool ApplyAdaptiveFilteringToDirectPairs { get; set; } = false;
     public bool EnableAdaptivePairVisibilityDuringInstancedContent { get; set; } = true;
-    public string[] UIDsToOverrideVisibility { get; set; } = [];
     public string[] AdditionalDjSoundFiles { get; set; } = ["dam.scd", "lolo.scd"];
     public int MaxLoadedPairs { get; set; }
     public int PairVisibilityUpdateFrequencySeconds { get; set; } = 15;
@@ -60,15 +59,12 @@ public class PlayerPerformanceConfig : IMareConfiguration
     public bool AutoPausePlayersWithPreferredPermissionsExceedingThresholds { get; set; } = false;
     public int VRAMSizeAutoPauseThresholdMiB { get; set; } = 550;
     public int TrisAutoPauseThresholdThousands { get; set; } = 250;
-    public List<string> UIDsToIgnore { get; set; } = new();
     public bool AutoPausePlayersExceedingHeightThresholds { get; set; } = false;
     public bool NoAutoPauseDirectPairs { get; set; } = true;
     public bool WarnOnAutoHeightExceedingThreshold {  get; set; } = false;
     public float MaxHeightMultiplier { get; set; } = 200f;
     public bool MaxHeightManual { get; set; } = false;
     public int MaxHeightAbsolute { get; set; } = 366;
-    public List<string> UIDsToIgnoreForHeightPausing { get; set; } = new();
-    public List<string> UIDsToOverride { get; set; } = new();
     public PauseDuration PauseDurationAutoPauseExceedingThresholds { get; set; } = PauseDuration.Indefinitely;
     public PauseDuration PauseDurationAutoPauseExceedingHeightThresholds { get; set; } = PauseDuration.Indefinitely;
     public bool WarnOnPausedExceedingThresholds { get; set; } = true;

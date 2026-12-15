@@ -13,7 +13,7 @@ public partial class IpcProvider
     {
         foreach (var list in Enum.GetValues<PairOverrideList>())
         {
-            var getUids = _pi.GetIpcProvider<Task<string[]?>>($"PlayerSync.GetUidsFromOverrideList{list}");
+            var getUids = _pi.GetIpcProvider<Task<List<(string uid, string? name)>?>>($"PlayerSync.GetUidsFromOverrideList{list}");
             getUids.RegisterFunc(() => _dalamudUtil.RunOnFrameworkThread(() => GetOverrideUids(list)));
             _unregisterOverrideListIpcs.Add(getUids.UnregisterFunc);
 
@@ -35,21 +35,21 @@ public partial class IpcProvider
         }
     }
 
-    private string[]? GetOverrideUids(PairOverrideList list)
+    private List<(string uid, string? name)>? GetOverrideUids(PairOverrideList list)
     {
-        var uids = new List<string>();
+        var uids = new List<(string uid, string? name)>();
         foreach (var entry in _performanceConfigurationManager.GetOverrides(list))
         {
-            var user = ResolveOverrideUser(entry);
+            var user = ResolveOverrideUser(entry.UID);
             if (user == null)
             {
                 return null;
             }
 
-            uids.Add(user.UID);
+            uids.Add((user.UID, entry.Name));
         }
 
-        return uids.Distinct(StringComparer.Ordinal).ToArray();
+        return uids.DistinctBy(entry => entry.uid, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private UserData? ResolveOverrideUser(string? uidOrAlias)
@@ -61,7 +61,9 @@ public partial class IpcProvider
 
         var value = uidOrAlias.Trim();
 
-        return _pairManager.GetUserDataByAliasOrUid(value) ?? _apiController.BlockedPairs.Pairs?.FirstOrDefault(pair => string.Equals(pair.User.UID, value, StringComparison.Ordinal) || string.Equals(pair.User.Alias, value, StringComparison.Ordinal))?.User;
+        return _pairManager.GetPairByAliasOrUID(value)?.UserData
+            ?? _apiController.BlockedPairs.Pairs?.FirstOrDefault(pair => string.Equals(pair.User.UID, value, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(pair.User.Alias, value, StringComparison.OrdinalIgnoreCase))?.User;
     }
 
     private bool AddNameToOverrideList(PairOverrideList list, string playerName, string? world)

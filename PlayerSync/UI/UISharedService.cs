@@ -701,6 +701,111 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         }
     }
 
+    private static float ListEditorWidth => ImGui.GetContentRegionAvail().X * 0.5f;
+
+    public (string? Value, bool Add) DrawListEditorControls(string title, string description, string hint, int maxLength,
+        ref string input, ref string? selection, Func<string, bool>? canAdd = null)
+    {
+        Ui.AddVerticalSpace(5);
+        BigText(title);
+        Ui.AddVerticalSpace(2);
+        TextWrapped(description);
+        Ui.AddVerticalSpace(5);
+
+        const string add = "Add";
+        const string remove = "Remove";
+        var style = ImGui.GetStyle();
+        float width = ListEditorWidth;
+        float actionsWidth = GetIconTextButtonSize(FontAwesomeIcon.Plus, add) + style.ItemSpacing.X + GetIconTextButtonSize(FontAwesomeIcon.Trash, remove);
+        float inputWidth = width - actionsWidth - style.ItemSpacing.X;
+        bool inline = inputWidth >= ImGui.CalcTextSize(hint).X + 2 * style.FramePadding.X;
+
+        ImGui.SetNextItemWidth(inline ? inputWidth : width);
+        ImGui.InputTextWithHint("##listInput", hint, ref input, maxLength);
+        if (inline)
+        {
+            ImGui.SameLine();
+        }
+
+        (string? Value, bool Add) change = default;
+        var value = input.Trim();
+        using (ImRaii.Disabled(value.Length == 0 || canAdd?.Invoke(value) == false))
+        {
+            if (IconTextButton(FontAwesomeIcon.Plus, add))
+            {
+                change = (value, true);
+                input = string.Empty;
+            }
+        }
+
+        if (actionsWidth <= width)
+        {
+            ImGui.SameLine();
+        }
+
+        using (ImRaii.Disabled(selection == null))
+        {
+            if (IconTextButton(FontAwesomeIcon.Trash, remove))
+            {
+                change = (selection, false);
+                selection = null;
+            }
+        }
+
+        return change;
+    }
+
+    public static void DrawListEntries(IEnumerable<(string Value, string? Name)> entries, ref string? selection,
+        StringComparison comparison = StringComparison.Ordinal, bool copyOnClick = false)
+    {
+        var style = ImGui.GetStyle();
+        float height = 5 * ImGui.GetTextLineHeightWithSpacing() - style.ItemSpacing.Y + 2 * style.FramePadding.Y;
+        using (var box = ImRaii.ListBox("##listEntries", new Vector2(ListEditorWidth, height)))
+        {
+            if (box)
+            {
+                bool hasSelection = false;
+                int i = 0;
+                float rowWidth = ImGui.GetContentRegionAvail().X;
+                foreach (var (value, name) in entries)
+                {
+                    bool selected = string.Equals(selection, value, comparison);
+                    var display = string.IsNullOrWhiteSpace(name) ? value : $"{value} ({name})";
+
+                    if (ImGui.Selectable($"{display}##{i++}", selected))
+                    {
+                        selection = value;
+                        selected = true;
+                    }
+
+                    if (copyOnClick)
+                    {
+                        CopyUidOnClick(value);
+                    }
+
+                    if (ImGui.IsItemHovered() && ImGui.CalcTextSize(display).X > rowWidth)
+                    {
+                        AttachToolTip(display);
+                    }
+
+                    hasSelection |= selected;
+                }
+
+                if (i == 0)
+                {
+                    ImGui.TextDisabled("No entries yet");
+                }
+
+                if (!hasSelection)
+                {
+                    selection = null;
+                }
+            }
+        }
+
+        Ui.AddVerticalSpace(5);
+    }
+
     public string? DrawPausedPairFilters(string id, ref string filter)
     {
         const string filterLabel = "Filter";

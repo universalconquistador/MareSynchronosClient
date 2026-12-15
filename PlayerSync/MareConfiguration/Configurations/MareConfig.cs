@@ -90,7 +90,6 @@ public class MareConfig : IMareConfiguration
     public bool FilterMinionsAndMounts { get; set; } = false;
     public bool FilterPets { get; set; } = false;
     public bool DoFilteringBidirectionDirectPairs { get; set; } = true;
-    public List<string> UIDsToOverrideFilter { get; set; } = new();
     public bool OverrideCdnTimeZone { get; set; } = false;
     public string OverrideCdnTimeZoneId { get; set; } = string.Empty;
     public bool IgnoreWarningOverrideCdnTimeZone { get; set; } = false;

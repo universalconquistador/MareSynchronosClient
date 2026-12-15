@@ -65,10 +65,7 @@ public class Pair
         get
         {
             var config = _configService.Current;
-            var overrides = config.UIDsToOverrideFilter;
-            return (!config.DoFilteringBidirectionDirectPairs && IndividualPairStatus == IndividualPairStatus.Bidirectional)
-                || overrides.Contains(UserData.UID, StringComparer.OrdinalIgnoreCase)
-                || overrides.Contains(UserData.Alias, StringComparer.OrdinalIgnoreCase);
+            return (!config.DoFilteringBidirectionDirectPairs && IndividualPairStatus == IndividualPairStatus.Bidirectional) || PerformanceConfigurationManager.HasOverride(_serverConfigurationManager.CurrentNotesStorage().UIDsToOverrideFilter, UserData);
         }
     }
     internal long AdaptiveAppearanceBytes = -1;
@@ -258,14 +255,7 @@ public class Pair
             return;
         }
 
-        var filters = AppearanceFilterReasons;
-        if (filters.HasFlag(AppearanceFilterReason.ModFiltering) && !_configService.Current.UIDsToOverrideFilter.Contains(UserData.UID, StringComparer.OrdinalIgnoreCase))
-        {
-            _configService.Current.UIDsToOverrideFilter = [.. _configService.Current.UIDsToOverrideFilter, UserData.UID];
-            _configService.Save();
-        }
-
-        DataHandler?.AddPerformanceFilterOverrides(filters);
+        DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
         _mediator.Publish(new ReapplyCachedPairDataMessage(this, ForceLoadEvenIfFiltered: true));
     }
 
