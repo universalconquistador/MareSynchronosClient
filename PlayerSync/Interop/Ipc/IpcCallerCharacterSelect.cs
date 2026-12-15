@@ -6,6 +6,7 @@ namespace MareSynchronos.Interop.Ipc;
 
 public sealed class IpcCallerCharacterSelect : IIpcCaller
 {
+    private const string PluginName = "CharacterSelectPlugin";
     private readonly ILogger<IpcCallerCharacterSelect> _logger;
     private readonly IDalamudPluginInterface _pi;
     private readonly ICallGateSubscriber<string?> _getSyncedName;
@@ -15,6 +16,7 @@ public sealed class IpcCallerCharacterSelect : IIpcCaller
         _logger = logger;
         _pi = pluginInterface;
         _getSyncedName = pluginInterface.GetIpcSubscriber<string?>("CharacterSelect.GetSyncedName");
+        _pi.ActivePluginsChanged += OnActivePluginsChanged;
         CheckAPI();
     }
 
@@ -24,7 +26,7 @@ public sealed class IpcCallerCharacterSelect : IIpcCaller
 
     public void CheckAPI()
     {
-        APIAvailable = _getSyncedName.HasFunction && _pi.InstalledPlugins.Any(p => p.IsLoaded && string.Equals(p.InternalName, "CharacterSelectPlugin", StringComparison.OrdinalIgnoreCase));
+        APIAvailable = _getSyncedName.HasFunction && IIpcCaller.IsPluginLoaded(_pi, PluginName);
     }
 
     public string? GetSyncedName()
@@ -40,7 +42,16 @@ public sealed class IpcCallerCharacterSelect : IIpcCaller
         }
     }
 
+    private void OnActivePluginsChanged(IActivePluginsChangedEventArgs args)
+    {
+        if (IIpcCaller.IsPluginChange(_pi, args, PluginName))
+        {
+            CheckAPI();
+        }
+    }
+
     public void Dispose()
     {
+        _pi.ActivePluginsChanged -= OnActivePluginsChanged;
     }
 }

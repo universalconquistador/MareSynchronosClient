@@ -12,6 +12,8 @@ namespace MareSynchronos.Interop.Ipc;
 
 public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcCaller
 {
+    private const string PluginName = "Glamourer";
+    private volatile bool _pluginAvailable;
     private readonly ILogger<IpcCallerGlamourer> _logger;
     private readonly IDalamudPluginInterface _pi;
     private readonly DalamudUtilService _dalamudUtil;
@@ -55,12 +57,21 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         _dalamudUtil = dalamudUtil;
         _mareMediator = mareMediator;
         _autoReloadGearChanged = AutoReloadGearChanged.Subscriber(pi, enabled => _autoReloadGearEnabled = enabled);
-        _initialized = Initialized.Subscriber(pi, CheckAPI);
+        _initialized = Initialized.Subscriber(pi, () =>
+        {
+            // Glamourer can initialize before Dalamud reports it as loaded!
+            if (_pluginAvailable)
+            {
+                CheckAPI();
+            }
+        });
         _disposed = Disposed.Subscriber(pi, () =>
         {
             APIAvailable = false;
             _autoReloadGearEnabled = false;
         });
+        _pi.ActivePluginsChanged += UpdatePluginState;
+        UpdatePluginState();
         CheckAPI();
 
         _glamourerStateChanged = StateChanged.Subscriber(pi, GlamourerChanged);
@@ -73,6 +84,7 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
 
     protected override void Dispose(bool disposing)
     {
+        _pi.ActivePluginsChanged -= UpdatePluginState;
         base.Dispose(disposing);
 
         _initialized.Dispose();
@@ -88,48 +100,41 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
     public string Description => "Adds functionality to change and store appearance of players, customization and equip. Requires Penumbra to be installed and activated to work. Can also add preview options to the Changed Items tab for Penumbra.";
     public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
 
+    private void UpdatePluginState(IActivePluginsChangedEventArgs? args = null)
+    {
+        if (args == null || IIpcCaller.IsPluginChange(_pi, args, PluginName))
+        {
+            _pluginAvailable = IIpcCaller.IsPluginLoaded(_pi, PluginName, new Version(1, 3, 0, 10));
+        }
+    }
+
     public void CheckAPI()
     {
-        bool apiAvailable = false;
+        bool apiAvailable;
         try
         {
-            bool versionValid = (_pi.InstalledPlugins
-                .FirstOrDefault(p => string.Equals(p.InternalName, "Glamourer", StringComparison.OrdinalIgnoreCase))
-                ?.Version ?? new Version(0, 0, 0, 0)) >= new Version(1, 3, 0, 10);
-            try
-            {
-                var version = _glamourerApiVersions.Invoke();
-                if (version is { Major: 1, Minor: >= 1 } && versionValid)
-                {
-                    apiAvailable = true;
-                }
-            }
-            catch
-            {
-                // ignore
-            }
-
-            if (apiAvailable && !APIAvailable)
-            {
-                _autoReloadGearEnabled = GetAutoReloadGearEnabled();
-            }
-
-            _shownGlamourerUnavailable = _shownGlamourerUnavailable && !apiAvailable;
-
-            APIAvailable = apiAvailable;
+            apiAvailable = _pluginAvailable && _glamourerApiVersions.Invoke() is { Major: 1, Minor: >= 1 };
         }
         catch
         {
-            APIAvailable = apiAvailable;
+            apiAvailable = false;
         }
-        finally
+
+        if (apiAvailable && !APIAvailable)
         {
-            if (!apiAvailable && !_shownGlamourerUnavailable)
-            {
-                _shownGlamourerUnavailable = true;
-                _mareMediator.Publish(new NotificationMessage("Glamourer inactive", "Your Glamourer installation is not active or out of date. Update Glamourer to continue to use PlayerSync. If you just updated Glamourer, ignore this message.",
-                    NotificationType.Error));
-            }
+            _autoReloadGearEnabled = GetAutoReloadGearEnabled();
+        }
+
+        APIAvailable = apiAvailable;
+        if (apiAvailable)
+        {
+            _shownGlamourerUnavailable = false;
+        }
+        else if (!_shownGlamourerUnavailable)
+        {
+            _shownGlamourerUnavailable = true;
+            _mareMediator.Publish(new NotificationMessage("Glamourer inactive", "Your Glamourer installation is not active or out of date. Update Glamourer to continue to use PlayerSync. If you just updated Glamourer, ignore this message.",
+                NotificationType.Error));
         }
     }
 

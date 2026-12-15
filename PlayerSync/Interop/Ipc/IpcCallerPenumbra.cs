@@ -15,6 +15,8 @@ namespace MareSynchronos.Interop.Ipc;
 
 public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCaller
 {
+    private const string PluginName = "Penumbra";
+    private volatile bool _pluginAvailable;
     private readonly IDalamudPluginInterface _pi;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly MareMediator _mareMediator;
@@ -100,6 +102,8 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _resolveGameObjectPath = new ResolveGameObjectPath(pi);
         _penumbraGameObjectResourcePathResolved = GameObjectResourcePathResolved.Subscriber(pi, ResourceLoaded);
 
+        _pi.ActivePluginsChanged += UpdatePluginState;
+        UpdatePluginState();
         CheckAPI();
         CheckModDirectory();
 
@@ -116,39 +120,35 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     public string Description => "Runtime mod loader and manager.";
     public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
 
+    private void UpdatePluginState(IActivePluginsChangedEventArgs? args = null)
+    {
+        if (args == null || IIpcCaller.IsPluginChange(_pi, args, PluginName))
+        {
+            _pluginAvailable = IIpcCaller.IsPluginLoaded(_pi, PluginName, new Version(1, 2, 0, 22));
+        }
+    }
+
     public void CheckAPI()
     {
-        bool penumbraAvailable = false;
         try
         {
-            var penumbraVersion = (_pi.InstalledPlugins
-                .FirstOrDefault(p => string.Equals(p.InternalName, "Penumbra", StringComparison.OrdinalIgnoreCase))
-                ?.Version ?? new Version(0, 0, 0, 0));
-            penumbraAvailable = penumbraVersion >= new Version(1, 2, 0, 22);
-            try
-            {
-                penumbraAvailable &= _penumbraEnabled.Invoke();
-            }
-            catch
-            {
-                penumbraAvailable = false;
-            }
-            _shownPenumbraUnavailable = _shownPenumbraUnavailable && !penumbraAvailable;
-            APIAvailable = penumbraAvailable;
+            APIAvailable = _pluginAvailable && _penumbraEnabled.Invoke();
         }
         catch
         {
-            APIAvailable = penumbraAvailable;
+            APIAvailable = false;
         }
-        finally
+
+        if (APIAvailable)
         {
-            if (!penumbraAvailable && !_shownPenumbraUnavailable)
-            {
-                _shownPenumbraUnavailable = true;
-                _mareMediator.Publish(new NotificationMessage("Penumbra inactive",
-                    "Your Penumbra installation is not active or out of date. Update Penumbra and/or the Enable Mods setting in Penumbra to continue to use PlayerSync. If you just updated Penumbra, ignore this message.",
-                    NotificationType.Error));
-            }
+            _shownPenumbraUnavailable = false;
+        }
+        else if (!_shownPenumbraUnavailable)
+        {
+            _shownPenumbraUnavailable = true;
+            _mareMediator.Publish(new NotificationMessage("Penumbra inactive",
+                "Your Penumbra installation is not active or out of date. Update Penumbra and/or the Enable Mods setting in Penumbra to continue to use PlayerSync. If you just updated Penumbra, ignore this message.",
+                NotificationType.Error));
         }
     }
 
@@ -184,6 +184,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
 
     protected override void Dispose(bool disposing)
     {
+        _pi.ActivePluginsChanged -= UpdatePluginState;
         base.Dispose(disposing);
 
         //_redrawManager.Cancel();
@@ -495,6 +496,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
 
     private void PenumbraDispose()
     {
+        APIAvailable = false;
         _actorFromDrawObject = null;
         ModDirectory = string.Empty;
         _mareMediator.Publish(new PenumbraDisposedMessage());
