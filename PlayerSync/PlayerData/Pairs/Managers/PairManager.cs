@@ -144,9 +144,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                 data.Groups.Add(dto.GID);
             }
 
-            // A ZoneSync join can change permissions for a pair already connected through another group
-            if (pair.IndividualPairStatus != API.Data.Enum.IndividualPairStatus.Bidirectional && _allGroups.TryGetValue(dto.Group, out var group) && group.PublicData.IsZoneSync
-                && (data.OwnPermissions != dto.SelfToOtherPermissions || data.OtherPermissions != dto.OtherToSelfPermissions))
+            if (data.OwnPermissions != dto.SelfToOtherPermissions || data.OtherPermissions != dto.OtherToSelfPermissions)
             {
                 if (pair.IsPaused && !dto.SelfToOtherPermissions.IsPaused())
                 {
