@@ -1,4 +1,4 @@
-using Dalamud.Plugin;
+﻿using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
 using Microsoft.Extensions.Logging;
 
@@ -21,7 +21,7 @@ public sealed class IpcCallerCharacterSelect : IIpcCaller
     }
 
     public bool APIAvailable { get; private set; }
-    public string Description => "Shares your CharacterSelect+ name with other players.";
+    public string Description => "Character Select+ allows you to create, save, and instantly apply fully customized character profiles with the press of a button. Switch between your OCs effortlessly using /select CharacterName, applying Penumbra Collections, Glamourer Designs, Customize+ Profiles, and Honorific Titles in one command.\n\nWhile profile switching is its core purpose, Character Select+ includes additional features:\n• Advanced Mode – Create custom macro setups for deeper character customization.\n• Profile-Specific Designs – Use multiple outfits, styles, and looks per character.\n• Favorites & Sorting – Keep profiles organized by name, date, or importance.\n• Quick Swap Bar! \n• One-Click Macro Execution – Run predefined commands instantly when selecting a character.\n\nWhether you're roleplaying, gposing, or just love quick customization, Character Select+ makes switching between characters faster, easier, and seamless.\n";
     public string RepoUrl => "https://raw.githubusercontent.com/IcarusXIV/Character-Select-/master/CharacterSelectPlugin/repo.json";
 
     public void CheckAPI()
