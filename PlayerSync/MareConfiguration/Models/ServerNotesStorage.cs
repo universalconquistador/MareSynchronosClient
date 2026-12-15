@@ -1,4 +1,5 @@
-﻿using System.Collections.Concurrent;
+﻿using MareSynchronos.Interop.Ipc.Enums;
+using System.Collections.Concurrent;
 
 namespace MareSynchronos.MareConfiguration.Models;
 
@@ -12,6 +13,7 @@ public class ServerNotesStorage
     public Dictionary<string, PauseReason> PausedUids { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> PauseNotes { get; set; } = new(StringComparer.Ordinal);
     public List<string> PairingBlacklistUids { get; set; } = new();
+    public ConcurrentDictionary<string, PairFilterType> IpcPairFilters { get; set; } = new(StringComparer.Ordinal);
     public List<string> UIDsToOverrideFilter { get; set; } = new();
     public List<string> UIDsToOverrideVisibility { get; set; } = new();
     public List<string> UIDsToOverride { get; set; } = new();

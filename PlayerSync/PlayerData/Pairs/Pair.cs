@@ -2,6 +2,7 @@
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto.User;
+using MareSynchronos.Interop.Ipc.Enums;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Factories;
@@ -58,7 +59,8 @@ public class Pair
     public AppearanceFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? AppearanceFilterReason.None;
     public bool CanForceLoadAppearance => IsAppearanceFiltered && IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
     public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
-    public bool ShouldFilterMods => _configService.Current.FilterMods && !BypassesModFiltering;
+    public PairFilterType IpcFilter => _serverConfigurationManager.CurrentNotesStorage().IpcPairFilters.GetValueOrDefault(UserData.UID);
+    public bool ShouldFilterMods => IpcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
     public bool ShouldReapplyTeleportFilter => DataHandler?.HasFilterableTeleports == true && !BypassesModFiltering;
     public bool BypassesModFiltering
     {
@@ -248,6 +250,30 @@ public class Pair
         }
     }
 
+    public bool SetIpcFilter(PairFilterType type)
+    {
+        var filters = _serverConfigurationManager.CurrentNotesStorage().IpcPairFilters;
+        var uid = UserData.UID;
+        bool changed;
+        if (type == PairFilterType.None)
+        {
+            changed = filters.TryRemove(uid, out _);
+        }
+        else
+        {
+            changed = filters.TryGetValue(uid, out var current) ? current != type && filters.TryUpdate(uid, type, current) : filters.TryAdd(uid, type);
+        }
+
+        if (!changed)
+        {
+            return false;
+        }
+
+        _serverConfigurationManager.SaveNotes();
+
+        return true;
+    }
+
     public void ForceLoadAppearance()
     {
         if (!CanForceLoadAppearance)
@@ -255,6 +281,7 @@ public class Pair
             return;
         }
 
+        SetIpcFilter(PairFilterType.None);
         DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
         _mediator.Publish(new ReapplyCachedPairDataMessage(this, ForceLoadEvenIfFiltered: true));
     }

@@ -304,6 +304,36 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return false;
     }
 
+    internal unsafe List<nint> GetPlayerAddressesOnFramework(IEnumerable<ulong> contentIds)
+    {
+        EnsureIsOnFramework();
+        // Look up all tracked players in one pass vs scanning the object table once per handler
+        var remaining = contentIds.ToHashSet();
+        remaining.Remove(0);
+        List<nint> addresses = [];
+        if (remaining.Count == 0)
+        {
+            return addresses;
+        }
+
+        foreach (var player in _objectTable.PlayerObjects)
+        {
+            nint address = player.Address;
+            if (address == nint.Zero || !player.IsValid() || !remaining.Remove(((BattleChara*)address)->Character.ContentId))
+            {
+                continue;
+            }
+
+            addresses.Add(address);
+            if (remaining.Count == 0)
+            {
+                break;
+            }
+        }
+
+        return addresses;
+    }
+
     /// <summary>
     /// Register a game object handler to be tracked/updated by the main Framework loop
     /// </summary>

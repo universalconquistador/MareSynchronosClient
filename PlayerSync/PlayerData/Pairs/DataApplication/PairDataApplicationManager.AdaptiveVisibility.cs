@@ -1,5 +1,6 @@
 using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Extensions;
+using MareSynchronos.Interop.Ipc.Enums;
 using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.VramTools;
@@ -33,7 +34,7 @@ public sealed partial class PairDataApplicationManager
         Interlocked.Exchange(ref _lastAdaptiveScan, 0);
     }
 
-    public bool CanApplyAdaptiveFiltering(Pair pair) => IsAdaptiveVisibilityEnabled && !BypassAdaptiveFiltering(pair);
+    public bool CanApplyAdaptiveFiltering(Pair pair) => IsAdaptiveVisibilityEnabled && pair.IpcFilter == PairFilterType.None && !BypassAdaptiveFiltering(pair);
 
     private void ResetAdaptiveVisibility()
     {
@@ -335,7 +336,7 @@ public sealed partial class PairDataApplicationManager
             {
                 _adaptiveVisibilityWasEnabled = false;
                 ResetAdaptiveVisibility();
-                foreach (var pair in _pairManager.GetOnlineUserPairs().Where(pair => pair.IsFilteredByAdaptiveVisibility))
+                foreach (var pair in _pairManager.GetOnlineUserPairs().Where(pair => pair.IsFilteredByAdaptiveVisibility && pair.IpcFilter == PairFilterType.None))
                 {
                     QueueAppearanceReapply(pair);
                 }
@@ -386,7 +387,8 @@ public sealed partial class PairDataApplicationManager
                 _nearbyPairs = [];
                 foreach (var player in nearby)
                 {
-                    if (_pairManager.TryGetPairByIdent(player.Ident, out var pair) && pair != null)
+                    // IPC filters do not participate in automatic loading, pairs remain filtered regardless
+                    if (_pairManager.TryGetPairByIdent(player.Ident, out var pair) && pair != null && pair.IpcFilter == PairFilterType.None)
                     {
                         _nearbyPairs[pair] = (player.Priority, player.Distance);
                     }
@@ -394,7 +396,7 @@ public sealed partial class PairDataApplicationManager
 
                 foreach (var pair in _loadedPairs.Keys.ToArray())
                 {
-                    if (!pair.IsOnline || !pair.IsVisible || BypassAdaptiveFiltering(pair))
+                    if (!pair.IsOnline || !pair.IsVisible || !CanApplyAdaptiveFiltering(pair))
                     {
                         _loadedPairs.Remove(pair);
                     }

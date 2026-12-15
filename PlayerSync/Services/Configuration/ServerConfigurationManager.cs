@@ -737,15 +737,7 @@ public class ServerConfigurationManager
 
     public ServerNotesStorage CurrentNotesStorage()
     {
-        var notes = _notesConfig.Current.ServerNotes;
-        var service = RealApiUrl;
-        if (!notes.TryGetValue(service, out var storage))
-        {
-            storage = new();
-            notes[service] = storage;
-        }
-
-        return storage;
+        return _notesConfig.Current.ServerNotes.GetOrAdd(RealApiUrl, _ => new ServerNotesStorage());
     }
 
     private ServerTagStorage CurrentServerTagStorage()

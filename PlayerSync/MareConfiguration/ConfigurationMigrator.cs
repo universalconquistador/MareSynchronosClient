@@ -149,10 +149,9 @@ public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, Transi
         {
             var oldKey = "wss://playersync.io";
             var newKey = "wss://sync.playersync.io";
-            if (notesConfigService.Current.ServerNotes.TryGetValue(oldKey, out var notes))
+            if (notesConfigService.Current.ServerNotes.TryRemove(oldKey, out var notes))
             {
                 notesConfigService.Current.ServerNotes[newKey] = notes;
-                notesConfigService.Current.ServerNotes.Remove(oldKey);
             }
             notesConfigService.Current.Version = 1;
             notesConfigService.Save();

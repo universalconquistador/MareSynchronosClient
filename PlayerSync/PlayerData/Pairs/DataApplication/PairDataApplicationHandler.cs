@@ -5,6 +5,7 @@ using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.FileCache;
 using MareSynchronos.Interop;
 using MareSynchronos.Interop.Ipc;
+using MareSynchronos.Interop.Ipc.Enums;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.MareConfiguration.Models;
@@ -710,7 +711,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         var linkedToken = linkedCts.Token;
 
         var performanceConfig = _performanceConfig.Current;
-        bool filterMods = appearanceFilter == AppearanceFilterReason.ModFiltering;
+        var ipcFilter = Pair.IpcFilter;
+        bool filterMods = ipcFilter == PairFilterType.ModFiltering || appearanceFilter == AppearanceFilterReason.ModFiltering;
         DataApplication dataApplication = new()
         {
             ApplicationBase = applicationBase,
@@ -732,7 +734,9 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         var appliedData = GetCopyOfPairCharacterData(appliedOnly: true);
         await ValidatePairDataApplicationReadiness(dataApplication, appliedData, linkedToken).ConfigureAwait(false);
 
-        dataApplication.FilteredByAdaptiveVisibility = appearanceFilter == AppearanceFilterReason.APV && _pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair);
+        // A manual appearance filter also applies to cached data when automatic APV is disabled.
+        dataApplication.FilteredByAdaptiveVisibility = !filterMods && (ipcFilter == PairFilterType.APV
+            || (appearanceFilter == AppearanceFilterReason.APV && _pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)));
         dataApplication.FilteredByThreshold = dataApplication.FilteredByAdaptiveVisibility && dataApplication.FilterInsteadOfPausing && IsFilteredByThreshold;
 
         if (_pendingAppearanceCheck == null && !dataApplication.FilterInsteadOfPausing && !dataApplication.IsAppearanceFiltered && !IsAppearanceFiltered && !_keepVanillaAppearance 
@@ -844,12 +848,12 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             Logger.LogDebug("[ADAPTIVE] Applied appearance for {pair} filtered: {filtered}.", Pair.PairUIDName, dataApplication.FilteredByAdaptiveVisibility);
         }
 
-        if (filterMods != Pair.ShouldFilterMods)
+        if (ipcFilter != Pair.IpcFilter || filterMods != Pair.ShouldFilterMods)
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, DoAppearanceChecking: true));
         }
         else if ((dataApplication.FilteredByThreshold && !_performanceConfig.Current.AutoPausePlayersExceedingThresholds)
-            || (dataApplication.FilteredByAdaptiveVisibility && !_pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)))
+            || (dataApplication.FilteredByAdaptiveVisibility && ipcFilter != PairFilterType.APV && !_pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)))
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, ForceApplyMods: false, DoAppearanceChecking: true));
         }
