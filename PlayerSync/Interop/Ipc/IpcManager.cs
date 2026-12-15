@@ -66,7 +66,6 @@ public sealed partial class IpcManager : DisposableMediatorSubscriberBase
         Moodles.CheckAPI();
         PetNames.CheckAPI();
         Brio.CheckAPI();
-        CharacterSelect.CheckAPI();
         Loci.CheckAPI();
         Lifestream.CheckAPI();
         Stagehand.CheckAPI();
