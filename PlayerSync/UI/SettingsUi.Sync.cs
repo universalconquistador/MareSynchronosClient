@@ -583,12 +583,20 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("Addon Plugins may have feature support or settings to affect PlayerSync behavior.");
         ImGui.Dummy(new Vector2(10));
 
-        bool sendNames = _configService.Current.SendCharacterSelectNameNotifications;
-        if (ImGui.Checkbox("Send CharacterSelect+ custom name notifications to paired users", ref sendNames))
+        bool characterSelectAvailable = _ipcManager.CharacterSelect.APIAvailable;
+        using (ImRaii.Disabled(!characterSelectAvailable))
         {
-            _configService.Current.SendCharacterSelectNameNotifications = sendNames;
-            _configService.Save();
-            Mediator.Publish(new SendCharacterSelectNameNotificationsChangedMessage(sendNames));
+            bool sendNames = _configService.Current.SendCharacterSelectNameNotifications;
+            if (ImGui.Checkbox("Send CharacterSelect+ custom name notifications to paired users", ref sendNames))
+            {
+                _configService.Current.SendCharacterSelectNameNotifications = sendNames;
+                _configService.Save();
+                Mediator.Publish(new SendCharacterSelectNameNotificationsChangedMessage(sendNames));
+            }
+        }
+        if (!characterSelectAvailable)
+        {
+            UiSharedService.DrawPluginInfoTooltip(_ipcManager.CharacterSelect.Description, _ipcManager.CharacterSelect.RepoUrl);
         }
         _uiShared.DrawHelpText("Shares your current CharacterSelect+ name on your first tell to visible users paired via PlayerSync. CharacterSelect+ name sharing must also be enabled.");
 

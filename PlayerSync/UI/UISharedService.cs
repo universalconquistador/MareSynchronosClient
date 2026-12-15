@@ -1123,6 +1123,11 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
 
         ImGui.SameLine(0, iconSpacing);
         IconText(infoIcon, ImGui.GetColorU32(ImGuiCol.TextDisabled));
+        DrawPluginInfoTooltip(description, repoUrl);
+    }
+
+    public static void DrawPluginInfoTooltip(string description, string repoUrl)
+    {
         if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
         {
             return;
@@ -1132,7 +1137,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         if (!isDalamudRepo)
         {
             ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            if (ImGui.IsItemClicked())
+            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
                 ImGui.SetClipboardText(repoUrl);
             }

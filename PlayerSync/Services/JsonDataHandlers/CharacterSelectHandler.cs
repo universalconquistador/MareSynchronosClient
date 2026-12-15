@@ -120,7 +120,7 @@ public class CharacterSelectHandler : DisposableMediatorSubscriberBase
 
         try
         {
-            if (_ipcManager.CharacterSelect.IsInstalled)
+            if (_ipcManager.CharacterSelect.APIAvailable)
             {
                 return;
             }
