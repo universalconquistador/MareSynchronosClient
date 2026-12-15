@@ -586,7 +586,7 @@ public partial class SettingsUi
         bool characterSelectAvailable = _ipcManager.CharacterSelect.APIAvailable;
         using (ImRaii.Disabled(!characterSelectAvailable))
         {
-            bool sendNames = _configService.Current.SendCharacterSelectNameNotifications;
+            bool sendNames = characterSelectAvailable && _configService.Current.SendCharacterSelectNameNotifications;
             if (ImGui.Checkbox("Send CharacterSelect+ custom name notifications to paired users", ref sendNames))
             {
                 _configService.Current.SendCharacterSelectNameNotifications = sendNames;
