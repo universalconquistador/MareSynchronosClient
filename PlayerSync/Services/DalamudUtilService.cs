@@ -52,7 +52,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly MareConfigService _configService;
 
-    private readonly Dictionary<ulong, (string Ident, string Name)> _frameworkCharacters = new(100);
+    private readonly Dictionary<ulong, (string Ident, string Name, uint HomeWorldId)> _frameworkCharacters = new(100);
     private readonly List<ObjectTablePlayersFrameworkUpdate> _frameworkCharacterChanges = new(100);
     private HashSet<ulong> _playersSeenThisFrame = new(100);
     private HashSet<ulong> _playersSeenPreviousFrame = new(100);
@@ -1100,6 +1100,13 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return gameObject != null && gameObject.IsValid() ? gameObject : null;
     }
 
+    internal uint GetPlayerHomeWorldIdOnFramework(ulong contentId)
+    {
+        EnsureIsOnFramework();
+
+        return _frameworkCharacters.GetValueOrDefault(contentId).HomeWorldId;
+    }
+
     public string? FindPlayerByNameHash(string ident)
     {
         return _frameworkCharacters.FirstOrDefault(p => p.Value.Ident == ident).Value.Name;
@@ -1241,7 +1248,8 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
 
                 if (!_frameworkCharacters.ContainsKey(contentId))
                 {
-                    _frameworkCharacters.Add(contentId, (contentId.ToString().GetHash256(), chara.Name.ToString()));
+                    uint homeWorldId = chara is IPlayerCharacter player ? player.HomeWorld.RowId : 0;
+                    _frameworkCharacters.Add(contentId, (contentId.ToString().GetHash256(), chara.Name.ToString(), homeWorldId));
                 }
             }
         }

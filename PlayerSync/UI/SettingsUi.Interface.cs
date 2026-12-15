@@ -648,6 +648,8 @@ public partial class SettingsUi
         }
         _uiShared.DrawHelpText("Enabling this will not show any \"Warning\" labeled messages for missing optional plugins.");
 
+        DrawDisableCharacterSelectNameNotifications();
+
         if (ImGui.Checkbox("Enable warning for files that cannot sync", ref notifyCannotSyncFiles))
         {
             _configService.Current.ShowFileUnableToSyncNotification = notifyCannotSyncFiles;

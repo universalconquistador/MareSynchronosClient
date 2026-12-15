@@ -141,6 +141,14 @@ public class NotificationService : DisposableMediatorSubscriberBase, IHostedServ
                 PrintPairRequestChat(msg.Message);
                 break;
 
+            case NotificationType.CharacterSelect:
+                _chatGui.Print(new SeStringBuilder()
+                    .AddText($"[PlayerSync] Info: {msg.Title} is going by the name ")
+                    .AddItalics(msg.Message)
+                    .AddText(". Install CharacterSelect+ to experience their character fully.")
+                    .BuiltString);
+                break;
+
             case NotificationType.Token:
                 PrintInfoChat(msg.Message);
                 break;
@@ -156,7 +164,10 @@ public class NotificationService : DisposableMediatorSubscriberBase, IHostedServ
 
     private void ShowNotification(NotificationMessage msg)
     {
-        Logger.LogInformation("{msg}", msg.ToString());
+        if (msg.Type != NotificationType.CharacterSelect)
+        {
+            Logger.LogInformation("{msg}", msg.ToString());
+        }
 
         if (!_dalamudUtilService.IsLoggedIn) return;
 
@@ -176,6 +187,10 @@ public class NotificationService : DisposableMediatorSubscriberBase, IHostedServ
 
             case NotificationType.Invite:
                 ShowNotificationLocationBased(msg, _configurationService.Current.PairRequestNotification);
+                break;
+
+            case NotificationType.CharacterSelect:
+                ShowChat(msg);
                 break;
 
             case NotificationType.Token:

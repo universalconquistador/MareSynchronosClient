@@ -1,6 +1,7 @@
 ﻿using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin;
+using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services.Configuration;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.PlayerData.Pairs;
@@ -20,6 +21,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
     private readonly CharaDataManager _charaDataManager;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly ApiController _apiController;
+    private readonly MareConfigService _configService;
     private readonly PairManager _pairManager;
     private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ConcurrentDictionary<GameObjectHandler, byte> _activeGameObjectHandlers = [];
@@ -29,13 +31,14 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
 
     public IpcProvider(ILogger<IpcProvider> logger, IDalamudPluginInterface pi,
         CharaDataManager charaDataManager, MareMediator mareMediator, DalamudUtilService dalamudUtil,
-        ApiController apiController, PairManager pairManager, PerformanceConfigurationManager performanceConfigurationManager)
+        ApiController apiController, PairManager pairManager, PerformanceConfigurationManager performanceConfigurationManager, MareConfigService configService)
     {
         _logger = logger;
         _pi = pi;
         _charaDataManager = charaDataManager;
         _dalamudUtil = dalamudUtil;
         _apiController = apiController;
+        _configService = configService;
         _pairManager = pairManager;
         _performanceConfigurationManager = performanceConfigurationManager;
         Mediator = mareMediator;
@@ -74,6 +77,17 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
         isServiceConnected.RegisterFunc(() => _apiController.IsConnected);
         _unregisterIpcs.Add(isServiceConnected.UnregisterFunc);
 
+        var getSendNames = _pi.GetIpcProvider<bool>("PlayerSync.GetSendCharacterSelectNameNotifications");
+        getSendNames.RegisterFunc(() => _configService.Current.SendCharacterSelectNameNotifications);
+        _unregisterIpcs.Add(getSendNames.UnregisterFunc);
+
+        var setSendNames = _pi.GetIpcProvider<bool, Task<bool>>("PlayerSync.SetSendCharacterSelectNameNotifications");
+        setSendNames.RegisterFunc(SetSendCharacterSelectNameNotifications);
+        _unregisterIpcs.Add(setSendNames.UnregisterFunc);
+
+        var sendNamesChanged = _pi.GetIpcProvider<bool, object>("PlayerSync.SendCharacterSelectNameNotificationsChanged");
+        Mediator.Subscribe<SendCharacterSelectNameNotificationsChangedMessage>(this, msg => sendNamesChanged.SendMessage(msg.Enabled));
+
         RegisterBlocklistIpcs();
         RegisterOverrideListIpcs();
         RegisterPairFilteringIpcs();
@@ -98,6 +112,25 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
     private string GetCurrentServiceUid()
     {
         return _apiController.IsConnected ? _apiController.UID : string.Empty;
+    }
+
+    private Task<bool> SetSendCharacterSelectNameNotifications(bool enabled)
+    {
+        if (_configService.Current.SendCharacterSelectNameNotifications == enabled)
+        {
+            return Task.FromResult(true);
+        }
+
+        _configService.Current.SendCharacterSelectNameNotifications = enabled;
+        Mediator.Publish(new SendCharacterSelectNameNotificationsChangedMessage(enabled));
+
+        // incase this was sent on a framework thread, keep disk I/O off of it
+        return Task.Run(() =>
+        {
+            _configService.Save();
+
+            return true;
+        });
     }
 
     private string? GetPlayerUidByIndex(int index)

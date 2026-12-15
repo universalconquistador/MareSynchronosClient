@@ -69,6 +69,7 @@ public record HaltScanMessage(string Source) : MessageBase;
 public record ResumeScanMessage(string Source) : MessageBase;
 public record NotificationMessage
     (string Title, string Message, NotificationType Type, TimeSpan? TimeShownOnScreen = null, string? UpdatedStageFilename = null, string? UpdatedStageId = null) : MessageBase;
+public record SendCharacterSelectNameNotificationsChangedMessage(bool Enabled) : SameThreadMessage;
 public record AdaptiveVisibilityChangedMessage : MessageBase;
 public record ReapplyCachedPairDataMessage(Pair Pair, bool ForceApplyMods = true, bool DoAppearanceChecking = false, bool ForceLoadEvenIfFiltered = false) : MessageBase;
 public record CreateCacheForObjectMessage(GameObjectHandler ObjectToCreateFor) : SameThreadMessage;

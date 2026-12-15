@@ -9,8 +9,8 @@ using System.Security.Cryptography;
 namespace PlayerSync.Interop.Mitigations;
 
 /// <summary>
-/// Skip a draw when its pixel shader requires an unbound constant buffer. The renderer
-/// dereferences that buffer while packing the draw, but its callers already handle failure.
+/// Skip a draw when its pixel shader requires an unbound constant buffer. The renderer dereferences that buffer while packing the draw, but its callers already handle failure.
+/// This can happen when we need a skin mtrl for the shkp but it has failed to load.
 /// </summary>
 public sealed unsafe class ShaderBufferGuard : IHostedService, IDisposable
 {

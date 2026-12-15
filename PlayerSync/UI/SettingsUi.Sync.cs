@@ -565,12 +565,34 @@ public partial class SettingsUi
         DrawUidOverrides(PairOverrideList.ModFiltering, "Override UIDs", "Pairs on this list are exempt from mod filtering.", ref _uidToAddForOverrideFilter, ref _selectedOverrideFilterEntry);
     }
 
+    private void DrawDisableCharacterSelectNameNotifications()
+    {
+        bool disable = _configService.Current.DisableCharacterSelectNameNotifications;
+        if (ImGui.Checkbox("Disable CharacterSelect+ name notifications", ref disable))
+        {
+            _configService.Current.DisableCharacterSelectNameNotifications = disable;
+            _configService.Save();
+        }
+        _uiShared.DrawHelpText("Hides chat notifications about custom names when you receive tells from paired users.");
+    }
+
     private void DrawAddonPlugins()
     {
         _uiShared.BigText("Addon Plugins");
         ImGuiHelpers.ScaledDummy(2);
         UiSharedService.TextWrapped("Addon Plugins may have feature support or settings to affect PlayerSync behavior.");
         ImGui.Dummy(new Vector2(10));
+
+        bool sendNames = _configService.Current.SendCharacterSelectNameNotifications;
+        if (ImGui.Checkbox("Send CharacterSelect+ custom name notifications to paired users", ref sendNames))
+        {
+            _configService.Current.SendCharacterSelectNameNotifications = sendNames;
+            _configService.Save();
+            Mediator.Publish(new SendCharacterSelectNameNotificationsChangedMessage(sendNames));
+        }
+        _uiShared.DrawHelpText("Shares your current CharacterSelect+ name on your first tell to visible users paired via PlayerSync. CharacterSelect+ name sharing must also be enabled.");
+
+        DrawDisableCharacterSelectNameNotifications();
 
         bool enableStageFeatures = _stageConfigService.Current.EnableStageFeatures;
         if (ImGui.Checkbox("Enable stage features", ref enableStageFeatures))
