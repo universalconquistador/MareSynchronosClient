@@ -31,11 +31,12 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NReco.Logging.File;
 using PlayerSync.FileCache;
-using PlayerSync.Interop;
 using PlayerSync.PlayerData.Pairs;
 using PlayerSync.PlayerData.Services;
 using PlayerSync.Services;
 using PlayerSync.Validation;
+using PlayerSync.Interop.Mitigations;
+using PlayerSync.Interop.Dalamud;
 
 namespace MareSynchronos;
 
@@ -327,6 +328,7 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddHostedService<StageSavedNotificationService>();
             //collection.AddHostedService(p => p.GetRequiredService<PlayerIdleStatusService>());
             collection.AddHostedService<SkeletonMappingFix>();
+            collection.AddHostedService<ShaderBufferGuard>();
             collection.AddHostedService(p => p.GetRequiredService<ExperimentalMusic>());
         })
         .Build();
