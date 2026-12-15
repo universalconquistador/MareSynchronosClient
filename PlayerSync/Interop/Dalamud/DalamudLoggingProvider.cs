@@ -1,10 +1,9 @@
 ﻿using Dalamud.Plugin.Services;
 using MareSynchronos.MareConfiguration;
 using Microsoft.Extensions.Logging;
-
 using System.Collections.Concurrent;
 
-namespace MareSynchronos.Interop;
+namespace PlayerSync.Interop.Dalamud;
 
 [ProviderAlias("Dalamud")]
 public sealed class DalamudLoggingProvider : ILoggerProvider

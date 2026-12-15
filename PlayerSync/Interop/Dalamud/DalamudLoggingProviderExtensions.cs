@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
-namespace MareSynchronos.Interop;
+namespace PlayerSync.Interop.Dalamud;
 
 public static class DalamudLoggingProviderExtensions
 {

@@ -10,7 +10,7 @@ using FFXIVClientStructs.Havok.Animation.Animation;
 using FFXIVClientStructs.Havok.Common.Base.Container.Array;
 using Dalamud.Utility.Signatures;
 
-namespace PlayerSync.Interop;
+namespace PlayerSync.Interop.Mitigations;
 
 internal unsafe class SkeletonMappingFix : IHostedService, IDisposable
 {
