@@ -371,7 +371,9 @@ public sealed class FileUploadManager : DisposableMediatorSubscriberBase
     private HashSet<string> GetUnverifiedFiles(CharacterData data)
     {
         HashSet<string> unverifiedUploadHashes = new(StringComparer.Ordinal);
-        foreach (var item in data.FileReplacements.SelectMany(c => c.Value.Where(f => string.IsNullOrEmpty(f.FileSwapPath) && !string.IsNullOrWhiteSpace(f.Hash)).Select(v => v.Hash).Distinct(StringComparer.Ordinal)).Distinct(StringComparer.Ordinal).ToList())
+        foreach (var item in data.FileReplacements.SelectMany(c => c.Value)
+            .Where(f => string.IsNullOrEmpty(f.FileSwapPath) && !string.IsNullOrWhiteSpace(f.Hash))
+            .Select(f => f.Hash).Distinct(StringComparer.Ordinal))
         {
             if (_hashesThatAreReportedFileSizeTooLarge.ContainsKey(item))
             {

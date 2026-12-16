@@ -229,22 +229,11 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
     /// <returns></returns>
     public async Task SendEmoteSyncJoin()
     {
-        var visibleAllianceAndPartyMembers = _dalamudUtilService.GetVisibleAllianceAndPartyMembers() ?? [];
-        var visibleAllianceAndPartyMemberSet = new HashSet<string>(visibleAllianceAndPartyMembers, StringComparer.OrdinalIgnoreCase);
+        var visibleAllianceAndPartyMembers = _dalamudUtilService.GetVisibleAllianceAndPartyMembers();
+        var pairsToSync = _pairManager.EnumerateVisiblePairs()
+            .Where(pair => visibleAllianceAndPartyMembers.Contains(pair.HashedCID))
+            .Select(pair => pair.UserData).ToList();
 
-        List<UserData> allVisible = _pairManager.GetVisibleUsers();
-        List<UserData> pairsToSync = [];
-
-        foreach (var user in allVisible)
-        {
-            var pairToCheck = _pairManager.GetPairByUID(user.UID);
-            if (pairToCheck == null) continue;
-
-            if (visibleAllianceAndPartyMemberSet.Contains(pairToCheck.HashedCID))
-            {
-                pairsToSync.Add(user);
-            }
-        }
         _logger.LogDebug("Emote join users: {users}", string.Join(", ", pairsToSync));
 
         EmoteActionDto dto = new()
@@ -319,9 +308,9 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
         await _apiController.UserEmoteSyncAction(dto).ConfigureAwait(false);
     }
 
-    public List<EmoteAction> GetUnlockedEmotes()
+    public IEnumerable<EmoteAction> GetUnlockedEmotes()
     {
-        return _gameData.GetExcelSheet<Emote>().Where(IsUnlocked).Select(GetEmoteAction).ToList();
+        return _gameData.GetExcelSheet<Emote>().Where(IsUnlocked).Select(GetEmoteAction);
     }
 
     /// <summary>

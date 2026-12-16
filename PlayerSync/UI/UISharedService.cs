@@ -426,7 +426,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
 
     public static Vector4 GetBoolColor(bool input) => input ? ImGuiColors.ParsedGreen : ImGuiColors.DalamudRed;
 
-    public static string GetNotes(List<Pair> pairs)
+    public static string GetNotes(IEnumerable<Pair> pairs)
     {
         StringBuilder sb = new();
         sb.AppendLine(_notesStart);
@@ -435,7 +435,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
             var note = entry.GetNote();
             if (note.IsNullOrEmpty()) continue;
 
-            sb.Append(entry.UserData.UID).Append(":\"").Append(entry.GetNote()).AppendLine("\"");
+            sb.Append(entry.UserData.UID).Append(":\"").Append(note).AppendLine("\"");
         }
         sb.AppendLine(_notesEnd);
 

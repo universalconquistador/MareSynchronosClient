@@ -143,7 +143,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
 
         using var imGuiId = ImRaii.PushId("pairTable");
 
-        _cachedPairsDetail = _pairManager.GetVisiblePairs().OrderBy(pair => pair.PlayerName ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
+        _cachedPairsDetail = _pairManager.EnumerateVisiblePairs().OrderBy(pair => pair.PlayerName ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
         _pairDataApplicationEvents.Clear();
         foreach (var pair in _cachedPairsDetail)
         {
@@ -334,7 +334,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
         {
             _cachedPairsDetail.RemoveAll(pair => !pair.HasCachedPlayer);
             var cachedUids = _cachedPairsDetail.Select(pair => pair.UserData.UID).ToHashSet(StringComparer.Ordinal);
-            foreach (var pair in _pairManager.GetVisiblePairs())
+            foreach (var pair in _pairManager.EnumerateVisiblePairs())
             {
                 if (cachedUids.Add(pair.UserData.UID))
                 {
@@ -391,7 +391,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
 
         using var imGuiId = ImRaii.PushId("pairTimingTable");
 
-        _cachedPairsDetail = _pairManager.GetVisiblePairs().OrderBy(pair => pair.PlayerName ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
+        _cachedPairsDetail = _pairManager.EnumerateVisiblePairs().OrderBy(pair => pair.PlayerName ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
 
         var scale = ImGuiHelpers.GlobalScale;
         var width = 90.0f * scale;

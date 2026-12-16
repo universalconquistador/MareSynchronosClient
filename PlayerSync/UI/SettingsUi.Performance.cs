@@ -211,7 +211,7 @@ public partial class SettingsUi
 
             int pairsWithData = 0;
             int apvFilteredPairs = 0;
-            foreach (var pair in _pairManager.GetVisiblePairs())
+            foreach (var pair in _pairManager.EnumerateVisiblePairs())
             {
                 if (!pair.HasCachedData)
                 {
@@ -365,7 +365,7 @@ public partial class SettingsUi
             _playerPerformanceConfigService.Save();
             if (!autoPause)
             {
-                foreach (var pair in _pairManager.GetOnlineUserPairs().Where(pair => pair.IsFilteredByThreshold))
+                foreach (var pair in _pairManager.EnumerateOnlinePairs().Where(pair => pair.IsFilteredByThreshold))
                 {
                     Mediator.Publish(new ReapplyCachedPairDataMessage(pair, ForceApplyMods: false, DoAppearanceChecking: true));
                 }

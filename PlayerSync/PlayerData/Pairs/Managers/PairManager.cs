@@ -175,13 +175,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
     public Pair? GetPairByUID(string uid)
     {
-        var existingPair = _allClientPairs.FirstOrDefault(f => f.Key.UID == uid);
-        if (!Equals(existingPair, default(KeyValuePair<UserData, Pair>)))
-        {
-            return existingPair.Value;
-        }
-
-        return null;
+        return _allClientPairs.TryGetValue(new(uid), out var pair) ? pair : null;
     }
 
     public Pair? GetPairByAliasOrUID(string aliasOrUid)
@@ -209,17 +203,6 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
             return null;
 
         var existingPair = _allClientPairs.FirstOrDefault(f => f.Value.Address == ptr);
-        if (!Equals(existingPair, default(KeyValuePair<UserData, Pair>)))
-        {
-            return existingPair.Value;
-        }
-
-        return null;
-    }
-
-    public Pair? GetPairByCID(string cid)
-    {
-        var existingPair = _allClientPairs.FirstOrDefault(f => f.Value.HashedCID == cid);
         if (!Equals(existingPair, default(KeyValuePair<UserData, Pair>)))
         {
             return existingPair.Value;
@@ -285,15 +268,11 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         RecreateLazy();
     }
 
-    public List<Pair> GetOnlineUserPairs() => _allClientPairs.Where(p => !string.IsNullOrEmpty(p.Value.GetPlayerNameHash())).Select(p => p.Value).ToList();
-
     public IEnumerable<Pair> EnumerateOnlinePairs() => _identToUserPairs.Select(entry => entry.Value);
 
-    public int GetVisibleUserCount() => _allClientPairs.Count(p => p.Value.IsVisible);
+    public IEnumerable<Pair> EnumerateVisiblePairs() => EnumerateOnlinePairs().Where(pair => pair.IsVisible);
 
-    public List<UserData> GetVisibleUsers() => [.. _allClientPairs.Where(p => p.Value.IsVisible).Select(p => p.Key)];
-
-    public List<Pair> GetVisiblePairs() => [.. _allClientPairs.Where(p => p.Value.IsVisible).Select(p => p.Value)];
+    public IEnumerable<UserData> EnumerateVisibleUsers() => EnumerateVisiblePairs().Select(pair => pair.UserData);
 
     public void MarkPairOffline(UserData user)
     {
@@ -309,10 +288,14 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
     public void MarkPairOnline(OnlineUserIdentDto dto, bool sendNotif = true)
     {
-        if (!_allClientPairs.ContainsKey(dto.User)) throw new InvalidOperationException("No user found for " + dto);
+        if (!_allClientPairs.TryGetValue(dto.User, out var pair)) throw new InvalidOperationException("No user found for " + dto);
 
-        var pair = _allClientPairs[dto.User];
-        if (pair.HasCachedPlayer) // we already have a PairHandler assigned
+        if (pair.IsOnline && !string.Equals(pair.HashedCID, dto.Ident, StringComparison.Ordinal))
+        {
+            ResetCachedPlayerInitialization(pair);
+            pair.MarkOffline();
+        }
+        else if (pair.HasCachedPlayer) // we already have a PairHandler assigned
         {
             RecreateLazy();
             return;
@@ -359,8 +342,8 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
             if (!item.Value.HasAnyConnection())
             {
-                item.Value.MarkOffline();
                 ResetCachedPlayerInitialization(item.Value);
+                item.Value.MarkOffline();
                 _allClientPairs.TryRemove(item.Key, out _);
             }
         }
@@ -539,7 +522,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
     public void ResetCachedPlayerInitialization(Pair pair)
     {
-        _identToUserPairs.TryRemove(pair.HashedCID, out _);
+        _identToUserPairs.TryRemove(new(pair.HashedCID, pair));
     }
 
     protected override void Dispose(bool disposing)
@@ -720,7 +703,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         {
             try
             {
-                if (_isZoning || !_isConnected || !_identToUserPairs.ContainsKey(ident) || pair.HasCachedPlayer)
+                if (_isZoning || !_isConnected || !_identToUserPairs.TryGetValue(ident, out var current) || current != pair || pair.HasCachedPlayer)
                 {
                     return;
                 }
@@ -755,7 +738,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         {
             var changes = await _dalamudUtilService.RunOnFrameworkThread(() =>
             {
-                var idents = ident == null ? _identToUserPairs.Keys.ToArray() : [ident];
+                IEnumerable<string> idents = ident == null ? _identToUserPairs.Keys : [ident];
                 List<ObjectTablePlayersFrameworkUpdate> visible = [];
                 foreach (var playerIdent in idents)
                 {
@@ -796,8 +779,6 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                     {
                         Logger.LogTrace("Checking for paused pairs to unpause...");
 
-                        var onlinePairs = GetOnlineUserPairs();
-
                         var pendingPausedPairs = _serverConfigurationManager.GetPendingPausedPairUIDs();
                         List<string> pairsToUnPause = new List<string>();
 
@@ -805,7 +786,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                         {
                             var uid = pausedPair.Key;
                             var pair = GetPairByUID(uid);
-                            if (onlinePairs.Any(p => string.Equals(p.UserData.UID, uid, StringComparison.OrdinalIgnoreCase)) || pair == null || !pair.IsPaused)
+                            if (pair == null || pair.IsOnline || !pair.IsPaused)
                             {
                                 Logger.LogDebug("Removing stale paused pair entry for UID: {uid}", uid);
                                 _serverConfigurationManager.RemovePauseReasonForUid(uid);

@@ -125,7 +125,7 @@ public class CompactUi : WindowMediatorSubscriberBase
             }
         };
 
-        _drawFolders = GetDrawFolders().ToList();
+        _drawFolders = GetDrawFolders();
         _stagesFolder = _drawEntityFactory.CreateDrawFolderStages();
 
         string ver = _uiSharedService.Version;
@@ -147,7 +147,7 @@ public class CompactUi : WindowMediatorSubscriberBase
         Mediator.Subscribe<DownloadFinishedMessage>(this, (msg) => _currentDownloads.TryRemove(msg.BatchInfo, out _));
         Mediator.Subscribe<RefreshUiMessage>(this, (msg) =>
         {
-            _drawFolders = GetDrawFolders().ToList();
+            _drawFolders = GetDrawFolders();
             _broadcastsFolder = GetBroadcastsFolder();
         });
 
@@ -427,18 +427,29 @@ public class CompactUi : WindowMediatorSubscriberBase
             ImGui.TextUnformatted("No uploads in progress");
         }
 
-        var currentDownloads = _currentDownloads.SelectMany(d => d.Value.Values).ToList();
+        bool hasDownloads = false;
+        int totalDownloads = 0;
+        int doneDownloads = 0;
+        long totalDownloaded = 0;
+        long totalToDownload = 0;
+        foreach (var (_, batch) in _currentDownloads)
+        {
+            foreach (var (_, download) in batch)
+            {
+                hasDownloads = true;
+                totalDownloads += download.TotalFiles;
+                doneDownloads += download.TransferredFiles;
+                totalDownloaded += download.TransferredBytes;
+                totalToDownload += download.TotalBytes;
+            }
+        }
+
         ImGui.AlignTextToFramePadding();
         _uiSharedService.IconText(FontAwesomeIcon.Download);
         ImGui.SameLine(35 * ImGuiHelpers.GlobalScale);
 
-        if (currentDownloads.Any())
+        if (hasDownloads)
         {
-            var totalDownloads = currentDownloads.Sum(c => c.TotalFiles);
-            var doneDownloads = currentDownloads.Sum(c => c.TransferredFiles);
-            var totalDownloaded = currentDownloads.Sum(c => c.TransferredBytes);
-            var totalToDownload = currentDownloads.Sum(c => c.TotalBytes);
-
             ImGui.TextUnformatted($"{doneDownloads}/{totalDownloads}");
             var downloadText =
                 $"({UiSharedService.ByteToString(totalDownloaded)}/{UiSharedService.ByteToString(totalToDownload)})";
@@ -603,21 +614,16 @@ public class CompactUi : WindowMediatorSubscriberBase
         ImGui.Separator();
     }
 
-    private IEnumerable<IDrawFolder> GetDrawFolders()
+    private List<IDrawFolder> GetDrawFolders()
     {
         List<IDrawFolder> drawFolders = [];
 
-        var allPairs = _pairManager.PairsWithGroups
-            .ToDictionary(k => k.Key, k => k.Value);
+        var allPairs = _pairManager.PairsWithGroups;
         var filter = _tabMenu.Filter.Trim();
-        var filteredPairs = allPairs
-            .Where(p =>
-            {
-                if (filter.IsNullOrEmpty()) return true;
-                return p.Key.UserData.AliasOrUID.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                       (p.Key.GetNote()?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                       (p.Key.PlayerName?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false);
-            })
+        var filteredPairs = filter.IsNullOrEmpty() ? allPairs : allPairs
+            .Where(p => p.Key.UserData.AliasOrUID.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        (p.Key.GetNote()?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        (p.Key.PlayerName?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
             .ToDictionary(k => k.Key, k => k.Value);
 
         string? AlphabeticalSort(KeyValuePair<Pair, List<GroupFullInfoDto>> u)

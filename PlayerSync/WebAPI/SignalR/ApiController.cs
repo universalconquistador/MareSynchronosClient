@@ -493,8 +493,12 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         cts.CancelAfter(TimeSpan.FromSeconds(5));
         _ = Task.Run(async () =>
         {
-            var pair = _pairManager.GetOnlineUserPairs().Single(p => p.UserPair != null && p.UserData == userData);
-            var perm = pair.UserPair!.OwnPermissions;
+            if (!_pairManager.TryGetPairByUserData(userData, out var pair) || pair is not { IsOnline: true } || pair.UserData != userData)
+            {
+                return;
+            }
+
+            var perm = pair.UserPair.OwnPermissions;
             perm.SetPaused(paused: true);
             await UserSetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
             // wait until it's changed

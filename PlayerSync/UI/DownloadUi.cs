@@ -195,7 +195,7 @@ public class DownloadUi : WindowMediatorSubscriberBase
 
             if (_configService.Current.ShowUploading)
             {
-                foreach (var player in _uploadingPlayers.Select(p => p.Key).ToList())
+                foreach (var (player, _) in _uploadingPlayers)
                 {
                     var screenPos = _dalamudUtilService.WorldToScreen(player.GetGameObject());
                     if (screenPos == Vector2.Zero) continue;

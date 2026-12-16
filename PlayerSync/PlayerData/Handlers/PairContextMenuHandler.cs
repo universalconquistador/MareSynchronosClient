@@ -107,7 +107,7 @@ namespace MareSynchronos.PlayerData.Handlers
 
             ulong targetId = target.TargetObjectId;
             var targetAddress = target.TargetObject?.Address ?? nint.Zero;
-            var currentTargetPair = _pairManager.GetVisiblePairs().SingleOrDefault(pair => targetAddress != nint.Zero ? pair.Address == targetAddress : pair.PlayerCharacterId == targetId);
+            var currentTargetPair = _pairManager.EnumerateVisiblePairs().SingleOrDefault(pair => targetAddress != nint.Zero ? pair.Address == targetAddress : pair.PlayerCharacterId == targetId);
             if (currentTargetPair != null)
             {
                 AddContextMenu(currentTargetPair, args);
@@ -439,8 +439,7 @@ namespace MareSynchronos.PlayerData.Handlers
 
             var cid = target.TargetContentId.ToString().GetHash256();
 
-            var pair = _pairManager.GetPairByCID(cid);
-            if (pair == null || pair.IsPaused) return;
+            if (!_pairManager.TryGetPairByIdent(cid, out var pair) || pair == null || pair.IsPaused) return;
 
             args.AddMenuItem(new MenuItem()
             {

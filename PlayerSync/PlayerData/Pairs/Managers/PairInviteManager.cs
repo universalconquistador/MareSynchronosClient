@@ -79,11 +79,7 @@ namespace MareSynchronos.PlayerData.Pairs
             }
         }
 
-        public List<UserPairRequestFullDto> GetPendingRequests()
-        {
-            var tempPairRequestList = _pendingPairRequests;
-            return tempPairRequestList.ToList();
-        }
+        public IReadOnlyList<UserPairRequestFullDto> GetPendingRequests() => _pendingPairRequests;
 
         public void SendPairRequest(string targetIdent)
         {
@@ -269,11 +265,7 @@ namespace MareSynchronos.PlayerData.Pairs
             _ = SendGroupInviteJoinInternal(dto);
         }
 
-        public List<GroupJoinInviteDto> GetPendingGroupInvites()
-        {
-            var tempGroupInvitesList = _pendingGroupInvites;
-            return tempGroupInvitesList.ToList();
-        }
+        public IReadOnlyList<GroupJoinInviteDto> GetPendingGroupInvites() => _pendingGroupInvites;
 
         private async Task SendGroupInviteInternal(GroupPairDto dto)
         {

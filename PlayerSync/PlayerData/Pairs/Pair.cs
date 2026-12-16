@@ -341,11 +341,6 @@ public class Pair
         return PauseReasonText.FromPauseReason(_serverConfigurationManager.GetPauseReasonForUid(UserData.UID));
     }
 
-    public string GetPlayerNameHash()
-    {
-        return CachedPlayer != null ? CachedPlayer.PlayerNameHash : HashedCID ?? string.Empty;
-    }
-
     public bool HasAnyConnection()
     {
         return UserPair.Groups.Any() || UserPair.IndividualPairStatus != IndividualPairStatus.None;

@@ -336,7 +336,7 @@ public sealed partial class PairDataApplicationManager
             {
                 _adaptiveVisibilityWasEnabled = false;
                 ResetAdaptiveVisibility();
-                foreach (var pair in _pairManager.GetOnlineUserPairs().Where(pair => pair.IsFilteredByAdaptiveVisibility && pair.IpcFilter == PairFilterType.None))
+                foreach (var pair in _pairManager.EnumerateOnlinePairs().Where(pair => pair.IsFilteredByAdaptiveVisibility && pair.IpcFilter == PairFilterType.None))
                 {
                     QueueAppearanceReapply(pair);
                 }

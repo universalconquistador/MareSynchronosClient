@@ -169,7 +169,6 @@ public partial class SettingsUi
                 {
                     UiSharedService.ColorTextWrapped("Characters listed here will automatically connect to the selected PlayerSync service with the settings as provided below." +
                         " Make sure to enter the character names correctly or use the 'Add current character' button at the bottom.", ImGuiColors.DalamudYellow);
-                    int i = 0;
                     _uiShared.DrawUpdateOAuthUIDsButton(selectedServer);
 
                     if (selectedServer.UseOAuth2 && !string.IsNullOrEmpty(selectedServer.OAuthToken))
@@ -248,8 +247,10 @@ public partial class SettingsUi
                         ImGui.Separator();
                         ImGuiHelpers.ScaledDummy(5);
                     }
-                    foreach (var item in selectedServer.Authentications.ToList())
+                    var authentications = selectedServer.Authentications.ToList();
+                    for (int i = 0; i < authentications.Count; i++)
                     {
+                        var item = authentications[i];
                         using var charaId = ImRaii.PushId("selectedChara" + i);
 
                         Dictionary<int, SecretKey> keys = [];
@@ -348,8 +349,7 @@ public partial class SettingsUi
                             _serverConfigurationManager.RemoveCharacterFromServer(idx, item);
                         UiSharedService.AttachToolTip("Hold CTRL to delete this entry.");
 
-                        i++;
-                        if (item != selectedServer.Authentications.ToList()[^1])
+                        if (i < authentications.Count - 1)
                         {
                             ImGuiHelpers.ScaledDummy(5);
                             ImGui.Separator();

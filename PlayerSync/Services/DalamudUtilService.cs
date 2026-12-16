@@ -1195,11 +1195,11 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return _frameworkCharacters.FirstOrDefault(p => p.Value.Ident == ident).Value.Name;
     }
 
-    internal IEnumerable<string> GetVisiblePlayerIdents()
+    internal List<string> GetVisiblePlayerIdents()
     {
         EnsureIsOnFramework();
 
-        return _playersSeenThisFrame.Select(contentId => _frameworkCharacters[contentId].Ident).ToArray();
+        return _playersSeenThisFrame.Select(contentId => _frameworkCharacters[contentId].Ident).ToList();
     }
 
     internal unsafe List<(string Ident, int Priority, float Distance)> GetVisiblePairLoadingInfoOnFramework()
@@ -1236,10 +1236,10 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return players;
     }
 
-    internal unsafe List<string> GetVisibleAllianceAndPartyMembers()
+    internal unsafe HashSet<string> GetVisibleAllianceAndPartyMembers()
     {
         EnsureIsOnFramework();
-        List<string> result = [];
+        HashSet<string> result = new(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < 200; i += 2)
         {
             if (_objectTable[i] is IBattleChara chara && chara.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Pc && chara.IsValid() && chara.Address != nint.Zero)
