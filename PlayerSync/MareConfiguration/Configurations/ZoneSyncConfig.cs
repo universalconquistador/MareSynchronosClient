@@ -24,6 +24,7 @@ public class ZoneSyncConfig : IMareConfiguration
     public ImmutableHashSet<uint> DisabledWorldIds { get; set; } = [];
     public ImmutableHashSet<uint> BlockedTerritoryIds { get; set; } = [];
     public int ZoneJoinDelayTime { get; set; } = 10;
+    public int ZoneSyncPairLoadingDelaySeconds { get; set; }
     public ConcurrentDictionary<string, bool> ZoneSyncEnabledPerCharacter { get; set; } = new(StringComparer.Ordinal);
     public bool ZoneSyncFilterAnimations { get; set; } = false;
     public bool ZoneSyncFilterSounds { get; set; } = false;

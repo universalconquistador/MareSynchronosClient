@@ -108,7 +108,7 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("4) All player actions are subject to the PlayerSync Terms of Service.");
         ImGuiHelpers.ScaledDummy(5f);
         UiSharedService.ColorTextWrapped("Absolutely no kitten mods, bestiality, or politically/racially offensive mods in ZoneSync.", UiSharedService.ColorRGBWave());
-        ImGuiHelpers.ScaledDummy(5f);
+        ImGuiHelpers.ScaledDummy(7f);
 
         using var disabled = ImRaii.Disabled(!_zoneSyncConfigService.Current.UserHasConfirmedWarning);
         using var tabs = ImRaii.TabBar("##zoneSyncTabs");
@@ -178,6 +178,16 @@ public partial class SettingsUi
         }
         _uiShared.DrawHelpText("Set the wait time in seconds between entering a zone and joining a ZoneSync." + UiSharedService.TooltipSeparator
             + "Increase this if you have pairing issues after zoning.");
+
+        const int stepSeconds = 5;
+        int delaySteps = config.ZoneSyncPairLoadingDelaySeconds / stepSeconds;
+        ImGui.SetNextItemWidth(300 * ImGuiHelpers.GlobalScale);
+        if (ImGui.SliderInt("ZoneSync Pair Loading Delay", ref delaySteps, 0, 60 / stepSeconds, $"{delaySteps * stepSeconds}s", ImGuiSliderFlags.NoInput))
+        {
+            config.ZoneSyncPairLoadingDelaySeconds = delaySteps * stepSeconds;
+            _zoneSyncConfigService.Save();
+        }
+        _uiShared.DrawHelpText("Wait to load a ZoneSync-only pair, useful to avoid downloading pairs that are just passing through." + UiSharedService.TooltipSeparator + "Set to 0 to disable the delay.");
 
         ImGuiHelpers.ScaledDummy(5f);
 

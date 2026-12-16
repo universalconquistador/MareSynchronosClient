@@ -27,8 +27,7 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
     private DefaultPermissionsDto _ownPermissions = null!;
     private readonly object _zoneSyncLock = new();
     private CancellationTokenSource? _zoneSyncCts;
-    private Task? _zoneSyncPendingTask;
-    private bool _waitingToJoinZoneGroup;
+    private long? _zoneJoinDueTick;
     private volatile string? _characterKey;
 
     public GroupZoneSyncManager(ILogger<GroupZoneSyncManager> logger, MareMediator mediator,
@@ -86,6 +85,8 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
 
         Mediator.Subscribe<DalamudLoginMessage>(this, (__) => _ = _dalamudUtilService.RunOnFrameworkThread(InitializeCharacter));
         Mediator.Subscribe<DalamudLogoutMessage>(this, _ => _characterKey = null);
+        Mediator.Subscribe<DisconnectedMessage>(this, msg => _ = CancelPendingZoneSync());
+        Mediator.Subscribe<ZoneSwitchStartMessage>(this, msg => _ = CancelPendingZoneSync());
         Mediator.Subscribe<ZoneSwitchEndMessage>(this, (__) => ScheduleGroupZoneSync());
         Mediator.Subscribe<GroupZoneSetEnableState>(this, (msg) => _ = GroupZoneJoinEnabled(msg.isEnabled));
         Mediator.Subscribe<GroupZoneSyncUpdateMessage>(this, (__) => ScheduleGroupZoneSync());
@@ -116,46 +117,54 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
     {
         _logger.LogDebug("ZoneSync manger stopped.");
 
-        return Task.CompletedTask;
+        return CancelPendingZoneSync();
     }
 
-    /// <summary>
-    /// Debounce based scheduler for ZoneSync so we can add some delay before triggering.
-    /// Also resets in case the user is zoning quickly (teleporting between areas)
-    /// </summary>
-    public void ScheduleGroupZoneSync()
+    public void ScheduleGroupZoneSync(bool preferencesChanged = false)
     {
         if (!_apiController.IsConnected || !ZoneSyncEnabled)
         {
             return;
         }
 
-        var delay = TimeSpan.FromSeconds(_zoneSyncConfigService.Current.ZoneJoinDelayTime);
-
         var newCts = new CancellationTokenSource();
         CancellationTokenSource? oldCts;
 
         lock (_zoneSyncLock)
         {
-            _waitingToJoinZoneGroup = true;
+            long now = Environment.TickCount64;
+            if (!preferencesChanged)
+            {
+                _zoneJoinDueTick = now + _zoneSyncConfigService.Current.ZoneJoinDelayTime * 1000L;
+            }
+
+            long delayMs = Math.Max(_zoneJoinDueTick.GetValueOrDefault(now) - now, preferencesChanged ? 5000 : 0);
             oldCts = _zoneSyncCts;
             _zoneSyncCts = newCts;
-
-            _zoneSyncPendingTask = DebouncedSendAsync(delay, newCts.Token);
+            _ = DebouncedSendAsync(TimeSpan.FromMilliseconds(delayMs), _zoneJoinDueTick == null, newCts.Token);
         }
 
         oldCts?.Cancel();
         oldCts?.Dispose();
     }
 
-    private async Task DebouncedSendAsync(TimeSpan delay, CancellationToken token)
+    private Task CancelPendingZoneSync()
+    {
+        lock (_zoneSyncLock)
+        {
+            _zoneJoinDueTick = null;
+
+            return _zoneSyncCts?.CancelAsync() ?? Task.CompletedTask;
+        }
+    }
+
+    private async Task DebouncedSendAsync(TimeSpan delay, bool preferencesOnly, CancellationToken token)
     {
         try
         {
-            _logger.LogDebug("Sending ZoneSync join message in {sec}s.", delay);
+            _logger.LogDebug("Checking ZoneSync membership in {seconds}s.", delay.TotalSeconds);
             await Task.Delay(delay, token).ConfigureAwait(false);
-            _logger.LogDebug("Sending ZoneSync join message now.");
-            await SendGroupZoneSyncInfo(token).ConfigureAwait(false);
+            await SendGroupZoneSyncInfo(preferencesOnly, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -169,7 +178,7 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
                 {
                     _zoneSyncCts?.Dispose();
                     _zoneSyncCts = null;
-                    _waitingToJoinZoneGroup = false;
+                    _zoneJoinDueTick = null;
                 }
             }
         }
@@ -231,7 +240,7 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
     /// Send the users current world and location information to join a zone sync
     /// </summary>
     /// <returns></returns>
-    private async Task SendGroupZoneSyncInfo(CancellationToken token)
+    private async Task SendGroupZoneSyncInfo(bool preferencesOnly, CancellationToken token)
     {
         if (!_apiController.IsConnected || !ZoneSyncEnabled)
         {
@@ -251,6 +260,11 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
             _logger.LogDebug("ZoneSync is not allowed in territory {territory} on world {world}.", ownLocation.TerritoryId, ownLocation.ServerId);
             await GroupZoneLeaveAll().ConfigureAwait(false);
 
+            return;
+        }
+
+        if (preferencesOnly && _pairManager.Groups.Values.Any(group => group.PublicData.IsZoneSync))
+        {
             return;
         }
 
@@ -320,14 +334,8 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
         }
         else
         {
-            Task cancellation;
-            lock (_zoneSyncLock)
-            {
-                cancellation = _zoneSyncCts?.CancelAsync() ?? Task.CompletedTask;
-            }
-
             // Setting changes are immediate, but leaving a group should run off the framework thread
-            await cancellation.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            await CancelPendingZoneSync().ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
             // If they turned it off, look up if we have joined a zone sync so we can attempt to leave it
             await GroupZoneLeaveAll().ConfigureAwait(false);

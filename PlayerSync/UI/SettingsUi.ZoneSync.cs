@@ -2,7 +2,6 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
-using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.ModernUi;
 using System.Collections.Immutable;
 using System.Numerics;
@@ -26,7 +25,7 @@ public partial class SettingsUi
     private void SaveZoneSyncPreferences()
     {
         _zoneSyncConfigService.Save();
-        Mediator.Publish(new GroupZoneSyncUpdateMessage());
+        _zoneSyncManager.ScheduleGroupZoneSync(preferencesChanged: true);
     }
 
     private void DrawZoneSyncAreas()
@@ -49,14 +48,18 @@ public partial class SettingsUi
 
         bool changed = false;
 
-        bool Option(string label, bool enabled, string? help = null)
+        bool Option(string label, bool enabled, string? help = null, bool parent = false)
         {
             if (!ZoneSyncRowVisible())
             {
                 return enabled;
             }
 
-            changed |= ImGui.Checkbox(label, ref enabled);
+            using (ImRaii.PushColor(ImGuiCol.Text, _theme.Info, condition: parent))
+            {
+                changed |= ImGui.Checkbox(label, ref enabled);
+            }
+
             if (help != null)
             {
                 _uiShared.DrawHelpText(help);
@@ -66,10 +69,10 @@ public partial class SettingsUi
         }
 
         ImGui.TableNextColumn();
-        config.EnableTownSync = Option("Towns", config.EnableTownSync, "All major towns in the game.");
+        config.EnableTownSync = Option("Towns", config.EnableTownSync, "All major towns in the game.", parent: true);
         using (ImRaii.Disabled(!config.EnableTownSync))
         {
-            using (ImRaii.PushIndent(2))
+            using (ImRaii.PushIndent())
             {
                 changed |= DrawZoneSyncChoices(_zoneSyncTowns, config.DisabledTownIds, out var towns);
                 config.DisabledTownIds = towns;
@@ -80,20 +83,20 @@ public partial class SettingsUi
         config.EnableFieldSync = Option("Open Fields", config.EnableFieldSync, "Outdoor zones in the game.");
         config.EnableDungeonSync = Option("Dungeons", config.EnableDungeonSync, "Dungeons, Trials, Raids, etc...");
 
-        config.EnableResidentialSync = Option("Residential", config.EnableResidentialSync, "Applies to each district's wards and interiors.");
+        config.EnableResidentialSync = Option("Residential", config.EnableResidentialSync, "Applies to each district's wards and interiors.", parent: true);
         using (ImRaii.Disabled(!config.EnableResidentialSync))
         {
-            using (ImRaii.PushIndent(2))
+            using (ImRaii.PushIndent())
             {
                 changed |= DrawZoneSyncChoices(_zoneSyncDistricts, config.DisabledResidentialRegionIds, out var districts);
                 config.DisabledResidentialRegionIds = districts;
             }
         }
 
-        config.EnablePvpSync = Option("PvP", config.EnablePvpSync, "Frontline, Rival Wings, and Crystalline Conflict.");
+        config.EnablePvpSync = Option("PvP", config.EnablePvpSync, "Frontline, Rival Wings, and Crystalline Conflict.", parent: true);
         using (ImRaii.Disabled(!config.EnablePvpSync))
         {
-            using (ImRaii.PushIndent(2))
+            using (ImRaii.PushIndent())
             {
                 config.EnableFrontlineSync = Option("Frontline", config.EnableFrontlineSync);
                 config.EnableRivalWingsSync = Option("Rival Wings", config.EnableRivalWingsSync);
@@ -165,7 +168,7 @@ public partial class SettingsUi
             .ToDictionary(region => region.Key, region => region
             .GroupBy(w => (w.DataCenterId, w.DataCenter))
             .OrderBy(dc => dc.Key.DataCenter, StringComparer.Ordinal)
-            .Select(dc => (dc.Key.DataCenterId, WorldLabel(dc.Key.DataCenter, $"DC {dc.Key.DataCenterId}"), dc.Select(w => (w.Id, Name: WorldLabel(w.Name, w.EnglishName)))
+            .Select(dc => (dc.Key.DataCenterId, WorldLabel(dc.Key.DataCenter + " Data Center", $"Data Center {dc.Key.DataCenterId}"), dc.Select(w => (w.Id, Name: WorldLabel(w.Name, w.EnglishName)))
             .OrderBy(w => w.Name, StringComparer.Ordinal).ToArray()))
             .ToArray(), StringComparer.Ordinal);
 
@@ -178,6 +181,7 @@ public partial class SettingsUi
                 return;
             }
 
+            using var color = ImRaii.PushColor(ImGuiCol.Text, _theme.Info);
             bool enabled = !config.DisabledDataCenterIds.Contains(id);
             if (ImGui.Checkbox(name, ref enabled))
             {
@@ -200,7 +204,10 @@ public partial class SettingsUi
             }
 
             using var id = ImRaii.PushId(region);
-            using var table = ImRaii.Table("##zoneSyncWorlds", 2, ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.NoSavedSettings);
+            using var tableIndent = ImRaii.PushIndent(condition: splitWorlds);
+            using var padding = ImRaii.PushStyle(ImGuiStyleVar.CellPadding, UiScale.ScaledVector(8f, 6f), condition: !splitWorlds);
+            var flags = ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.NoSavedSettings;
+            using var table = ImRaii.Table("##zoneSyncWorlds", 2, splitWorlds ? flags : flags | ImGuiTableFlags.BordersInnerH);
             if (!table)
             {
                 continue;
@@ -212,9 +219,9 @@ public partial class SettingsUi
                 {
                     ImGui.TableNextColumn();
                     DrawDataCenter(dataCenterId, dataCenter);
-                    ImGui.Separator();
                 }
 
+                using var worldIndent = ImRaii.PushIndent(condition: !splitWorlds);
                 using var disabledDataCenter = ImRaii.Disabled(config.DisabledDataCenterIds.Contains(dataCenterId));
                 if (DrawZoneSyncChoices(worlds, config.DisabledWorldIds, out var disabled, inTable: splitWorlds))
                 {

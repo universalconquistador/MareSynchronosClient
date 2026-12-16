@@ -45,6 +45,7 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         {
             if (_isVisible != value)
             {
+                VisibleSinceTick = value ? Environment.TickCount64 : 0;
                 _isVisible = value;
                 string text = "User Visibility Changed, now: " + (_isVisible ? "Is Visible" : "Is not Visible");
                 Mediator.Publish(new EventMessage(new Event(PlayerName, Pair.UserData, nameof(PairHandler), EventSeverity.Informational, text)));
@@ -52,6 +53,7 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
             }
         }
     }
+    public long VisibleSinceTick { get; private set; }
     public bool IsModelReady => IsVisible && (_charaHandler?.ModelReady ?? false);
     public Pair Pair { get; private set; }
     public GameObjectHandler? CharacterHandler => _charaHandler;
