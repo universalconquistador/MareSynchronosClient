@@ -10,7 +10,6 @@ using MareSynchronos.API.Data;
 using MareSynchronos.FileCache;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
-using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
@@ -23,6 +22,7 @@ using MareSynchronos.WebAPI.Files.Models;
 using MareSynchronos.WebAPI.SignalR.Utils;
 using MareSynchronos.WebAPI.SignalR;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Interop.Mitigations;
 using PlayerSync.PlayerData.Pairs;
 using System.Collections.Concurrent;
 using System.Globalization;
@@ -59,6 +59,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly IProgress<(int, int, FileCacheEntity)> _validationProgress;
     private readonly IBroadcastManager _broadcastManager;
     private readonly PreloaderService _preloaderService;
+    private readonly MitigationsManager _mitigationsManager;
     private (int, int, FileCacheEntity) _currentProgress;
     private bool _deleteAccountPopupModalShown = false;
     private bool _deleteFilesPopupModalShown = false;
@@ -110,7 +111,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         IGameConfig gameConfig, IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
-        PreloaderService preloaderService) : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
+        PreloaderService preloaderService, MitigationsManager mitigationsManager) : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
     {
         _configService = configService;
         _stageConfigService = stageConfigService;
@@ -135,6 +136,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _uiShared = uiShared;
         _broadcastManager = broadcastManager;
         _preloaderService = preloaderService;
+        _mitigationsManager = mitigationsManager;
         _gatewayUtils = new(logger);
         _theme = theme;
 

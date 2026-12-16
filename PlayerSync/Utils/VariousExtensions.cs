@@ -1,4 +1,5 @@
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Hooking;
 using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Enum;
 using FileReplacementDataComparer = MareSynchronos.PlayerData.Data.FileReplacementDataComparer;
@@ -34,6 +35,34 @@ public static class VariousExtensions
         }
 
         return addSuffix ? $"{dblSByte:0.00} {suffix[i]}" : $"{dblSByte:0.00}";
+    }
+
+    public static bool TrySetEnabled<T>(this Hook<T>? hook, bool enabled, ILogger logger) where T : Delegate
+    {
+        if (hook == null || hook.IsDisposed)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (enabled)
+            {
+                hook.Enable();
+            }
+            else
+            {
+                hook.Disable();
+            }
+
+            return hook.IsEnabled == enabled;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not set {hook} to enabled: {enabled}.", typeof(T).Name, enabled);
+
+            return false;
+        }
     }
 
     public static void CancelDispose(this CancellationTokenSource? cts)

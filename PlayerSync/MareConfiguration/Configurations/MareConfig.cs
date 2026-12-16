@@ -69,6 +69,9 @@ public class MareConfig : IMareConfiguration
     public bool TransferBarsShowText { get; set; } = true;
     public int TransferBarsWidth { get; set; } = 250;
     public bool UseCompactor { get; set; } = false;
+    public bool EnableSkeletonMappingFix { get; set; } = true;
+    public bool EnableAnimationBindGuard { get; set; } = true;
+    public bool EnableShaderBufferGuard { get; set; } = true;
     public bool DebugStopWhining { get; set; } = false;
     public bool DebugThrottleUploads { get; set; } = false;
     public bool AutoPopulateEmptyNotesFromCharaName { get; set; } = false;

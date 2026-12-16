@@ -162,7 +162,10 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddSingleton(s => new VfxSpawnManager(s.GetRequiredService<ILogger<VfxSpawnManager>>(),
                 gameInteropProvider, s.GetRequiredService<MareMediator>()));
             collection.AddSingleton((s) => new BlockedCharacterHandler(s.GetRequiredService<ILogger<BlockedCharacterHandler>>(), gameInteropProvider));
-            collection.AddSingleton((s) => new AnimationBindGuard(s.GetRequiredService<ILogger<AnimationBindGuard>>(), gameInteropProvider, s.GetRequiredService<MareConfigService>()));
+            collection.AddSingleton<AnimationBindGuard>();
+            collection.AddSingleton<SkeletonMappingFix>();
+            collection.AddSingleton<ShaderBufferGuard>();
+            collection.AddSingleton<MitigationsManager>();
             collection.AddSingleton((s) => new IpcProvider(s.GetRequiredService<ILogger<IpcProvider>>(),
                 pluginInterface,
                 s.GetRequiredService<CharaDataManager>(),
@@ -329,8 +332,8 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddHostedService(p => p.GetRequiredService<AnimationBindGuard>());
             collection.AddHostedService<StageSavedNotificationService>();
             //collection.AddHostedService(p => p.GetRequiredService<PlayerIdleStatusService>());
-            collection.AddHostedService<SkeletonMappingFix>();
-            collection.AddHostedService<ShaderBufferGuard>();
+            collection.AddHostedService(p => p.GetRequiredService<SkeletonMappingFix>());
+            collection.AddHostedService(p => p.GetRequiredService<ShaderBufferGuard>());
             collection.AddHostedService(p => p.GetRequiredService<ExperimentalMusic>());
         })
         .Build();

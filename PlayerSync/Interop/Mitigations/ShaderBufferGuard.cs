@@ -2,6 +2,8 @@ using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility.Signatures;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
+using MareSynchronos.MareConfiguration;
+using MareSynchronos.Utils;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System.Security.Cryptography;
@@ -17,6 +19,7 @@ public sealed unsafe class ShaderBufferGuard : IHostedService, IDisposable
     private delegate byte PrepareDrawDelegate(byte* context, nint draw);
 
     private readonly ILogger<ShaderBufferGuard> _logger;
+    private readonly MareConfigService _configService;
     private long _caughtCount;
     private long _nextLogTickMs;
 
@@ -24,9 +27,10 @@ public sealed unsafe class ShaderBufferGuard : IHostedService, IDisposable
     [Signature("48 89 5C 24 10 48 89 6C 24 18 56 57 41 57 48 83 EC 30 48 8B 81 58 08 00 00", DetourName = nameof(PrepareDrawDetour))]
     private readonly Hook<PrepareDrawDelegate>? _hook;
 
-    public ShaderBufferGuard(ILogger<ShaderBufferGuard> logger, IGameInteropProvider gameInteropProvider, ISigScanner sigScanner)
+    public ShaderBufferGuard(ILogger<ShaderBufferGuard> logger, IGameInteropProvider gameInteropProvider, ISigScanner sigScanner, MareConfigService configService)
     {
         _logger = logger;
+        _configService = configService;
         try
         {
             gameInteropProvider.InitializeFromAttributes(this);
@@ -141,9 +145,13 @@ public sealed unsafe class ShaderBufferGuard : IHostedService, IDisposable
         }
     }
 
+    public bool? IsEnabled => _hook?.IsEnabled;
+
+    public bool TrySetEnabled(bool enabled) => _hook.TrySetEnabled(enabled, _logger);
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _hook?.Enable();
+        TrySetEnabled(_configService.Current.EnableShaderBufferGuard);
 
         return Task.CompletedTask;
     }
