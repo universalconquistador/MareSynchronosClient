@@ -25,7 +25,7 @@ public class Pair
 
     private readonly SemaphoreSlim _creationSemaphore = new(1);
 
-    private OnlineUserIdentDto? _onlineUserIdentDto = null;
+    private volatile string? _ident;
     private bool? _hasProfile = null;
     private long _djPlaybackUntil;
 
@@ -41,13 +41,13 @@ public class Pair
         _mediator = mediator;
     }
 
-    public bool HasCachedPlayer => CachedPlayer != null && !string.IsNullOrEmpty(CachedPlayer.PlayerName) && _onlineUserIdentDto != null;
+    public bool HasCachedPlayer => CachedPlayer != null && !string.IsNullOrEmpty(CachedPlayer.PlayerName) && IsOnline;
     public bool HasDataHandler => DataHandler != null;
     public bool HasCachedData => DataHandler?.HasCachedData ?? false;
     public IndividualPairStatus IndividualPairStatus => UserPair.IndividualPairStatus;
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
     public bool IsOneSidedPair => IndividualPairStatus == IndividualPairStatus.OneSided;
-    public bool IsOnline { get; set; } = false;
+    public bool IsOnline => _ident != null;
     public bool HasRecentDjPlayback => Volatile.Read(ref _djPlaybackUntil) > Environment.TickCount64;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
     public bool IsPaired => IndividualPairStatus == IndividualPairStatus.Bidirectional || UserPair.Groups.Any();
@@ -88,7 +88,7 @@ public class Pair
     public int LastAppliedCompressedAlternates { get; set; } = -1;
     public DateTimeOffset? LastLoadedSoundSinceRedrawTime { get; set; } = null;
     public string LastLoadedSoundSinceRedraw { get; set; } = string.Empty;
-    public string HashedCID => _onlineUserIdentDto?.Ident ?? string.Empty;
+    public string HashedCID => _ident ?? string.Empty;
     public ulong ContendId => CachedPlayer?.ContentId ?? 0;
     public nint Address => CachedPlayer?.PlayerCharacter ?? nint.Zero;
     public UserData UserData => UserPair.User;
@@ -141,12 +141,16 @@ public class Pair
         DataHandler?.UpdateVisibility(visible);
     }
 
-    public async Task Initialize(string playerName, ulong contendId)
+    public async Task Initialize(string ident, string playerName, ulong contendId)
     {
         await _creationSemaphore.WaitAsync().ConfigureAwait(false);
-        bool hadErrors = false;
         try
         {
+            if (!string.Equals(HashedCID, ident, StringComparison.Ordinal) || HasCachedPlayer)
+            {
+                return;
+            }
+
             CreateCachedPlayer();
             CreateDataHandler();
             var cachedPlayer = CachedPlayer;
@@ -167,17 +171,7 @@ public class Pair
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to Initialize pair!");
-            hadErrors = true;
-            try
-            {
-                DataHandler?.Dispose();
-                CachedPlayer?.Dispose();
-            }
-            finally
-            {
-                DataHandler = null;
-                CachedPlayer = null;
-            }
+            DisposeHandlers();
 
             throw;
         }
@@ -185,11 +179,8 @@ public class Pair
         {
             _creationSemaphore.Release();
         }
-        if (!hadErrors)
-        {
-            _mediator.Publish(new EventMessage(new DataApplicationEvent(Guid.Empty, DataApplicationStatus.Waiting, PlayerName, UserData,
-                nameof(Initialize), EventSeverity.Informational, $"Initialized {PairUIDName}, waiting for data from pair...")));
-        }
+        _mediator.Publish(new EventMessage(new DataApplicationEvent(Guid.Empty, DataApplicationStatus.Waiting, PlayerName, UserData,
+            nameof(Initialize), EventSeverity.Informational, $"Initialized {PairUIDName}, waiting for data from pair...")));
     }
 
     public Dictionary<PlayerChanges, bool> GetPairPlayerChanges()
@@ -298,37 +289,9 @@ public class Pair
         return DataHandler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, forceLoad);
     }
 
-    public bool SetOnlinePlayerDto(OnlineUserIdentDto? dto = null)
+    public void MarkOnline(string ident)
     {
-        _creationSemaphore.Wait();
-
-        try
-        {
-            if (CachedPlayer != null)
-            {
-                return true;
-            }
-
-            if (dto == null && _onlineUserIdentDto == null)
-            {
-                CachedPlayer?.Dispose();
-                CachedPlayer = null;
-                DataHandler?.Dispose();
-                DataHandler = null;
-
-                return false;
-            }
-            if (dto != null)
-            {
-                _onlineUserIdentDto = dto;
-            }
-        }
-        finally
-        {
-            _creationSemaphore.Release();
-        }
-
-        return true;
+        _ident = ident;
     }
 
     public string? GetNote()
@@ -348,26 +311,48 @@ public class Pair
 
     public void MarkOffline(bool wait = true)
     {
+        _ident = null;
         if (wait)
+        {
             _creationSemaphore.Wait();
+        }
 
         try
         {
-            var dataHandler = DataHandler;
-            DataHandler = null;
-            dataHandler?.Dispose();
-
-            var player = CachedPlayer;
-            CachedPlayer = null;
-            player?.Dispose();
-
-            _onlineUserIdentDto = null;
-            IsOnline = false;
+            DisposeHandlers();
         }
         finally
         {
             if (wait)
+            {
                 _creationSemaphore.Release();
+            }
+        }
+    }
+
+    private void DisposeHandlers()
+    {
+        // data handler cleanup still needs the cached character for reverting, so do this one first
+        var dataHandler = DataHandler;
+        DataHandler = null;
+        try
+        {
+            dataHandler?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to dispose data handler for {uid}", UserData.UID);
+        }
+
+        var player = CachedPlayer;
+        CachedPlayer = null;
+        try
+        {
+            player?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to dispose cached player for {uid}", UserData.UID);
         }
     }
 
@@ -398,24 +383,22 @@ public class Pair
 
     private void CreateCachedPlayer()
     {
-        if (CachedPlayer != null || _onlineUserIdentDto == null)
+        if (CachedPlayer != null || !IsOnline)
         {
             return;
         }
 
-        CachedPlayer?.Dispose();
         _logger.LogTrace("Creating cached player for {pair}", HashedCID);
         CachedPlayer = _cachedPlayerFactory.Create(this);
     }
 
     private void CreateDataHandler()
     {
-        if (DataHandler != null || _onlineUserIdentDto == null)
+        if (DataHandler != null || !IsOnline)
         {
             return;
         }
 
-        DataHandler?.Dispose();
         _logger.LogTrace("Creating data handler for {pair}", HashedCID);
         DataHandler = _pairDataApplicationHandlerFactory.Create(this);
     }

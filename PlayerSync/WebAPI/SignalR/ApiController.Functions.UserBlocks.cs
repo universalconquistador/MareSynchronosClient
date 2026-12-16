@@ -56,7 +56,7 @@ public sealed partial class ApiController
 
         if (dto.IsBlocked && IsConnected)
         {
-            ExecuteSafely(() => _pairManager.RemoveBlockedPair(dto.User));
+            await ExecutePairUpdateAsync(() => _pairManager.RemovePair(dto.User)).ConfigureAwait(false);
         }
 
         await RefreshBlockedPairsAsync(dto).ConfigureAwait(false);
