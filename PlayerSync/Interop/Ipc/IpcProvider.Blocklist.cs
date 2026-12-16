@@ -4,35 +4,46 @@ public partial class IpcProvider
 {
     private void RegisterBlocklistIpcs()
     {
-        var getUids = _pi.GetIpcProvider<string[]?>("PlayerSync.GetBlocklistUids");
+        var getUids = _pi.GetIpcProvider<List<(string uid, string? reason)>?>("PlayerSync.GetBlocklistUids");
         getUids.RegisterFunc(GetBlocklistUids);
         _unregisterIpcs.Add(getUids.UnregisterFunc);
 
-        var byUid = _pi.GetIpcProvider<string, Task<bool>>("PlayerSync.AddToBlocklistByUid");
-        byUid.RegisterFunc(AddToBlocklistByUid);
-        _unregisterIpcs.Add(byUid.UnregisterFunc);
+        var addUid = _pi.GetIpcProvider<string, string?, Task<bool>>("PlayerSync.AddToBlocklistByUid");
+        addUid.RegisterFunc((uid, reason) => ChangeBlocklistByUid(uid, block: true, reason: reason));
+        _unregisterIpcs.Add(addUid.UnregisterFunc);
 
-        var byIndex = _pi.GetIpcProvider<int, Task<bool>>("PlayerSync.AddToBlocklistByObjectTableIndex");
-        byIndex.RegisterFunc(index => AddToBlocklistByUid(GetPlayerUidByIndex(index)));
-        _unregisterIpcs.Add(byIndex.UnregisterFunc);
+        var addByIndex = _pi.GetIpcProvider<int, string?, Task<bool>>("PlayerSync.AddToBlocklistByObjectTableIndex");
+        addByIndex.RegisterFunc((index, reason) => ChangeBlocklistByUid(GetPlayerUidByIndex(index), block: true, reason: reason));
+        _unregisterIpcs.Add(addByIndex.UnregisterFunc);
 
-        var byName = _pi.GetIpcProvider<string, string?, Task<bool>>("PlayerSync.AddToBlocklistByPlayerName");
-        byName.RegisterFunc((name, world) => RunForPlayerByName(name, world, AddToBlocklistByUid));
-        _unregisterIpcs.Add(byName.UnregisterFunc);
+        var addByName = _pi.GetIpcProvider<string, string?, string?, Task<bool>>("PlayerSync.AddToBlocklistByPlayerName");
+        addByName.RegisterFunc((name, world, reason) => RunForPlayerByName(name, world, uid => ChangeBlocklistByUid(uid, block: true, reason: reason)));
+        _unregisterIpcs.Add(addByName.UnregisterFunc);
+
+        var removeUid = _pi.GetIpcProvider<string, Task<bool>>("PlayerSync.RemoveFromBlocklistByUid");
+        removeUid.RegisterFunc(uid => ChangeBlocklistByUid(uid, block: false));
+        _unregisterIpcs.Add(removeUid.UnregisterFunc);
     }
 
-    private string[]? GetBlocklistUids()
+    private List<(string uid, string? reason)>? GetBlocklistUids()
     {
         return _apiController.IsConnected ? _apiController.GetCachedBlocklistUids() : null;
     }
 
-    private Task<bool> AddToBlocklistByUid(string? uid)
+    private Task<bool> ChangeBlocklistByUid(string? uid, bool block, string? reason = null)
     {
         if (!_apiController.IsConnected || string.IsNullOrWhiteSpace(uid))
         {
             return Task.FromResult(false);
         }
 
-        return Task.Run(() => _apiController.UserBlockPair(new(new(uid.Trim()), IsBlocked: true)));
+        const int maxReasonLength = 100;
+        reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+        if (reason?.Length > maxReasonLength)
+        {
+            reason = reason[..maxReasonLength];
+        }
+
+        return Task.Run(() => _apiController.UserBlockPair(new(new(uid.Trim()), IsBlocked: block, Reason: reason)));
     }
 }

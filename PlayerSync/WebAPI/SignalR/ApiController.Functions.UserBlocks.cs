@@ -26,7 +26,7 @@ public sealed partial class ApiController
     }
 
     // Used for IPC
-    public string[]? GetCachedBlocklistUids() => _blockedPairs?.Select(pair => pair.User.UID).ToArray();
+    public List<(string uid, string? reason)>? GetCachedBlocklistUids() => _blockedPairs?.Select(pair => (pair.User.UID, pair.Reason)).ToList();
 
     public async Task<bool> UserBlockPair(UserBlockPairDto dto)
     {

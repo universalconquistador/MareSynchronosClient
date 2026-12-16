@@ -75,7 +75,8 @@ public partial class IpcProvider
 
         if (!pair.SetIpcFilter(type))
         {
-            return false;
+            // An unchanged filter needs no save or reapply
+            return pair.IpcFilter == type;
         }
 
         pair.ReapplyCachedData(forced: true, doAppearanceChecking: true);
