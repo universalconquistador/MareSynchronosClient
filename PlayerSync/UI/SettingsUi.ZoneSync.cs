@@ -80,8 +80,8 @@ public partial class SettingsUi
         }
 
         ImGui.TableNextColumn();
-        config.EnableFieldSync = Option("Open Fields", config.EnableFieldSync, "Outdoor zones in the game.");
-        config.EnableDungeonSync = Option("Dungeons", config.EnableDungeonSync, "Dungeons, Trials, Raids, etc...");
+        config.EnableFieldSync = Option("Open Fields", config.EnableFieldSync, "Outdoor zones in the game.", parent: true);
+        config.EnableDungeonSync = Option("Dungeons", config.EnableDungeonSync, "Dungeons, Trials, Raids, etc...", parent: true);
 
         config.EnableResidentialSync = Option("Residential", config.EnableResidentialSync, "Applies to each district's wards and interiors.", parent: true);
         using (ImRaii.Disabled(!config.EnableResidentialSync))
