@@ -20,6 +20,7 @@ using MareSynchronos.WebAPI.Files.Models;
 using MareSynchronos.WebAPI.SignalR.Utils;
 using MareSynchronos.API.Data;
 using Microsoft.Extensions.Logging;
+using PlayerSync.PlayerData.Pairs;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -33,7 +34,6 @@ public class CompactUi : WindowMediatorSubscriberBase
     private readonly ApiController _apiController;
     private readonly MareConfigService _configService;
     private readonly StageConfigService _stageConfigService;
-    private readonly ZoneSyncConfigService _zoneSyncConfigService;
     private readonly PlayerPerformanceConfigService _playerPerformanceConfig;
     private readonly ConcurrentDictionary<DownloadBatchInfo, ConcurrentDictionary<string, FileDownloadStatus>> _currentDownloads = new();
     private readonly DrawEntityFactory _drawEntityFactory;
@@ -63,7 +63,7 @@ public class CompactUi : WindowMediatorSubscriberBase
     private bool _wasOpen;
     private float _windowContentWidth;
 
-    public CompactUi(ILogger<CompactUi> logger, UiSharedService uiShared, MareConfigService configService, StageConfigService stageConfigService, ZoneSyncConfigService zoneSyncConfigService,
+    public CompactUi(ILogger<CompactUi> logger, UiSharedService uiShared, MareConfigService configService, StageConfigService stageConfigService, GroupZoneSyncManager zoneSyncManager,
         ApiController apiController, PairManager pairManager, IBroadcastManager broadcastManager,
         ServerConfigurationManager serverManager, MareMediator mediator, FileUploadManager fileTransferManager,
         TagHandler tagHandler, DrawEntityFactory drawEntityFactory, SelectTagForPairUi selectTagForPairUi, SelectPairForTagUi selectPairForTagUi,
@@ -76,7 +76,6 @@ public class CompactUi : WindowMediatorSubscriberBase
         _stageConfigService = stageConfigService;
         _apiController = apiController;
         _pairManager = pairManager;
-        _zoneSyncConfigService = zoneSyncConfigService;
         _playerPerformanceConfig = playerPerformanceConfig;
         _broadcastManager = broadcastManager;
         _serverManager = serverManager;
@@ -89,7 +88,7 @@ public class CompactUi : WindowMediatorSubscriberBase
         _characterAnalyzer = characterAnalyzer;
         _serverConfigurationManager = serverConfigurationManager;
         _pairRequestManager = pairRequestManager;
-        _tabMenu = new TopTabMenu(Mediator, _apiController, _pairManager, _broadcastManager, _uiSharedService, _configService, _stageConfigService, _serverConfigurationManager, _zoneSyncConfigService, _pairRequestManager, _ipcManager);
+        _tabMenu = new TopTabMenu(Mediator, _apiController, _pairManager, _broadcastManager, _uiSharedService, _configService, _stageConfigService, _serverConfigurationManager, zoneSyncManager, _pairRequestManager, _ipcManager);
 
         AllowClickthrough = false;
         TitleBarButtons = new()

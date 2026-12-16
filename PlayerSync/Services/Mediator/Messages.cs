@@ -135,7 +135,7 @@ public record OpenCharaDataHubWithFilterMessage(UserData UserData) : MessageBase
 public record BroadcastListeningChanged(bool isListening) : MessageBase;
 public record GroupMembershipChanged(GroupPairUserInfoDto Dto) : MessageBase;
 public record GroupInfoChanged(GroupInfoDto GroupInfo) : MessageBase;
-public record GroupZoneSetEnableState(bool isEnabled = false) : MessageBase;
+public record GroupZoneSetEnableState(bool isEnabled = false) : SameThreadMessage;
 public record GroupZoneSyncUpdateMessage : MessageBase;
 public record ToggleThemeEditorMessage : MessageBase;
 public record RedrawNameplateMessage : MessageBase;

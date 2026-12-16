@@ -177,11 +177,10 @@ public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, Transi
             serverTagConfigService.Save();
         }
 
-        // zone sync migration
-        if (zoneSyncConfigService.Current.Version == 1)
+        var zoneSync = zoneSyncConfigService.Current;
+        if (zoneSync.Version == 1)
         {
-            _logger.LogInformation("Migrating Server Config V1 => V2");
-            var zoneSync = zoneSyncConfigService.Current;
+            _logger.LogInformation("Migrating ZoneSync Config V1 => V2");
 
             switch (zoneSync.ZoneSyncFilter)
             {
@@ -215,7 +214,56 @@ public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, Transi
                     break;
             }
 
-            zoneSyncConfigService.Current.Version = 2;
+            zoneSync.Version = 2;
+        }
+
+        if (zoneSync.Version == 2)
+        {
+            _logger.LogInformation("Migrating ZoneSync Config V2 => V3");
+            var entries = zoneSync.ZoneSyncEnabledPerCharacter;
+            foreach (var characters in serverConfigService.Current.ServerStorage.SelectMany(s => s.Authentications).GroupBy(a => a.CharacterName, StringComparer.Ordinal))
+            {
+                if (string.IsNullOrEmpty(characters.Key) || characters.Key.StartsWith("cid:", StringComparison.Ordinal) || !entries.TryGetValue(characters.Key, out var enabled))
+                {
+                    continue;
+                }
+
+                // A name used on multiple worlds previously shared one setting, oops
+                foreach (var cid in characters.Select(a => a.LastSeenCID.GetValueOrDefault()).Where(cid => cid != 0).Distinct())
+                {
+                    entries.TryAdd($"cid:{cid}", enabled);
+                }
+
+                if (characters.All(a => a.LastSeenCID is > 0))
+                {
+                    entries.TryRemove(characters.Key, out _);
+                }
+            }
+
+            zoneSync.Version = 3;
+            zoneSyncConfigService.Save();
+        }
+    }
+
+    // call this manually since we need runtime data
+    public void MigrateZoneSyncCharacter(string name, uint homeWorldId, string key)
+    {
+        var entries = zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter;
+        if (!entries.TryGetValue(name, out var enabled))
+        {
+            return;
+        }
+
+        bool changed = entries.TryAdd(key, enabled);
+
+        // Keep the name until characters on the other worlds have a known ContentId
+        if (!serverConfigService.Current.ServerStorage.SelectMany(s => s.Authentications).Any(a => a.CharacterName == name && a.WorldId != homeWorldId && a.LastSeenCID is null or 0))
+        {
+            changed |= entries.TryRemove(name, out _);
+        }
+
+        if (changed)
+        {
             zoneSyncConfigService.Save();
         }
     }

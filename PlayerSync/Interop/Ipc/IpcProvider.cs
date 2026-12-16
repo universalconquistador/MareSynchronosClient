@@ -10,6 +10,7 @@ using MareSynchronos.Services.Mediator;
 using MareSynchronos.WebAPI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PlayerSync.PlayerData.Pairs;
 using System.Collections.Concurrent;
 
 namespace MareSynchronos.Interop.Ipc;
@@ -22,6 +23,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
     private readonly DalamudUtilService _dalamudUtil;
     private readonly ApiController _apiController;
     private readonly MareConfigService _configService;
+    private readonly GroupZoneSyncManager _zoneSyncManager;
     private readonly PairManager _pairManager;
     private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ConcurrentDictionary<GameObjectHandler, byte> _activeGameObjectHandlers = [];
@@ -31,7 +33,8 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
 
     public IpcProvider(ILogger<IpcProvider> logger, IDalamudPluginInterface pi,
         CharaDataManager charaDataManager, MareMediator mareMediator, DalamudUtilService dalamudUtil,
-        ApiController apiController, PairManager pairManager, PerformanceConfigurationManager performanceConfigurationManager, MareConfigService configService)
+        ApiController apiController, PairManager pairManager, PerformanceConfigurationManager performanceConfigurationManager,
+        MareConfigService configService, GroupZoneSyncManager zoneSyncManager)
     {
         _logger = logger;
         _pi = pi;
@@ -39,6 +42,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
         _dalamudUtil = dalamudUtil;
         _apiController = apiController;
         _configService = configService;
+        _zoneSyncManager = zoneSyncManager;
         _pairManager = pairManager;
         _performanceConfigurationManager = performanceConfigurationManager;
         Mediator = mareMediator;
@@ -88,6 +92,17 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
         var sendNamesChanged = _pi.GetIpcProvider<bool, object>("PlayerSync.SendCharacterSelectNameNotificationsChanged");
         Mediator.Subscribe<SendCharacterSelectNameNotificationsChangedMessage>(this, msg => sendNamesChanged.SendMessage(msg.Enabled));
 
+        var getZoneSyncEnabled = _pi.GetIpcProvider<bool>("PlayerSync.GetZoneSyncEnabled");
+        getZoneSyncEnabled.RegisterFunc(() => _zoneSyncManager.ZoneSyncEnabled);
+        _unregisterIpcs.Add(getZoneSyncEnabled.UnregisterFunc);
+
+        var setZoneSyncEnabled = _pi.GetIpcProvider<bool, Task<bool>>("PlayerSync.SetZoneSyncEnabled");
+        setZoneSyncEnabled.RegisterFunc(SetZoneSyncEnabled);
+        _unregisterIpcs.Add(setZoneSyncEnabled.UnregisterFunc);
+
+        var zoneSyncEnabledChanged = _pi.GetIpcProvider<bool, object>("PlayerSync.ZoneSyncEnabledChanged");
+        Mediator.Subscribe<GroupZoneSetEnableState>(this, msg => zoneSyncEnabledChanged.SendMessage(msg.isEnabled));
+
         RegisterBlocklistIpcs();
         RegisterOverrideListIpcs();
         RegisterPairFilteringIpcs();
@@ -130,6 +145,19 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
             _configService.Save();
 
             return true;
+        });
+    }
+
+    private Task<bool> SetZoneSyncEnabled(bool enabled)
+    {
+        return _dalamudUtil.RunOnFrameworkThread(() =>
+        {
+            if (enabled && !_zoneSyncManager.ZoneSyncEnabled && !_zoneSyncManager.UserHasConfirmedWarning)
+            {
+                return false;
+            }
+
+            return _zoneSyncManager.SetZoneSyncEnabled(enabled);
         });
     }
 

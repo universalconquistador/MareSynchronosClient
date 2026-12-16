@@ -2214,6 +2214,28 @@ namespace TerritoryTools
             [1332] = false,
             // Pilgrim's Traverse - the Final Verse
             [1333] = false,
+            // Alexandria Crater
+            [1334] = true,
+            // The Gold Saucer - Air Force One
+            [1335] = true,
+            // Lilyswim - Sprig Cleaning
+            [1336] = true,
+            // The Maiden's Home
+            [1337] = true,
+            // Bentini Depot
+            [1338] = true,
+            // First Board of the Unbroken
+            [1339] = true,
+            // Second Board of the Unbroken
+            [1340] = true,
+            // Third Board of the Unbroken
+            [1341] = true,
+            // First Master's Board
+            [1342] = true,
+            // Second Master's Board
+            [1343] = true,
+            // Tritails Training
+            [1344] = true,
             // The Clyteum
             [1345] = false,
             // Occult Crescent - North Horn
@@ -2232,14 +2254,26 @@ namespace TerritoryTools
             [1362] = false,
             // Sigmascape V4.0 - Dancing Mad (Ultimate)
             [1363] = false,
+            // Unmoored Isle (story)
+            [1364] = true,
+            // Unmoored Isle (shared)
+            [1365] = false,
             // Dusk Vigil
             [1366] = false,
             // Shisui of the Violet Tides
             [1367] = false,
             // Windurst: The Third Walk
             [1368] = false,
+            // The Dire Deepcroft (quest)
+            [1369] = true,
+            // The Dire Deepcroft (revisit)
+            [1370] = false,
+            // Unmoored Isle - A Rush of Cold Wind
+            [1371] = true,
             // Transparency - Shinryu's Domain (Unreal)
             [1372] = false,
+            // The Unmaking (story)
+            [1373] = true,
             // Housing interior (h2i1)
             [1374] = false,
             // Housing interior (h2i2)

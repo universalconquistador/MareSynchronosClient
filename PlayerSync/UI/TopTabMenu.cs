@@ -13,6 +13,7 @@ using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI;
+using PlayerSync.PlayerData.Pairs;
 using System.Numerics;
 
 namespace MareSynchronos.UI;
@@ -27,7 +28,7 @@ public class TopTabMenu : IMediatorSubscriber
     private readonly MareConfigService _mareConfigService;
     private readonly StageConfigService _stageConfigService;
     private readonly ServerConfigurationManager _serverConfigurationManager;
-    private readonly ZoneSyncConfigService _zoneSyncConfigService;
+    private readonly GroupZoneSyncManager _zoneSyncManager;
     private readonly PairInviteManager _pairRequestManager;
     private readonly IpcManager _ipcManager;
     private string _filter = string.Empty;
@@ -38,7 +39,7 @@ public class TopTabMenu : IMediatorSubscriber
 
     private SelectedTab _selectedTab = SelectedTab.None;
     public TopTabMenu(MareMediator mareMediator, ApiController apiController, PairManager pairManager, IBroadcastManager broadcastManager, UiSharedService uiSharedService,
-        MareConfigService mareConfigService, StageConfigService stageConfigService, ServerConfigurationManager serverConfigurationManager, ZoneSyncConfigService zoneSyncConfigService, PairInviteManager pairRequestManager,
+        MareConfigService mareConfigService, StageConfigService stageConfigService, ServerConfigurationManager serverConfigurationManager, GroupZoneSyncManager zoneSyncManager, PairInviteManager pairRequestManager,
         IpcManager ipcManager)
     {
         _mareMediator = mareMediator;
@@ -49,24 +50,13 @@ public class TopTabMenu : IMediatorSubscriber
         _mareConfigService = mareConfigService;
         _stageConfigService = stageConfigService;
         _serverConfigurationManager = serverConfigurationManager;
-        _zoneSyncConfigService = zoneSyncConfigService;
+        _zoneSyncManager = zoneSyncManager;
         _pairRequestManager = pairRequestManager;
         _ipcManager = ipcManager;
     }
 
-    private string PlayerName => _uiSharedService.PlayerName;
-
-    public bool CanToggleZoneSync => _zoneSyncConfigService.Current.UserHasConfirmedWarning && _globalControlCountdown <= 0;
-
-    public bool ZoneSyncEnabled
-    {
-        get
-        {
-            var config = _zoneSyncConfigService.Current;
-
-            return config.ZoneSyncEnabledPerCharacter.TryGetValue(PlayerName, out var enabled) ? enabled : config.EnableGroupZoneSyncJoining;
-        }
-    }
+    public bool CanToggleZoneSync => _zoneSyncManager.HasCharacter && _zoneSyncManager.UserHasConfirmedWarning && _globalControlCountdown <= 0;
+    public bool ZoneSyncEnabled => _zoneSyncManager.ZoneSyncEnabled;
 
     private enum SelectedTab
     {
@@ -341,7 +331,7 @@ public class TopTabMenu : IMediatorSubscriber
         );
 
         // Button for ZoneSync
-        bool warningAccepted = _zoneSyncConfigService.Current.UserHasConfirmedWarning;
+        bool warningAccepted = _zoneSyncManager.UserHasConfirmedWarning;
         bool zoneSyncEnabled = ZoneSyncEnabled;
 
         using (ImRaii.Disabled(!CanToggleZoneSync))
@@ -742,14 +732,12 @@ public class TopTabMenu : IMediatorSubscriber
         }
     }
 
-    internal void SetZoneSyncEnabled(bool enabled)
+    public void SetZoneSyncEnabled(bool enabled)
     {
-        var config = _zoneSyncConfigService.Current;
-        config.EnableGroupZoneSyncJoining = enabled;
-        config.ZoneSyncEnabledPerCharacter[PlayerName] = enabled;
-        _zoneSyncConfigService.Save();
-        _mareMediator.Publish(new GroupZoneSetEnableState(enabled));
-        _ = GlobalControlCountdown(5);
+        if (_zoneSyncManager.SetZoneSyncEnabled(enabled))
+        {
+            _ = GlobalControlCountdown(5);
+        }
     }
 
     private async Task GlobalControlCountdown(int countdown)

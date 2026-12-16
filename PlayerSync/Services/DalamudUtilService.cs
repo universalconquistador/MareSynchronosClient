@@ -65,7 +65,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     private uint _lastZone = 0;
     private uint _lastWorld = 0;
     private bool _sentBetweenAreas = false;
-    private Lazy<ulong> _cid;
+    private ulong _cid;
     private string? _playerName;
 
     public event Action<IReadOnlyList<ObjectTablePlayersFrameworkUpdate>>? FrameworkCharactersChanged;
@@ -142,7 +142,6 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         mediator.Subscribe<TargetPairMessage>(this, (msg) => TargetPairByTargetType(msg.Pair, msg.TargetType));
 
         IsWine = Util.IsWine();
-        _cid = RebuildCID();
 
         InstalledExpansions = 0;
         unsafe
@@ -165,11 +164,84 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
     }
 
-    private IEnumerable<World> GetPlayerWorlds()
+    private IEnumerable<World> GetPlayerWorlds(Dalamud.Game.ClientLanguage? language = null)
     {
         // Fix for CN and KR worlds
-        return _gameData.GetExcelSheet<World>().Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0
-            && (w.IsPublic || char.IsUpper(w.InternalName.ToString().FirstOrDefault())));
+        return _gameData.GetExcelSheet<World>(language).Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.InternalName.ToString().FirstOrDefault())));
+    }
+
+    private ILookup<string, uint>? _zoneSyncZones;
+
+    public ILookup<string, uint> ZoneSyncZones
+    {
+        get
+        {
+            return _zoneSyncZones ??= TerritoryTools.TerritoryStaticMap.Map.Where(entry => !entry.Value).ToLookup(entry => GetZoneSyncName(entry.Key), entry => entry.Key, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    public string GetZoneSyncName(uint id)
+    {
+        var territory = GetTerritory(id);
+        var name = territory?.PlaceName.Value.Name.ToString();
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            return name;
+        }
+
+        if (territory?.TerritoryIntendedUse.RowId == 14)
+        {
+            return $"Housing interior ({territory.Value.Name})";
+        }
+
+        return territory?.Name.ToString() ?? "Unknown territory";
+    }
+
+    // Unknown0 is special use case like matchmaking
+    private static uint GetZoneSyncDataCenterId(World world)
+    {
+        return world.Unknown0 == 0 ? world.DataCenter.RowId : world.Unknown0;
+    }
+
+    public uint GetZoneSyncDataCenterId(uint worldId)
+    {
+        return _gameData.GetExcelSheet<World>().GetRowOrDefault(worldId) is { } world ? GetZoneSyncDataCenterId(world) : 0;
+    }
+
+    public IEnumerable<(uint Id, string Name, string EnglishName, uint DataCenterId, string DataCenter, string Region)> GetZoneSyncWorlds()
+    {
+        var dataCenters = _gameData.GetExcelSheet<WorldDCGroupType>(Dalamud.Game.ClientLanguage.English);
+        foreach (var world in GetPlayerWorlds(Dalamud.Game.ClientLanguage.English))
+        {
+            var dataCenter = dataCenters.GetRowOrDefault(GetZoneSyncDataCenterId(world)) ?? world.DataCenter.Value;
+            if (dataCenter.RowId is 12 or 13) // dead dcs Shadow and NA Cloud
+            {
+                continue;
+            }
+
+            yield return (world.RowId, world.Name.ToString(), world.InternalName.ToString(), dataCenter.RowId, dataCenter.Name.ToString(), dataCenter.Region.Value.Name.ToString());
+        }
+    }
+
+    public (uint TerritoryId, uint IntendedUse, uint RegionId) GetZoneSyncArea(uint territoryId)
+    {
+        EnsureIsOnFramework();
+        var territory = GetTerritory(territoryId);
+        var intendedUse = territory?.TerritoryIntendedUse.RowId ?? 0;
+        var region = territory?.PlaceNameRegion.RowId ?? 0;
+
+        // renovated interiors have no region of their own so keep the physical ID for the blocklist
+        if (intendedUse == 14 && region == 0)
+        {
+            region = GetTerritory(HousingManager.GetOriginalHouseTerritoryTypeId())?.PlaceNameRegion.RowId ?? 0;
+        }
+
+        return (_clientState.TerritoryType, intendedUse, region);
+    }
+
+    public TerritoryType? GetTerritory(uint id)
+    {
+        return _gameData.GetExcelSheet<TerritoryType>(Dalamud.Game.ClientLanguage.English).GetRowOrDefault(id);
     }
 
     public string GetWorldName(int worldId)
@@ -191,8 +263,6 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     {
         return (InstalledExpansions & (1UL << index)) != 0;
     }
-
-    private Lazy<ulong> RebuildCID() => new(GetCID);
 
     public bool IsWine { get; init; }
 
@@ -592,17 +662,30 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return await RunOnFrameworkThread(GetPlayerName).ConfigureAwait(false);
     }
 
-    public async Task<ulong> GetCIDAsync()
+    public Task<ulong> GetCIDAsync()
     {
-        return await RunOnFrameworkThread(GetCID).ConfigureAwait(false);
+        var cid = Volatile.Read(ref _cid);
+
+        return cid != 0 ? Task.FromResult(cid) : RunOnFrameworkThread(GetCID);
     }
 
     public unsafe ulong GetCID()
     {
+        var cid = Volatile.Read(ref _cid);
+        if (cid != 0)
+        {
+            return cid;
+        }
+
         EnsureIsOnFramework();
         var playerChar = GetPlayerCharacter();
+        if (playerChar != null)
+        {
+            cid = ((BattleChara*)playerChar.Address)->Character.ContentId;
+            Volatile.Write(ref _cid, cid);
+        }
 
-        return playerChar == null ? 0 : ((BattleChara*)playerChar.Address)->Character.ContentId;
+        return cid;
     }
 
     public unsafe string GetHashedCIDFromPlayerPointer(nint? ptr = null)
@@ -1543,7 +1626,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
             _logger.LogDebug("Logged in");
             IsLoggedIn = true;
             _lastZone = _clientState.TerritoryType;
-            _cid = RebuildCID();
+            Volatile.Write(ref _cid, 0);
             Mediator.Publish(new DalamudLoginMessage());
         }
         else if (localPlayer == null && IsLoggedIn)
@@ -1551,6 +1634,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
             _logger.LogDebug("Logged out");
             _frameworkCharacters.Clear();
             IsLoggedIn = false;
+            Volatile.Write(ref _cid, 0);
             _playerName = null;
             Mediator.Publish(new DalamudLogoutMessage());
         }
