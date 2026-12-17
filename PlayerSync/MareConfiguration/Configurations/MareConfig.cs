@@ -124,6 +124,8 @@ public class MareConfig : IMareConfiguration
     };
     public bool[] SPriority { get; set; } = new bool[5];
     public bool ShowProfileIconByNames { get; set; } = true;
+    public bool ShowVfxIconInUiList { get; set; } = true;
+    public bool ShowSfxIconInUiList { get; set; } = true;
     public bool TargetPairsOnHover { get; set; } = true;
     public TargetType OnHoverTargetType { get; set; } = TargetType.FocusTarget;
     public bool EnableValidationChecks { get; set; } = true;

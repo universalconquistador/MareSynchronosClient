@@ -574,7 +574,7 @@ public class DrawUserPair
 
     private float DrawRightSide()
     {
-        var usingSingleClickPause = _configService.Current.NoPauseSubmenuForPairsOnMainUi;
+        var config = _configService.Current;
         var pauseIcon = _pair.UserPair!.OwnPermissions.IsPaused() ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause;
         var pauseButtonSize = _uiSharedService.GetIconButtonSize(pauseIcon);
         var alternatePauseIcon = pauseIcon == FontAwesomeIcon.Pause ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause;
@@ -593,7 +593,7 @@ public class DrawUserPair
 
         currentRightSide -= (pauseButtonSize.X + spacingX);
         ImGui.SameLine(currentRightSide);
-        if (usingSingleClickPause)
+        if (config.NoPauseSubmenuForPairsOnMainUi)
         {
             if (_uiSharedService.IconButton(pauseIcon))
             {
@@ -739,8 +739,15 @@ public class DrawUserPair
             }
         }
 
-        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: true);
-        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: false);
+        if (config.ShowSfxIconInUiList)
+        {
+            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: true);
+        }
+
+        if (config.ShowVfxIconInUiList)
+        {
+            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: false);
+        }
 
         if (_charaDataManager.SharedWithYouData.TryGetValue(_pair.UserData, out var sharedData))
         {
