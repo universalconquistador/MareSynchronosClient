@@ -260,7 +260,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
             var penumbra = _ipcManager.Penumbra;
             var bindings = penumbra.GetCharacterDataOnFramework(actor.ObjectIndex);
 
-            if (characterFunc == null && objectKind == ObjectKind.Player && bindings != null && _configService.Current.UseExperimentalRedrawHandler)
+            if (characterFunc == null && objectKind == ObjectKind.Player && bindings != null && _configService.Current.ExperimentalRedrawEnabled)
             {
                 PairMetadataRedraw.CaptureMissingEquipmentMaterials(penumbra, _logger, actor.ObjectIndex, actor.Address, bindings);
             }

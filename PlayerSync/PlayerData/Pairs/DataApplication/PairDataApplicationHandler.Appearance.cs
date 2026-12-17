@@ -25,6 +25,14 @@ public sealed partial class PairDataApplicationHandler
             return null;
         }
 
+        // The debug switch can change while the files are downloading
+        if (_configService.Current.DebugDisableExperimentalRedrawHooks)
+        {
+            changes.Add(PlayerChanges.ForcedRedraw);
+
+            return null;
+        }
+
         var pending = _pendingAppearanceCheck;
         if (!changes.Contains(PlayerChanges.ModFiles) && !changes.Contains(PlayerChanges.ModManip))
         {
@@ -196,6 +204,11 @@ public sealed partial class PairDataApplicationHandler
     private AppearanceVerification VerifyDrawnAppearance(DataApplication application, AppearanceCheck check, ushort index, nint address, bool mappingRepaired, bool retriedBindings, ref IEnumerator<PairDataApplicationManager.AppearanceBindings>? scan)
     {
         var app = application.ApplicationBase;
+        if (_configService.Current.DebugDisableExperimentalRedrawHooks)
+        {
+            return RedrawAppearance(check, app, address);
+        }
+
         var meta = check.Metadata;
         bool alreadyRedrawn = check.Handler.RedrawCount != check.RedrawCount;
         bool staleAttributes = !alreadyRedrawn && meta?.HasStaleAttributesOnFramework(address, Logger, app) == true;
@@ -249,6 +262,12 @@ public sealed partial class PairDataApplicationHandler
 
         Logger.LogTrace("[REDRAW] app: {app} recovery redraw fallback: {fallback} staleVisibility: {visibility} bindings: {bindings} staleImcSound: {sound} staleAttributes: {attributes}",
             app, fallback, visibility == false, bindings, staleSound, staleAttributes);
+
+        return RedrawAppearance(check, app, address);
+    }
+
+    private AppearanceVerification RedrawAppearance(AppearanceCheck check, Guid app, nint address)
+    {
         check.Handler.IsRedrawingViaIpcRequest = true;
         try
         {

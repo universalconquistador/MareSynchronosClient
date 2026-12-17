@@ -8,6 +8,7 @@ using Dalamud.Plugin.Services;
 using Dalamud.Utility;
 using MareSynchronos.API.Data;
 using MareSynchronos.FileCache;
+using MareSynchronos.Interop;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
@@ -59,6 +60,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly IProgress<(int, int, FileCacheEntity)> _validationProgress;
     private readonly IBroadcastManager _broadcastManager;
     private readonly PreloaderService _preloaderService;
+    private readonly ExperimentalMusic _music;
     private readonly MitigationsManager _mitigationsManager;
     private (int, int, FileCacheEntity) _currentProgress;
     private bool _deleteAccountPopupModalShown = false;
@@ -111,7 +113,8 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         IGameConfig gameConfig, IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
-        PreloaderService preloaderService, MitigationsManager mitigationsManager) : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
+        PreloaderService preloaderService, MitigationsManager mitigationsManager, ExperimentalMusic music)
+        : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
     {
         _configService = configService;
         _stageConfigService = stageConfigService;
@@ -137,6 +140,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _broadcastManager = broadcastManager;
         _preloaderService = preloaderService;
         _mitigationsManager = mitigationsManager;
+        _music = music;
         _gatewayUtils = new(logger);
         _theme = theme;
 

@@ -305,7 +305,8 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
                 linkedCts.Token.ThrowIfCancellationRequested();
                 foreach (var kvp in createdData)
                 {
-                    if (_configService.Current.UseExperimentalRedrawHandler && kvp.Value is CharacterDataFragmentPlayer player && player.ManipulationString != _playerData.ManipulationString
+                    if (_configService.Current.ExperimentalRedrawEnabled && kvp.Value is CharacterDataFragmentPlayer player
+                        && !string.Equals(player.ManipulationString, _playerData.ManipulationString, StringComparison.Ordinal)
                         && PenumbraMetadata.AreEquivalent(_playerData.ManipulationString, player.ManipulationString))
                     {
                         // Keep the previous wire representation before computing the snapshot hash for all recipients

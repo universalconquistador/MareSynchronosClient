@@ -3,6 +3,7 @@ using MareSynchronos.UI;
 using Microsoft.Extensions.Logging;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.Services.Models;
+using System.Text.Json.Serialization;
 
 namespace MareSynchronos.MareConfiguration.Configurations;
 
@@ -16,6 +17,14 @@ public class MareConfig : IMareConfiguration
     public bool DisableCharacterSelectNameNotifications { get; set; } = false;
     public bool UseExperimentalRedrawHandler { get; set; } = true;
     public bool UseExperimentalAudio { get; set; } = true;
+    public bool DebugDisableExperimentalAudioHooks { get; set; } = false;
+    public bool DebugDisableExperimentalRedrawHooks { get; set; } = false;
+    [JsonIgnore]
+    public bool ExperimentalRedrawEnabled => UseExperimentalRedrawHandler && !DebugDisableExperimentalRedrawHooks;
+    [JsonIgnore]
+    public bool ExperimentalAudioEnabled => UseExperimentalAudio && ExperimentalRedrawEnabled && !DebugDisableExperimentalAudioHooks;
+    [JsonIgnore]
+    public bool ExperimentalAudioHooksDisabled => DebugDisableExperimentalAudioHooks || DebugDisableExperimentalRedrawHooks;
     public bool AutoPlaySongOnTrackSelection { get; set; } = false;
     public bool DisableDjVisualEffects { get; set; } = false;
     public bool MuteSyncDjAudio { get; set; } = false;

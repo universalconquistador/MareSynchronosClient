@@ -168,7 +168,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
 
         Mediator.Subscribe<PenumbraInitializedMessage>(this, (msg) =>
         {
-            if (_penumbraCollection is { } previousCollection)
+            if (_music.HooksEnabled && _penumbraCollection is { } previousCollection)
             {
                 _ = _dalamudUtil.RunOnFrameworkThread(() => _music.RemovePairOnFramework(previousCollection));
             }
@@ -183,6 +183,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                 _charaHandler = null;
             }
         });
+
+        Mediator.Subscribe<ExperimentalAudioHooksChangedMessage>(this, _ => RefreshMusicRegistration());
 
         Mediator.Subscribe<ClassJobChangedMessage>(this, (msg) =>
         {
@@ -374,7 +376,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                     }
                 }
 
-                if (_penumbraCollection is { } collection)
+                if (_music.HooksEnabled && _penumbraCollection is { } collection)
                 {
                     _ = _dalamudUtil.RunOnFrameworkThread(() =>
                     {
@@ -725,7 +727,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             ApplicationBase = applicationBase,
             CharacterData = filterMods ? new() : characterData,
             Sequence = sequence,
-            UseExperimentalRedraw = _configService.Current.UseExperimentalRedrawHandler,
+            UseExperimentalRedraw = _configService.Current.ExperimentalRedrawEnabled,
             ForceApplyCustomization = forceApplyCustomization,
             LoadMode = loadMode,
             FilteredByModFiltering = filterMods,
@@ -863,7 +865,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             Logger.LogDebug("[ADAPTIVE] Applied appearance for {pair} filtered: {filtered}.", Pair.PairUIDName, dataApplication.FilteredByAdaptiveVisibility);
         }
 
-        if (ipcFilter != Pair.IpcFilter || (loadMode != AppearanceLoadMode.Once && filterMods != Pair.ShouldFilterMods))
+        if (ipcFilter != Pair.IpcFilter || (loadMode != AppearanceLoadMode.Once && filterMods != Pair.ShouldFilterMods) || (dataApplication.FilteredDjAudio && !_music.HooksEnabled))
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, DoAppearanceChecking: true));
         }
@@ -1454,21 +1456,9 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                     Pair.UserData, nameof(ApplyDataApplicationAsync), EventSeverity.Informational, $"Applying Penumbra updates for {Pair.PairUIDName}")));
             }
 
-            if ((dataApplication.UpdateModdedPaths || dataApplication.UpdateManip) && !dataApplication.IsAppearanceFiltered && charaData.FileReplacements.TryGetValue(ObjectKind.Player, out var playerFiles))
+            if (_music.HooksEnabled && (dataApplication.UpdateModdedPaths || dataApplication.UpdateManip) && !dataApplication.IsAppearanceFiltered)
             {
-                foreach (var path in playerFiles.SelectMany(file => file.GamePaths))
-                {
-                    if (IsSoundPath(path) && moddedPathsData.TryGetValue(path, out var sounds) && Path.IsPathFullyQualified(sounds))
-                    {
-                        dataApplication.PlayerSounds ??= new(StringComparer.OrdinalIgnoreCase);
-                        dataApplication.PlayerSounds[path] = sounds;
-                    }
-                    else if (path.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase) && moddedPathsData.TryGetValue(path, out var effect) && Path.IsPathFullyQualified(effect))
-                    {
-                        dataApplication.PlayerEffects ??= new(StringComparer.OrdinalIgnoreCase);
-                        dataApplication.PlayerEffects.Add(effect.Replace('\\', '/'));
-                    }
-                }
+                (dataApplication.PlayerSounds, dataApplication.PlayerEffects) = GetMusicPaths(charaData, moddedPathsData, dataApplication.PlayerSounds);
             }
 
             var metadata = dataApplication.UpdateManip ? PenumbraMetadata.NormalizeEmpty(charaData.ManipulationData) : _registeredMetadata;
@@ -1696,7 +1686,10 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                                         throw new PairDataApplicationException(PairDataExceptionReason.IpcInvocationError, "Could not register the pair's Penumbra appearance.");
                                     }
 
-                                    if (!_music.RegisterPairOnFramework(penumbraCollection, Pair, player, dataApplication.PlayerSounds, dataApplication.SongSwaps, dataApplication.PlayerEffects))
+                                    bool musicReady = _music.HooksEnabled
+                                        ? _music.RegisterPairOnFramework(penumbraCollection, Pair, player, dataApplication.PlayerSounds, dataApplication.SongSwaps, dataApplication.PlayerEffects)
+                                        : dataApplication.SongSwaps == null;
+                                    if (!musicReady)
                                     {
                                         Logger.LogTrace("[MUSIC] Song cue lost before registration, restoring redraw app: {app} uid: {uid}", applicationId, Pair.UserData.UID);
                                         changeGroup[^1] = [PlayerChanges.ForcedRedraw];
@@ -2251,7 +2244,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                     objectKinds.Add(ObjectKind.Player);
                 }
 
-                if (_penumbraCollection is { } collection)
+                if (_music.HooksEnabled && _penumbraCollection is { } collection)
                 {
                     _music.RemovePairOnFramework(collection);
                 }
@@ -2322,6 +2315,65 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
     private static bool IsTeleportPath(string path) => _teleportPaths.Contains(path.Replace('\\', '/'));
 
     private static bool HasModdedTeleports(CharacterData? data) => data != null && data.FileReplacements.Values.Any(files => files.Exists(file => Array.Exists(file.GamePaths, IsTeleportPath)));
+
+    private void RefreshMusicRegistration()
+    {
+        if (!Pair.IsVisible || IsAppearanceFiltered)
+        {
+            return;
+        }
+
+        if (IsDjAudioFiltered)
+        {
+            Pair.ReapplyCachedData(doAppearanceChecking: true);
+
+            return;
+        }
+
+        if (!_music.HooksEnabled || _penumbraCollection is not { } collection || _cachedData is not { } data)
+        {
+            return;
+        }
+
+        // Restore tracking from the current mappings without redrawing every visible pair
+        var paths = _registeredPaths;
+        var (sounds, effects) = GetMusicPaths(data, paths);
+        if (sounds == null && effects == null)
+        {
+            return;
+        }
+
+        _ = _dalamudUtil.RunOnFrameworkThread(() =>
+        {
+            if (_music.HooksEnabled && Pair.IsVisible && !IsAppearanceFiltered && _penumbraCollection == collection && _registeredPaths == paths)
+            {
+                _dalamudUtil.TryActOnFramework(Pair.ContendId, (player, _) => _music.RegisterPairOnFramework(collection, Pair, player, sounds, null, effects), out _);
+            }
+        });
+    }
+
+    private static (Dictionary<string, string>? Sounds, HashSet<string>? Effects) GetMusicPaths(CharacterData data, Dictionary<string, string> paths, Dictionary<string, string>? sounds = null)
+    {
+        HashSet<string>? effects = null;
+        if (data.FileReplacements.TryGetValue(ObjectKind.Player, out var playerFiles))
+        {
+            foreach (var path in playerFiles.SelectMany(file => file.GamePaths))
+            {
+                if (IsSoundPath(path) && paths.TryGetValue(path, out var sound) && Path.IsPathFullyQualified(sound))
+                {
+                    sounds ??= new(StringComparer.OrdinalIgnoreCase);
+                    sounds[path] = sound;
+                }
+                else if (path.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase) && paths.TryGetValue(path, out var effect) && Path.IsPathFullyQualified(effect))
+                {
+                    effects ??= new(StringComparer.OrdinalIgnoreCase);
+                    effects.Add(effect.Replace('\\', '/'));
+                }
+            }
+        }
+
+        return (sounds, effects);
+    }
 
     private static bool IsSoundPath(string path) => path.EndsWith(".scd", StringComparison.OrdinalIgnoreCase);
 
