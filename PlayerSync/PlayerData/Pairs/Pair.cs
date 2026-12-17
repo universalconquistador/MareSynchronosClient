@@ -227,7 +227,8 @@ public class Pair
         _ = DataHandler.HandleOptionalPluginDataAsync(data.AddonPlugin!.Value, data.CharaData);
     }
 
-    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false, AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, bool forceLoad = false)
+    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false,
+        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         if (CachedPlayer == null || DataHandler == null)
         {
@@ -236,7 +237,7 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, $"Cannot apply data for {PairUIDName}, no cached player exists!");
         }
 
-        return DataHandler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, appearanceFilter, forceLoad);
+        return DataHandler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, appearanceFilter, loadMode);
     }
 
     public void ReapplyCachedData(bool forced = false, bool doAppearanceChecking = false)
@@ -282,7 +283,7 @@ public class Pair
         _mediator.Publish(new ReapplyCachedPairDataMessage(this, DoAppearanceChecking: true));
     }
 
-    public void ForceLoadAppearance()
+    public void ForceLoadAppearance(bool addOverrides = true)
     {
         if (!CanForceLoadAppearance)
         {
@@ -291,11 +292,16 @@ public class Pair
 
         _manualThresholdFilter = false;
         SetIpcFilter(PairFilterType.None);
-        DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
-        _mediator.Publish(new ReapplyCachedPairDataMessage(this, ForceLoadEvenIfFiltered: true));
+        if (addOverrides)
+        {
+            DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
+        }
+
+        _mediator.Publish(new ReapplyCachedPairDataMessage(this, LoadMode: addOverrides ? AppearanceLoadMode.WithOverrides : AppearanceLoadMode.Once));
     }
 
-    public Task ApplyCachedDataAync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false, AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, bool forceLoad = false)
+    public Task ApplyCachedDataAync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false,
+        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         if (CachedPlayer == null || DataHandler == null)
         {
@@ -304,7 +310,7 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Pair was in an invalid state during cached data application");
         }
 
-        return DataHandler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, forceLoad);
+        return DataHandler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, loadMode);
     }
 
     public void MarkOnline(string ident)

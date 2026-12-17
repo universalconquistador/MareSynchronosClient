@@ -354,7 +354,7 @@ public sealed partial class PairDataApplicationManager
                 var (priority, distance) = GetAdaptivePriority(pair);
                 Logger.LogDebug("[ADAPTIVE] Filtering {pair}. Priority: {priority} Distance: {distance:F1}.", pair.PairUIDName, priority, distance);
                 // The normal pipeline checks the latest budget again before applying the cached appearance
-                _ = Task.Run(() => ApplyPairDataAsync(pair, queuedData: null, force: false, filterAppearance: false, forceLoad: false));
+                _ = Task.Run(() => ApplyPairDataAsync(pair, queuedData: null, force: false, filterAppearance: false, loadMode: AppearanceLoadMode.Normal));
 
                 if (candidates.Count == 0)
                 {
@@ -489,7 +489,7 @@ public sealed partial class PairDataApplicationManager
                 }
                 else if (_pendingAppearanceReapplies.TryGetValue(pair, out var pending) && pending.Filter)
                 {
-                    _pendingAppearanceReapplies[pair] = (pending.Force, false, pending.ForceLoad);
+                    _pendingAppearanceReapplies[pair] = (pending.Force, false, pending.LoadMode);
                 }
             }
             foreach (var pair in pairs.Where(pair => (pairsToLoad.Contains(pair) && !_loadedPairs.ContainsKey(pair)) || (pair.IsFilteredByAdaptiveVisibility && BypassAdaptiveFiltering(pair))))

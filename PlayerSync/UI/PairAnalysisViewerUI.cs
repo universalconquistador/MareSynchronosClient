@@ -280,7 +280,8 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                 ImGui.TableSetupColumn("Triangles", ImGuiTableColumnFlags.WidthFixed, metricWidth);
                 ImGui.TableSetupColumn("VFX", ImGuiTableColumnFlags.WidthFixed, metricWidth);
                 ImGui.TableSetupColumn("Sound", ImGuiTableColumnFlags.WidthFixed, metricWidth);
-                float actionsWidth = ImGuiHelpers.GetButtonSize("Filter").X + ImGuiHelpers.GetButtonSize("Pause").X + ImGuiHelpers.GetButtonSize("Block").X
+                float filterWidth = MathF.Max(ImGuiHelpers.GetButtonSize("Filter").X, ImGuiHelpers.GetButtonSize("Load").X);
+                float actionsWidth = filterWidth + ImGuiHelpers.GetButtonSize("Pause").X + ImGuiHelpers.GetButtonSize("Block").X
                     + ImGuiHelpers.GetButtonSize("Refresh").X + style.ItemSpacing.X * 3f;
                 ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.NoSort | ImGuiTableColumnFlags.WidthFixed, actionsWidth);
 
@@ -533,14 +534,28 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     // Button options Column
                     ImGui.TableSetColumnIndex(8);
                     ImGui.AlignTextToFramePadding();
-                    using (ImRaii.Disabled(!pair.CanFilterAppearance))
+                    if (filterReasons != AppearanceFilterReason.None)
                     {
-                        if (ImGui.Button("Filter"))
+                        using (ImRaii.Disabled(!pair.CanForceLoadAppearance || !UiSharedService.CtrlPressed()))
                         {
-                            pair.FilterAppearance();
+                            if (ImGui.Button("Load", new Vector2(filterWidth, 0)))
+                            {
+                                pair.ForceLoadAppearance(addOverrides: false);
+                            }
                         }
+                        UiSharedService.AttachToolTip("Hold CTRL and click to unfilter this pair.");
                     }
-                    UiSharedService.AttachToolTip("Filter this pair's appearance until you force load them or they go offline.");
+                    else
+                    {
+                        using (ImRaii.Disabled(!pair.CanFilterAppearance))
+                        {
+                            if (ImGui.Button("Filter", new Vector2(filterWidth, 0)))
+                            {
+                                pair.FilterAppearance();
+                            }
+                        }
+                        UiSharedService.AttachToolTip("Filter this pair's appearance until you load them or they go offline.");
+                    }
 
                     ImGui.SameLine();
                     if (ImGui.Button("Pause"))
@@ -648,7 +663,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
         if (filtered)
         {
             UiSharedService.TextWrapped("This shows pairs whose appearance is currently filtered.");
-            UiSharedService.TextWrapped("Force load restores their appearance and adds overrides for the listed features.");
+            UiSharedService.TextWrapped("Load restores their appearance without adding overrides. Automatic filters can apply again.");
             ImGuiHelpers.ScaledDummy(2f);
             selectedFeature = _uiSharedService.DrawPairFilters("pairAnalysisFilteredFeature", ref _filteredPairFilter, FilteringFeatures, static feature => feature.Name).Reason;
         }
@@ -670,7 +685,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
             return;
         }
 
-        var action = filtered ? "Force load" : "Unpause";
+        var action = filtered ? "Load" : "Unpause";
         var actionsWidth = MathF.Max(ImGuiHelpers.GetButtonSize(action).X, ImGui.CalcTextSize("Actions").X);
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("UID", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("WWWWWWWWWW").X);
@@ -761,7 +776,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                 {
                     if (filtered)
                     {
-                        pair.ForceLoadAppearance();
+                        pair.ForceLoadAppearance(addOverrides: false);
                     }
                     else
                     {

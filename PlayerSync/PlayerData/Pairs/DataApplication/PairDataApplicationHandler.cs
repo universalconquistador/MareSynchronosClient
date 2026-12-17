@@ -47,7 +47,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         public AppearanceCheck? Check;
         public bool ForceApplyCustomization = false;
         public bool FilterInsteadOfPausing;
-        public bool ForceLoad;
+        public AppearanceLoadMode LoadMode;
         public bool FilteredByThreshold;
         public string? ExceededThreshold;
         public bool FilteredByAdaptiveVisibility;
@@ -693,7 +693,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         }).ConfigureAwait(false);
     }
 
-    public async Task ApplyCharacterDataAsync(Guid applicationBase, CharacterData characterData, long sequence, CancellationToken topLevelToken, bool forceApplyCustomization = false, AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, bool forceLoad = false)
+    public async Task ApplyCharacterDataAsync(Guid applicationBase, CharacterData characterData, long sequence, CancellationToken topLevelToken, bool forceApplyCustomization = false,
+        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         if (characterData == null)
         {
@@ -726,7 +727,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             Sequence = sequence,
             UseExperimentalRedraw = _configService.Current.UseExperimentalRedrawHandler,
             ForceApplyCustomization = forceApplyCustomization,
-            ForceLoad = forceLoad,
+            LoadMode = loadMode,
             FilteredByModFiltering = filterMods,
             FilterInsteadOfPausing = !filterMods && performanceConfig.AutoPausePlayersExceedingThresholds && performanceConfig.FilterPairDataExceedingThresholds
         };
@@ -862,7 +863,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             Logger.LogDebug("[ADAPTIVE] Applied appearance for {pair} filtered: {filtered}.", Pair.PairUIDName, dataApplication.FilteredByAdaptiveVisibility);
         }
 
-        if (ipcFilter != Pair.IpcFilter || filterMods != Pair.ShouldFilterMods)
+        if (ipcFilter != Pair.IpcFilter || (loadMode != AppearanceLoadMode.Once && filterMods != Pair.ShouldFilterMods))
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, DoAppearanceChecking: true));
         }
@@ -882,7 +883,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         }
     }
 
-    public async Task ApplyCachedCharacterDataASync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false, AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, bool forceLoad = false)
+    public async Task ApplyCachedCharacterDataASync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false,
+        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         var charaData = GetCopyOfPairCharacterData(includePending: true);
         if (charaData == null)
@@ -892,7 +894,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             return; // probably don't just return, throw or something; to think about later
         }
 
-        await ApplyCharacterDataAsync(applicationBase, charaData, _currentVersion, topLevelToken, forceApplyCustomization, appearanceFilter, forceLoad).ConfigureAwait(false);
+        await ApplyCharacterDataAsync(applicationBase, charaData, _currentVersion, topLevelToken, forceApplyCustomization, appearanceFilter, loadMode).ConfigureAwait(false);
     }
 
     private void SetPairCharacterData(CharacterData? data, DataApplication? application = null)
@@ -1024,7 +1026,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
 
         _forceApplyMods |= forceApplyCustomization || _registrationUncommitted;
         dataApplication.IncrementalPlayer = dataApplication.UseExperimentalRedraw && cachedData != null && _hasAppliedUnfilteredAppearance && !_forceApplyMods
-            && !dataApplication.ForceLoad && !IsAppearanceFiltered && !_keepVanillaAppearance;
+            && dataApplication.LoadMode == AppearanceLoadMode.Normal && !IsAppearanceFiltered && !_keepVanillaAppearance;
 
         dataApplication.CharacterDataToUpdate = characterData.CheckUpdatedData(applicationBase, cachedData ?? new(), Logger, Pair.CachedPlayer!, forceApplyCustomization, _forceApplyMods,
             dataApplication.UseExperimentalRedraw, dataApplication.IncrementalPlayer);
@@ -1249,12 +1251,15 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
 
     private bool TryOverrideAppearanceThreshold(DataApplication dataApplication)
     {
-        if (!dataApplication.ForceLoad || !dataApplication.FilterInsteadOfPausing)
+        if (dataApplication.LoadMode == AppearanceLoadMode.Normal || !dataApplication.FilterInsteadOfPausing)
         {
             return false;
         }
 
-        _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, Pair.UserData, add: true);
+        if (dataApplication.LoadMode == AppearanceLoadMode.WithOverrides)
+        {
+            _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, Pair.UserData, add: true);
+        }
 
         return true;
     }
