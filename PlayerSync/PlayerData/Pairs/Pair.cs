@@ -49,6 +49,7 @@ public class Pair
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
     public bool IsOneSidedPair => IndividualPairStatus == IndividualPairStatus.OneSided;
     public bool IsOnline => _ident != null;
+    public bool IsDjAudioFiltered => DataHandler?.IsDjAudioFiltered == true;
     public bool HasRecentDjPlayback => Volatile.Read(ref _djPlaybackUntil) > Environment.TickCount64;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
     public bool IsPaired => IndividualPairStatus == IndividualPairStatus.Bidirectional || UserPair.Groups.Any();

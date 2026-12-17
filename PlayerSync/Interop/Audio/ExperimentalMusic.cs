@@ -57,8 +57,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
     private readonly Hook<PlayCue>? _playCue;
 
     private delegate nint DestroyEmitter(nint emitter);
-    [Signature("40 53 48 83 EC 20 48 8D 05 ?? ?? ?? ?? 48 8B D9 48 89 01 E8 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 48 83 B8 90 2B 00 00 00 74 ?? 48 89 7C 24 30 48 8B BB 00 03 00 00",
-        DetourName = nameof(OnDestroyEmitter))]
+    [Signature("40 53 48 83 EC 20 48 8D 05 ?? ?? ?? ?? 48 8B D9 48 89 01 E8 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 48 83 B8 90 2B 00 00 00 74 ?? 48 89 7C 24 30 48 8B BB 00 03 00 00", DetourName = nameof(OnDestroyEmitter))]
     private readonly Hook<DestroyEmitter>? _destroyEmitter;
 
     private unsafe delegate void UpdateTimelineSound(TimelineSound* clip, float elapsed, byte advancing);
@@ -123,6 +122,8 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
     }
 
     public MareMediator Mediator => _mareMediator;
+
+    public bool ShouldMuteDj(Pair pair) => _configService.Current.MuteSyncDjAudio && _pairManager.Value.IsDj(pair);
 
     private bool Enabled => _ready && _configService.Current.UseExperimentalAudio && _configService.Current.UseExperimentalRedrawHandler;
     private bool AutoPlayLocalSong => Enabled && _configService.Current.AutoPlaySongOnTrackSelection && _glamourer.AutoReloadGearEnabled && _penumbra.APIAvailable;
@@ -322,7 +323,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
 
             // Skip only explicitly recognized songs, and only if one is playing through a supported cue
             var cue = pair.Current;
-            if (cue is not { Playing: true } || !swaps.Contains(cue.Path) || cue is TimelineCue { Live: false })
+            if (cue == null || (!cue.Playing && !cue.Pending) || !swaps.Contains(cue.Path) || (cue is TimelineCue timeline && (!timeline.Live || pair.Owner.IsDjAudioFiltered || ShouldMuteDj(pair.Owner))))
             {
                 _logger.LogTrace("[MUSIC] No live song cue, retaining redraw actor: {actor:X} active path: {path}", pair.Actor, cue?.Path);
 
@@ -538,6 +539,15 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
 
             if (valid)
             {
+                // a new DJ's music can start before the mute takes effect
+                if (Enabled && _configService.Current.MuteSyncDjAudio && cue is not TimelineCue)
+                {
+                    cue.Playing = false;
+                    pair.Owner.SetDjPlaying(true);
+
+                    return;
+                }
+
                 ResumeSongPlayback(cue);
             }
             else

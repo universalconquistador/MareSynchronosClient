@@ -368,6 +368,15 @@ public partial class SettingsUi
                 }
 
                 _uiShared.DrawHelpText("Hide VFX from users marked as a sync DJ.");
+
+                bool muteAudio = config.MuteSyncDjAudio;
+                if (ImGui.Checkbox("Mute Sync DJ Audio", ref muteAudio))
+                {
+                    config.MuteSyncDjAudio = muteAudio;
+                    _configService.Save();
+                }
+
+                _uiShared.DrawHelpText("Filter out modded sounds from all pairs detected as sync DJs.");
                 ImGuiHelpers.ScaledDummy(5f);
                 _uiShared.DrawClearSyncDjButton(_pairManager);
                 DrawDjSoundFiles();

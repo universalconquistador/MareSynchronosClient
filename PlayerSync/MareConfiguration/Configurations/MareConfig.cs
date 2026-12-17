@@ -18,6 +18,7 @@ public class MareConfig : IMareConfiguration
     public bool UseExperimentalAudio { get; set; } = true;
     public bool AutoPlaySongOnTrackSelection { get; set; } = false;
     public bool DisableDjVisualEffects { get; set; } = false;
+    public bool MuteSyncDjAudio { get; set; } = false;
     public bool ShowPairingRequestNotification { get; set; } = true;
     public bool ShowAvailableBroadcastsNotification { get; set; } = true;
     public bool EnableDtrEntry { get; set; } = false;

@@ -38,6 +38,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         public required bool UseExperimentalRedraw;
         public bool IncrementalPlayer;
         public bool FilteredTeleports;
+        public bool FilteredDjAudio;
+        public bool HasFilteredPaths => FilteredTeleports || FilteredDjAudio;
         public Dictionary<string, string>? PlayerSounds;
         public HashSet<string>? PlayerEffects;
         public HashSet<string>? SongSwaps;
@@ -230,6 +232,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
     public long PendingDataSequenceNumber => Volatile.Read(ref _pendingVersion);
     public bool IsZoneSyncLoadDelayed => _currentVersion < 0 && Pair.CachedPlayer is { } player
         && Environment.TickCount64 - player.VisibleSinceTick < _zoneSyncConfig.Current.ZoneSyncPairLoadingDelaySeconds * 1000L && Pair.IsZoneSyncOnlyPair;
+    public bool IsDjAudioFiltered { get; private set; }
     public bool HasFilterableTeleports => !IsAppearanceFiltered && HasModdedTeleports(_cachedData ?? _pendingData);
     public bool IsFilteredByThreshold => _appliedAppearanceFilters.HasFlag(AppearanceFilterReason.Threshold);
     public bool IsFilteredByAdaptiveVisibility => _appliedAppearanceFilters.HasFlag(AppearanceFilterReason.APV);
@@ -553,9 +556,9 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             }
 
             var data = (_cachedData ?? (includePending ? _pendingData : null))?.DeepClone();
-            if (!includePending && _teleportsFiltered && data != null)
+            if (!includePending && (_teleportsFiltered || IsDjAudioFiltered) && data != null)
             {
-                RemoveModdedTeleports(data);
+                RemoveFilteredPaths(data, _teleportsFiltered, IsDjAudioFiltered);
             }
 
             return data;
@@ -747,7 +750,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             && dataApplication.CharacterDataToUpdate.Count == 1 && dataApplication.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var playerChanges) && playerChanges.Count == 1)
         {
             var playerChange = playerChanges.First();
-            if (!_teleportsFiltered && !dataApplication.FilteredTeleports && _playerChangesToAddonPlugin.ContainsKey(playerChange))
+            if (!_teleportsFiltered && !IsDjAudioFiltered && !dataApplication.HasFilteredPaths && _playerChangesToAddonPlugin.ContainsKey(playerChange))
             {
                 // this updates the cached data so we don't need to do it again
                 await HandleOptionalPluginDataAsync(_playerChangesToAddonPlugin[playerChange], characterData).ConfigureAwait(false);
@@ -776,6 +779,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         if (dataApplication.IsAppearanceFiltered)
         {
             _applyingAppearanceFilters = dataApplication.FilterReasons;
+            dataApplication.PlayerSounds = null;
             if (!filterMods)
             {
                 dataApplication.CharacterData = WithoutAppearanceMods(characterData);
@@ -842,7 +846,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
 
         linkedToken.ThrowIfCancellationRequested();
         bool adaptiveChanged = IsFilteredByAdaptiveVisibility != dataApplication.FilteredByAdaptiveVisibility;
-        SetPairCharacterData(characterData, dataApplication.FilterReasons, dataApplication.FilteredTeleports);
+        SetPairCharacterData(characterData, dataApplication);
         _registrationUncommitted = false;
         _currentVersion = sequence;
         LastDataApplicationTime = DateTimeOffset.UtcNow;
@@ -891,15 +895,16 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         await ApplyCharacterDataAsync(applicationBase, charaData, _currentVersion, topLevelToken, forceApplyCustomization, appearanceFilter, forceLoad).ConfigureAwait(false);
     }
 
-    private void SetPairCharacterData(CharacterData? data, AppearanceFilterReason filters = AppearanceFilterReason.None, bool filteredTeleports = false)
+    private void SetPairCharacterData(CharacterData? data, DataApplication? application = null)
     {
         lock (_cachedDataLock)
         {
             // keep the full update for cached data and future threshold checks
             _cachedData = data?.DeepClone();
-            _teleportsFiltered = filteredTeleports;
-            _appliedAppearanceFilters = filters;
-            _hasAppliedUnfilteredAppearance = data != null && filters == AppearanceFilterReason.None;
+            _teleportsFiltered = application?.FilteredTeleports == true;
+            IsDjAudioFiltered = application?.FilteredDjAudio == true;
+            _appliedAppearanceFilters = application?.FilterReasons ?? AppearanceFilterReason.None;
+            _hasAppliedUnfilteredAppearance = data != null && _appliedAppearanceFilters == AppearanceFilterReason.None;
             _pendingData = null;
         }
     }
@@ -926,13 +931,24 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             $"Preparing to start data application for {Pair.PairUIDName}")));
 
         characterData = RemoveNotSyncedFiles(characterData)!;
-        if (_configService.Current.FilterModdedTeleports && !Pair.BypassesModFiltering && HasModdedTeleports(characterData))
+        dataApplication.FilteredTeleports = _configService.Current.FilterModdedTeleports && !Pair.BypassesModFiltering && HasModdedTeleports(characterData);
+        dataApplication.FilteredDjAudio = _music.ShouldMuteDj(Pair);
+        if (dataApplication.HasFilteredPaths)
         {
-            // Keep the source mappings for reapplying the pair when the filter is turned off
-            dataApplication.FilteredTeleports = true;
+            // Keep the source mappings for reapplying the pair when the filter is turned off.
             characterData = characterData.DeepClone();
             dataApplication.CharacterData = characterData;
-            RemoveModdedTeleports(characterData);
+            // Keep only the original game paths for DJ detection. No sound replacements go to Penumbra.
+            if (dataApplication.FilteredDjAudio && characterData.FileReplacements.TryGetValue(ObjectKind.Player, out var playerFiles))
+            {
+                foreach (var path in playerFiles.SelectMany(file => file.GamePaths).Where(IsSoundPath))
+                {
+                    dataApplication.PlayerSounds ??= new(StringComparer.OrdinalIgnoreCase);
+                    dataApplication.PlayerSounds[path] = path;
+                }
+            }
+
+            RemoveFilteredPaths(characterData, dataApplication.FilteredTeleports, dataApplication.FilteredDjAudio);
         }
 
         // Check if we are in combat or performing and need to defer pair loading
@@ -1437,7 +1453,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             {
                 foreach (var path in playerFiles.SelectMany(file => file.GamePaths))
                 {
-                    if (path.EndsWith(".scd", StringComparison.OrdinalIgnoreCase) && moddedPathsData.TryGetValue(path, out var sounds) && Path.IsPathFullyQualified(sounds))
+                    if (IsSoundPath(path) && moddedPathsData.TryGetValue(path, out var sounds) && Path.IsPathFullyQualified(sounds))
                     {
                         dataApplication.PlayerSounds ??= new(StringComparer.OrdinalIgnoreCase);
                         dataApplication.PlayerSounds[path] = sounds;
@@ -2302,19 +2318,22 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
 
     private static bool HasModdedTeleports(CharacterData? data) => data != null && data.FileReplacements.Values.Any(files => files.Exists(file => Array.Exists(file.GamePaths, IsTeleportPath)));
 
-    private static void RemoveModdedTeleports(CharacterData data)
+    private static bool IsSoundPath(string path) => path.EndsWith(".scd", StringComparison.OrdinalIgnoreCase);
+
+    private static void RemoveFilteredPaths(CharacterData data, bool teleports, bool djAudio)
     {
+        Predicate<string> isFiltered = path => (djAudio && IsSoundPath(path)) || (teleports && IsTeleportPath(path));
         foreach (var files in data.FileReplacements.Values)
         {
             files.RemoveAll(file =>
             {
-                if (!Array.Exists(file.GamePaths, IsTeleportPath))
+                if (!Array.Exists(file.GamePaths, isFiltered))
                 {
                     return false;
                 }
 
                 // One hash or file swap can supply multiple unrelated game paths
-                file.GamePaths = Array.FindAll(file.GamePaths, path => !IsTeleportPath(path));
+                file.GamePaths = Array.FindAll(file.GamePaths, path => !isFiltered(path));
 
                 return file.GamePaths.Length == 0;
             });

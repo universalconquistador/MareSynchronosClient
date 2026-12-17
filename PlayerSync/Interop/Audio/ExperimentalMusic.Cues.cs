@@ -65,27 +65,34 @@ public sealed partial class ExperimentalMusic
 
             foreach (var pair in _pairs.Values)
             {
-                if (pair.Current is not { } cue)
+                if (pair.Current is TimelineCue { Live: false } timeline)
                 {
-                    continue;
+                    _logger.LogTrace("[MUSIC] C063 ended actor: {actor:X} path: {path} outstanding target: {target}", pair.Actor, timeline.Path, timeline.Target);
+                    pair.Current = null;
                 }
 
-                if (cue is TimelineCue timeline)
+                if (pair.Current is { } cue)
                 {
-                    if (!timeline.Live)
+                    if (cue is not TimelineCue && !cue.Pending)
                     {
-                        _logger.LogTrace("[MUSIC] C063 ended actor: {actor:X} path: {path} outstanding target: {target}", pair.Actor, cue.Path, timeline.Target);
-                        pair.Current = null;
-                        continue;
+                        var clip = ((SoundEmitter*)cue.Address)->Clip;
+                        cue.Playing = clip != null && (clip->IsPlaying() || clip->GetIsLoadingSoundResource());
                     }
-                }
-                else
-                {
-                    var clip = ((SoundEmitter*)cue.Address)->Clip;
-                    cue.Playing = cue.Pending || (clip != null && (clip->IsPlaying() || clip->GetIsLoadingSoundResource()));
+
+                    pair.Owner.SetDjPlaying(Enabled && (cue.Pending || cue.Playing) && _performanceConfigurationManager.IsDjSound(cue.Path));
                 }
 
-                pair.Owner.SetDjPlaying(Enabled && cue.Playing && _performanceConfigurationManager.IsDjSound(cue.Path));
+                // reapply only when the global setting or the pairs DJ status changes the filter
+                bool mute = ShouldMuteDj(pair.Owner);
+                if (pair.Paths.Count != 0 && pair.Owner.IsDjAudioFiltered != mute && pair.Owner.CanApplyModdedData)
+                {
+                    pair.Owner.ReapplyCachedData(doAppearanceChecking: true);
+                }
+                else if (!mute && !pair.Owner.IsDjAudioFiltered && pair.Current is { Pending: true, Playing: false } held)
+                {
+                    // if we unmuted before the sound mappings had been removed
+                    ScheduleCuePlayback(held);
+                }
             }
         }
     }
