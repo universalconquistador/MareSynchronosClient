@@ -180,7 +180,7 @@ public class DrawUserPair
                 ImGui.CloseCurrentPopup();
             }
 
-            UiSharedService.AttachToolTip("Prioritize this pair as the active DJ. Only bpm*.scd and filenames listed in Sync Music are treated as music.");
+            UiSharedService.AttachToolTip("Prioritize this pair as the active DJ. Only bpm*.scd and filenames listed in the Audio Handler are treated as music.");
         }
 
         DrawAddToOverridesMenu();

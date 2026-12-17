@@ -22,7 +22,7 @@ public partial class SettingsUi
         new(SyncTabs.Zone, "ZoneSync", DrawSyncZone),
         new(SyncTabs.Broadcast, "Broadcasts", DrawSyncBroadcast),
         new(SyncTabs.PairLoading, "Pair Loading", DrawPairLoading),
-        new(SyncTabs.Music, "Sync Music", DrawSyncMusic),
+        new(SyncTabs.Music, "Audio Handler", DrawAudioHandler),
         new(SyncTabs.Duty, "Sync Pause", DrawDutyPause),
         new(SyncTabs.Filter, "Filtering", DrawSyncFilter),
         new(SyncTabs.AddonPlugins, "Addon Plugins", DrawAddonPlugins),
@@ -314,19 +314,19 @@ public partial class SettingsUi
             && !_performanceConfigurationManager.IsDjSound(name);
     }
 
-    private void DrawSyncMusic()
+    private void DrawAudioHandler()
     {
         var config = _configService.Current;
         bool redraw = config.UseExperimentalRedrawHandler;
         using (ImRaii.Group())
         using (ImRaii.Disabled(!redraw))
         {
-            _uiShared.BigText("Sync Music");
+            _uiShared.BigText("Audio Handler");
             ImGuiHelpers.ScaledDummy(2);
             UiSharedService.ColorTextWrapped("These settings are experimental as this system is a WIP and subject to change.", ImGuiColors.DalamudRed);
             ImGui.Dummy(new Vector2(10));
             bool audio = config.UseExperimentalAudio;
-            if (ImGui.Checkbox("Use experimental audio system for sync DJs", ref audio))
+            if (ImGui.Checkbox("Use experimental audio hanler for sync DJs", ref audio))
             {
                 config.UseExperimentalAudio = audio;
                 _configService.Save();
@@ -376,7 +376,7 @@ public partial class SettingsUi
 
         if (!redraw)
         {
-            UiSharedService.AttachToolTip("Enable \"Use experimental redraw handler to reduce redraws\" under Sync Settings > Pair Loading to use Sync Music.");
+            UiSharedService.AttachToolTip("Enable \"Use experimental redraw handler to reduce redraws\" under Sync Settings > Pair Loading to use the audio handler.");
         }
     }
 
