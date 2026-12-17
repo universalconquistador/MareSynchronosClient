@@ -771,7 +771,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             throw new PairDataApplicationException(PairDataExceptionReason.ThresholdViolation, "Pair violates the height threshold.");
         }
 
-        bool startedThresholdFiltering = dataApplication.ExceededThreshold != null && !IsFilteredByThreshold;
+        bool startedThresholdFiltering = dataApplication.FilteredByThreshold && !IsFilteredByThreshold;
         bool startedAppearanceFiltering = dataApplication.IsAppearanceFiltered && (!IsAppearanceFiltered || !_keepVanillaAppearance);
         if (dataApplication.IsAppearanceFiltered)
         {
@@ -847,6 +847,12 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         _currentVersion = sequence;
         LastDataApplicationTime = DateTimeOffset.UtcNow;
 
+        if (startedThresholdFiltering)
+        {
+            // check again with the actual GPU usage once the threshold filter has been applied
+            _pairDataApplicationManager.RefreshAdaptiveVisibility();
+        }
+
         if (adaptiveChanged)
         {
             Logger.LogDebug("[ADAPTIVE] Applied appearance for {pair} filtered: {filtered}.", Pair.PairUIDName, dataApplication.FilteredByAdaptiveVisibility);
@@ -861,7 +867,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, ForceApplyMods: false, DoAppearanceChecking: true));
         }
-        else if (startedThresholdFiltering)
+        else if (startedThresholdFiltering && dataApplication.ExceededThreshold != null)
         {
             var message = $"Player {Pair.PlayerName} ({Pair.UserData.AliasOrUID}) exceeded your configured {dataApplication.ExceededThreshold}. Their appearance has been filtered.";
             Mediator.Publish(new EventMessage(new Event(Pair.PlayerName, Pair.UserData, nameof(PairDataApplicationHandler), EventSeverity.Warning, message)));

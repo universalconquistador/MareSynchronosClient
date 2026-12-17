@@ -440,6 +440,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     // enqueues a pair and dto, or updates the dto if the data application hasn't run yet for the pair
     private void AddApplyDataToQueue(Pair pair, CharacterDataApplication queuedData)
     {
+        // we only use triangles for models we are aware of
+        var triangles = IsAdaptiveVisibilityEnabled && _performanceConfig.Current.IncludeTriangleCountInAdaptiveVisibility ? _playerPerformanceService.GetCachedTriangleCount(queuedData.Dto.CharaData) : -1;
         lock (_applyDataLock)
         {
             if (!_applyQueuedDataQueue.TryGetValue(pair, out var existingQueuedData))
@@ -451,6 +453,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 return;
             }
 
+            Volatile.Write(ref pair.AdaptiveTriangleCount, triangles);
             _applyQueuedDataQueue[pair] = queuedData;
         }
         Mediator.Publish(new EventMessage(new DataApplicationEvent(Guid.Empty, DataApplicationStatus.Queued, pair.PlayerName, pair.UserData,
@@ -523,8 +526,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 && !_deferredPairDataApplications.ContainsKey(pair))));
             if (adaptive)
             {
-                ready = ready.OrderByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).ForceLoad)
-                    .ThenByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).Filter).ThenBy(GetAdaptivePriority);
+                ready = OrderAdaptivePairs(ready).OrderByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).ForceLoad)
+                    .ThenByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).Filter);
             }
             else
             {

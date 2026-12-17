@@ -212,6 +212,29 @@ public class PlayerPerformanceService
         return null;
     }
 
+    private static IEnumerable<string> GetModelHashes(IEnumerable<FileReplacementData> replacements) => replacements
+        .Where(p => string.IsNullOrWhiteSpace(p.FileSwapPath) && !string.IsNullOrWhiteSpace(p.Hash) && p.GamePaths.Any(g => g.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
+        .Select(p => p.Hash)
+        .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    public long GetCachedTriangleCount(CharacterData data)
+    {
+        var config = _playerPerformanceConfigService.Current;
+        var replacements = GetThresholdReplacements(data, config.AutoPausePlayersExceedingThresholds && config.FilterPairDataExceedingThresholds);
+        long total = 0;
+        foreach (var hash in GetModelHashes(replacements ?? []))
+        {
+            if (!_xivDataAnalyzer.TryGetCachedTriangles(hash, out var triangles))
+            {
+                return -1;
+            }
+
+            total += triangles;
+        }
+
+        return total;
+    }
+
     public async Task<string?> CheckTriangleUsageThresholds(Pair pair, CharacterData charaData, bool filterInsteadOfPausing, CancellationToken cancellationToken)
     {
         var config = _playerPerformanceConfigService.Current;
@@ -222,25 +245,23 @@ public class PlayerPerformanceService
         if (replacements == null)
         {
             pair.LastAppliedDataTris = 0;
+            Volatile.Write(ref pair.AdaptiveTriangleCount, 0);
 
             return null;
         }
 
-        var moddedModelHashes = replacements
-            .Where(p => string.IsNullOrWhiteSpace(p.FileSwapPath) && !string.IsNullOrWhiteSpace(p.Hash)
-            && p.GamePaths.Any(g => g.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
-            .Select(p => p.Hash)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        foreach (var hash in moddedModelHashes)
+        bool allModelsKnown = true;
+        foreach (var hash in GetModelHashes(replacements).ToList())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            triUsage += await _xivDataAnalyzer.GetTrianglesByHash(hash).ConfigureAwait(false);
+            var triangles = await _xivDataAnalyzer.GetTrianglesByHash(hash).ConfigureAwait(false);
+            allModelsKnown &= triangles > 0;
+            triUsage += triangles;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
         pair.LastAppliedDataTris = triUsage;
+        Volatile.Write(ref pair.AdaptiveTriangleCount, allModelsKnown ? triUsage : -1);
 
         _logger.LogDebug("Calculated triangle usage for {p}", pair.PairUIDName);
 
