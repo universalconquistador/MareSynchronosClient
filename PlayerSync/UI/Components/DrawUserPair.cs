@@ -88,8 +88,7 @@ public class DrawUserPair
             ImGui.SameLine();
             var posX = ImGui.GetCursorPosX();
             var rightSide = DrawRightSide();
-            DrawName(posX, rightSide);
-            _displayHandler.DrawProfileIcon(_pair);
+            _displayHandler.DrawPairText(_id, _pair, posX, rightSide - posX, _pairManager.IsDj(_pair));
         }
         color.Dispose();
 
@@ -542,11 +541,6 @@ public class DrawUserPair
         ImGui.SameLine();
     }
 
-    private void DrawName(float leftSide, float rightSide)
-    {
-        _displayHandler.DrawPairText(_id, _pair, leftSide, () => rightSide - leftSide, _pairManager.IsDj(_pair));
-    }
-
     private void DrawPairedClientMenu()
     {
         DrawIndividualMenu();
@@ -786,6 +780,9 @@ public class DrawUserPair
             }
         }
 
+        // controls draw right to left, so the last item marks the first occupied column after the name
+        var leftmostControlX = ImGui.GetItemRectMin().X - ImGui.GetWindowPos().X + ImGui.GetScrollX();
+
         if (ImGui.BeginPopup("User Flyout Menu"))
             {
                 using (ImRaii.PushId($"buttons-{_pair.UserData.UID}"))
@@ -803,7 +800,7 @@ public class DrawUserPair
                 ImGui.EndPopup();
             }
 
-            return currentRightSide - spacingX;
+        return leftmostControlX - spacingX;
         }
 
     private float DrawResourceIndicator(float rightSide, float spacingX, bool isSound)
