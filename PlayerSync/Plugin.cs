@@ -132,6 +132,7 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddSingleton<MarePlugin>();
             collection.AddSingleton<MareProfileManager>();
             collection.AddSingleton<GameObjectHandlerFactory>();
+            collection.AddSingleton<PlayerDataFactory>();
             collection.AddSingleton<FileDownloadManagerFactory>();
             collection.AddSingleton<PairHandlerFactory>();
             collection.AddSingleton<PairDataApplicationHandlerFactory>();
@@ -299,7 +300,6 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddScoped<IPopupHandler, BlockUserPopupHandler>();
             collection.AddScoped<IPopupHandler, PauseUserPopupHandler>();
             collection.AddScoped<CacheCreationService>();
-            collection.AddScoped<PlayerDataFactory>();
             collection.AddScoped<VisibleUserDataDistributorService>();
             collection.AddScoped((s) => new UiService(s.GetRequiredService<ILogger<UiService>>(), pluginInterface.UiBuilder, s.GetRequiredService<MareConfigService>(),
                 s.GetRequiredService<StageConfigService>(), s.GetRequiredService<WindowSystem>(), s.GetServices<WindowMediatorSubscriberBase>(),

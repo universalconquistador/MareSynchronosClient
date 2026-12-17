@@ -46,6 +46,7 @@ public record ConnectedMessage(ConnectionDto Connection) : MessageBase;
 public record DisconnectedMessage : SameThreadMessage;
 public record PairOfflineMessage(Pair Pair) : MessageBase;
 public record PenumbraModSettingChangedMessage : MessageBase;
+public record PenumbraCollectionChangedMessage(Guid Collection) : SameThreadMessage;
 public record PenumbraModOptionChangedMessage : MessageBase;
 public record PenumbraInitializedMessage : MessageBase;
 public record PenumbraDisposedMessage : MessageBase;
