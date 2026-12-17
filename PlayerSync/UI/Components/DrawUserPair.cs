@@ -343,13 +343,20 @@ public class DrawUserPair
             {
                 if (ImGui.BeginMenu("Lifestream Invite"))
                 {
+                    if (ImGui.MenuItem("Use Current Location"))
+                    {
+                        ImGui.CloseCurrentPopup();
+                        _ = _apiController.SendLifestreamInviteToPair(_pair);
+                    }
+
                     var folders = _ipcManager.Lifestream.GetAddressBookEntriesWithFolders();
 
                     // get default book first - "Default Book" is Lifestream's Default Address book. Anything outside of this will show up in a folder. And technically Default Book is already a folder. We are just handling it first. 
                     folders.TryGetValue("Default Book", out var defaultBookEntries);
 
-                    if (defaultBookEntries != null)
+                    if (defaultBookEntries is { Count: > 0 })
                     {
+                        ImGui.Separator();
                         var sortedRoot = defaultBookEntries
                             .OrderBy(e => string.IsNullOrWhiteSpace(e.Name) ? 1 : 0)
                             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
@@ -367,12 +374,9 @@ public class DrawUserPair
                                 _ = _apiController.SendLifestreamInviteToPair(_pair, entry);
                             }
                         }
-
-                        if (sortedRoot.Count > 0)
-                            ImGui.Separator();
                     }
 
-                    // Folders
+                    bool firstFolder = true;
                     foreach (var folder in folders.OrderBy(f => f.Key))
                     {
                         if (folder.Key.Equals("Default Book", StringComparison.OrdinalIgnoreCase))
@@ -380,6 +384,12 @@ public class DrawUserPair
 
                         if (folder.Value.Count == 0)
                             continue; //if folder is empty doesnt render into the menu
+
+                        if (firstFolder)
+                        {
+                            ImGui.Separator();
+                            firstFolder = false;
+                        }
 
                         if (ImGui.BeginMenu(folder.Key))
                         {
@@ -404,14 +414,6 @@ public class DrawUserPair
                         }
                     }
 
-                    if (folders.Count > 1) // changed to 1 as Default Book is technically considered a folder, this removes double line draw.
-                        ImGui.Separator();
-
-                    if (ImGui.MenuItem("Use Current Location"))
-                    {
-                        ImGui.CloseCurrentPopup();
-                        _ = _apiController.SendLifestreamInviteToPair(_pair);
-                    }
                     ImGui.EndMenu();
                 }
                 UiSharedService.AttachToolTip("This will only notify the user if they have Lifestream installed.");

@@ -456,6 +456,12 @@ namespace MareSynchronos.PlayerData.Handlers
         {
             var menuItems = new List<MenuItem>();
 
+            menuItems.Add(new MenuItem()
+            {
+                Name = new SeStringBuilder().AddText("Use Current Location").Build(),
+                OnClicked = _ => _apiController.SendLifestreamInviteToPair(pair)
+            });
+
             var folders = _ipcManager.Lifestream.GetAddressBookEntriesWithFolders();
 
             Logger.LogTrace("{service} Address Book Folders: {folders}",
@@ -525,12 +531,6 @@ namespace MareSynchronos.PlayerData.Handlers
                     OnClicked = args => args.OpenSubmenu(new SeStringBuilder().AddText(folder.Key).Build(),folderItems)
                 });
             }
-
-            menuItems.Add(new MenuItem()
-            {
-                Name = new SeStringBuilder().AddText("Use Current Location").Build(),
-                OnClicked = _ => _apiController.SendLifestreamInviteToPair(pair)
-            });
 
             menuItems.Add(new MenuItem()
             {
