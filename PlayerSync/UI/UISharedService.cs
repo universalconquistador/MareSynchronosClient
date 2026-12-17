@@ -311,8 +311,34 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         return (shouldHighlight, highlightColor);
     }
 
-    public (bool Enabled, uint Color) GetPairNameColorForUiList(Pair pair)
+    public static void AttachPairNameToolTip(AppearanceFilterReason filterReasons, string? actions = null)
     {
+        if (filterReasons != AppearanceFilterReason.None && ImGui.IsItemHovered())
+        {
+            var message = $"Appearance is being filtered ({filterReasons})";
+            if (actions == null)
+            {
+                ImGui.SetTooltip(message);
+
+                return;
+            }
+
+            actions = message + TooltipSeparator + actions;
+        }
+
+        if (actions != null)
+        {
+            AttachToolTip(actions);
+        }
+    }
+
+    public (bool Enabled, uint Color) GetPairNameColorForUiList(Pair pair, AppearanceFilterReason filterReasons = AppearanceFilterReason.None)
+    {
+        if (filterReasons != AppearanceFilterReason.None)
+        {
+            return (true, ImGui.GetColorU32(ImGuiCol.TextDisabled));
+        }
+
         var (shouldHighlight, highlightColor) = ShouldHighlightOnHover(pair);
         if (shouldHighlight)
         {
@@ -808,22 +834,25 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
 
     public string? DrawPausedPairFilters(string id, ref string filter)
     {
+        var reason = DrawPairFilters(id, ref filter, PauseReasonText.FilterOptions, static reason => reason ?? PauseReasonText.AllPauseReasons);
+
+        return string.Equals(reason, PauseReasonText.AllPauseReasons, StringComparison.Ordinal) ? null : reason;
+    }
+
+    public T? DrawPairFilters<T>(string id, ref string filter, IReadOnlyList<T> options, Func<T?, string> toName)
+    {
         const string filterLabel = "Filter";
         var style = ImGui.GetStyle();
         var labelAndSpacingWidth = ImGui.CalcTextSize(filterLabel).X + style.ItemInnerSpacing.X + style.ItemSpacing.X;
         var width = MathF.Max(1f, MathF.Min(260f * ImGuiHelpers.GlobalScale, (ImGui.GetContentRegionAvail().X - labelAndSpacingWidth) / 2f));
         ImGui.SetNextItemWidth(width);
-        var reason = DrawCombo(
-            $"###{id}",
-            PauseReasonText.FilterOptions,
-            static reason => reason ?? PauseReasonText.AllPauseReasons,
-            initialSelectedItem: PauseReasonText.AllPauseReasons);
+        var selected = DrawCombo($"###{id}", options, toName, initialSelectedItem: options[0]);
 
         ImGui.SameLine();
         ImGui.SetNextItemWidth(width);
-        ImGui.InputText($"{filterLabel}##pausedPairs", ref filter, 128);
+        ImGui.InputText($"{filterLabel}##{id}", ref filter, 128);
 
-        return string.Equals(reason, PauseReasonText.AllPauseReasons, StringComparison.Ordinal) ? null : reason;
+        return selected;
     }
 
     public T? DrawCombo<T>(string comboName, IEnumerable<T> comboItems, Func<T?, string> toName,

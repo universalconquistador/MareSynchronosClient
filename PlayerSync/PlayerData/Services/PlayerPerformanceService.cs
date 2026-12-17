@@ -142,18 +142,20 @@ public class PlayerPerformanceService
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    public async Task<bool> CheckBothThresholds(Pair pair, CharacterData charaData, bool filterInsteadOfPausing, CancellationToken cancellationToken)
+    // Return the first exceeded auto-pause threshold with its measured usage and limit, or null if the checks passed.
+    public async Task<string?> CheckBothThresholds(Pair pair, CharacterData charaData, bool filterInsteadOfPausing, CancellationToken cancellationToken)
     {
         var config = _playerPerformanceConfigService.Current;
-        if (!await CheckVramUsageThresholds(pair, charaData, [], filterInsteadOfPausing, cancellationToken).ConfigureAwait(false) 
-            || !await CheckTriangleUsageThresholds(pair, charaData, filterInsteadOfPausing, cancellationToken).ConfigureAwait(false))
+        var exceededThreshold = await CheckVramUsageThresholds(pair, charaData, [], filterInsteadOfPausing, cancellationToken).ConfigureAwait(false)
+            ?? await CheckTriangleUsageThresholds(pair, charaData, filterInsteadOfPausing, cancellationToken).ConfigureAwait(false);
+        if (exceededThreshold != null)
         {
-            return false;
+            return exceededThreshold;
         }
 
         if (_performanceConfigurationManager.HasOverride(PairOverrideList.AutoThresholdPausing, pair.UserData))
         {
-            return true;
+            return null;
         }
 
         var vramUsage = pair.LastAppliedApproximateVRAMBytes;
@@ -165,7 +167,8 @@ public class PlayerPerformanceService
         if (_warnedForPlayers.TryGetValue(pair.UserData.UID, out bool hadWarning) && hadWarning)
         {
             _warnedForPlayers[pair.UserData.UID] = exceedsTris || exceedsVram;
-            return true;
+
+            return null;
         }
 
         _warnedForPlayers[pair.UserData.UID] = exceedsTris || exceedsVram;
@@ -206,10 +209,10 @@ public class PlayerPerformanceService
                 warningText, NotificationType.Warning));
         }
 
-        return true;
+        return null;
     }
 
-    public async Task<bool> CheckTriangleUsageThresholds(Pair pair, CharacterData charaData, bool filterInsteadOfPausing, CancellationToken cancellationToken)
+    public async Task<string?> CheckTriangleUsageThresholds(Pair pair, CharacterData charaData, bool filterInsteadOfPausing, CancellationToken cancellationToken)
     {
         var config = _playerPerformanceConfigService.Current;
 
@@ -219,7 +222,8 @@ public class PlayerPerformanceService
         if (replacements == null)
         {
             pair.LastAppliedDataTris = 0;
-            return true;
+
+            return null;
         }
 
         var moddedModelHashes = replacements
@@ -242,17 +246,21 @@ public class PlayerPerformanceService
 
         // no warning of any kind on ignored pairs
         if (_performanceConfigurationManager.HasOverride(PairOverrideList.AutoThresholdPausing, pair.UserData))
-            return true;
+        {
+            return null;
+        }
 
         bool isPrefPerm = pair.UserPair.OwnPermissions.HasFlag(API.Data.Enum.UserPermissions.Sticky);
 
         // now check auto pause
-        if (CheckForThreshold(config.AutoPausePlayersExceedingThresholds, config.TrisAutoPauseThresholdThousands * 1000L,
-            triUsage, config.AutoPausePlayersWithPreferredPermissionsExceedingThresholds, isPrefPerm))
+        long triangleLimit = config.TrisAutoPauseThresholdThousands * 1000L;
+        if (CheckForThreshold(config.AutoPausePlayersExceedingThresholds, triangleLimit, triUsage, config.AutoPausePlayersWithPreferredPermissionsExceedingThresholds, isPrefPerm))
         {
+            var usage = $"{triUsage}/{triangleLimit} triangles";
+            var exceededThreshold = $"triangle threshold ({usage})";
             if (filterInsteadOfPausing)
             {
-                return false;
+                return exceededThreshold;
             }
 
             var pauseDuration = config.PauseDurationAutoPauseExceedingThresholds;
@@ -260,23 +268,22 @@ public class PlayerPerformanceService
             if (config.WarnOnPausedExceedingThresholds)
             {
                 _mediator.Publish(new NotificationMessage($"{pair.PlayerName} ({pair.UserData.AliasOrUID}) automatically paused",
-                    $"Player {pair.PlayerName} ({pair.UserData.AliasOrUID}) exceeded your configured triangle auto pause threshold (" +
-                    $"{triUsage}/{config.TrisAutoPauseThresholdThousands * 1000} triangles)" +
-                    $" and has been automatically paused " + GetPauseDurationText(pauseDuration), NotificationType.Warning));
+                    $"Player {pair.PlayerName} ({pair.UserData.AliasOrUID}) exceeded your configured triangle auto pause threshold ({usage})" +
+                    " and has been automatically paused " + GetPauseDurationText(pauseDuration), NotificationType.Warning));
             }
 
             _mediator.Publish(new EventMessage(new Event(pair.PlayerName, pair.UserData, nameof(PlayerPerformanceService), EventSeverity.Warning,
-                $"Exceeds triangle threshold: automatically paused ({triUsage}/{config.TrisAutoPauseThresholdThousands * 1000} triangles)")));
+                $"Exceeds triangle threshold: automatically paused ({usage})")));
 
             PauseForPerformanceThreshold(pair, PauseReason.ThresholdTriangles, pauseDuration);
 
-            return false;
+            return exceededThreshold;
         }
 
-        return true;
+        return null;
     }
 
-    public async Task<bool> CheckVramUsageThresholds(Pair pair, CharacterData charaData, List<DownloadFileTransfer> toDownloadFiles, bool filterInsteadOfPausing, CancellationToken cancellationToken)
+    public async Task<string?> CheckVramUsageThresholds(Pair pair, CharacterData charaData, List<DownloadFileTransfer> toDownloadFiles, bool filterInsteadOfPausing, CancellationToken cancellationToken)
     {
         var config = _playerPerformanceConfigService.Current;
         var compressionRedirects = pair.ActiveCompressionRedirects;
@@ -287,7 +294,8 @@ public class PlayerPerformanceService
         if (replacements == null)
         {
             pair.LastAppliedApproximateVRAMBytes = 0;
-            return true;
+
+            return null;
         }
 
         var moddedTextureHashes = replacements
@@ -334,18 +342,20 @@ public class PlayerPerformanceService
         // no warning of any kind on ignored pairs
         if (_performanceConfigurationManager.HasOverride(PairOverrideList.AutoThresholdPausing, pair.UserData))
         {
-            return true;
+            return null;
         }
 
         bool isPrefPerm = pair.UserPair.OwnPermissions.HasFlag(API.Data.Enum.UserPermissions.Sticky);
 
         // now check auto pause
-        if (CheckForThreshold(config.AutoPausePlayersExceedingThresholds, config.VRAMSizeAutoPauseThresholdMiB * 1024L * 1024L,
-            vramUsage, config.AutoPausePlayersWithPreferredPermissionsExceedingThresholds, isPrefPerm))
+        int vramLimitMiB = config.VRAMSizeAutoPauseThresholdMiB;
+        if (CheckForThreshold(config.AutoPausePlayersExceedingThresholds, vramLimitMiB * 1024L * 1024L, vramUsage, config.AutoPausePlayersWithPreferredPermissionsExceedingThresholds, isPrefPerm))
         {
+            var usage = $"{UiSharedService.ByteToString(vramUsage, addSuffix: true)}/{vramLimitMiB} MiB";
+            var exceededThreshold = $"VRAM threshold ({usage})";
             if (filterInsteadOfPausing)
             {
-                return false;
+                return exceededThreshold;
             }
 
             var pauseDuration = config.PauseDurationAutoPauseExceedingThresholds;
@@ -353,21 +363,19 @@ public class PlayerPerformanceService
             if (config.WarnOnPausedExceedingThresholds)
             {
                 _mediator.Publish(new NotificationMessage($"{pair.PlayerName} ({pair.UserData.AliasOrUID}) automatically paused",
-                $"Player {pair.PlayerName} ({pair.UserData.AliasOrUID}) exceeded your configured VRAM auto pause threshold (" +
-                $"{UiSharedService.ByteToString(vramUsage, addSuffix: true)}/{config.VRAMSizeAutoPauseThresholdMiB}MiB)" +
-                $" and has been automatically paused " + GetPauseDurationText(pauseDuration),
-                MareConfiguration.Models.NotificationType.Warning));
+                    $"Player {pair.PlayerName} ({pair.UserData.AliasOrUID}) exceeded your configured VRAM auto pause threshold ({usage})" +
+                    " and has been automatically paused " + GetPauseDurationText(pauseDuration), NotificationType.Warning));
             }
 
             _mediator.Publish(new EventMessage(new Event(pair.PlayerName, pair.UserData, nameof(PlayerPerformanceService), EventSeverity.Warning,
-                $"Exceeds VRAM threshold: automatically paused ({UiSharedService.ByteToString(vramUsage, addSuffix: true)}/{config.VRAMSizeAutoPauseThresholdMiB} MiB)")));
+                $"Exceeds VRAM threshold: automatically paused ({usage})")));
 
             PauseForPerformanceThreshold(pair, PauseReason.ThresholdVram, pauseDuration);
 
-            return false;
+            return exceededThreshold;
         }
 
-        return true;
+        return null;
     }
 
     private void PauseForPerformanceThreshold(Pair pair, PauseReason reason, PauseDuration pauseDuration)

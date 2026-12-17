@@ -34,7 +34,7 @@ public sealed partial class PairDataApplicationManager
         Interlocked.Exchange(ref _lastAdaptiveScan, 0);
     }
 
-    public bool CanApplyAdaptiveFiltering(Pair pair) => IsAdaptiveVisibilityEnabled && pair.IpcFilter == PairFilterType.None && !BypassAdaptiveFiltering(pair);
+    public bool CanApplyAdaptiveFiltering(Pair pair) => IsAdaptiveVisibilityEnabled && !pair.IsManuallyFiltered && pair.IpcFilter == PairFilterType.None && !BypassAdaptiveFiltering(pair);
 
     private void ResetAdaptiveVisibility()
     {
@@ -387,8 +387,8 @@ public sealed partial class PairDataApplicationManager
                 _nearbyPairs = [];
                 foreach (var player in nearby)
                 {
-                    // IPC filters do not participate in automatic loading, pairs remain filtered regardless
-                    if (_pairManager.TryGetPairByIdent(player.Ident, out var pair) && pair != null && pair.IpcFilter == PairFilterType.None)
+                    // manual and IPC filters stay out of automatic loading and the pair limit
+                    if (_pairManager.TryGetPairByIdent(player.Ident, out var pair) && pair != null && !pair.IsManuallyFiltered && pair.IpcFilter == PairFilterType.None)
                     {
                         _nearbyPairs[pair] = (player.Priority, player.Distance);
                     }

@@ -26,6 +26,7 @@ public class Pair
     private readonly SemaphoreSlim _creationSemaphore = new(1);
 
     private volatile string? _ident;
+    private volatile bool _manualThresholdFilter;
     private bool? _hasProfile = null;
     private long _djPlaybackUntil;
 
@@ -57,7 +58,10 @@ public class Pair
     public bool IsFilteredByAdaptiveVisibility => DataHandler?.IsFilteredByAdaptiveVisibility ?? false;
     public bool IsAppearanceFiltered => AppearanceFilterReasons != AppearanceFilterReason.None;
     public AppearanceFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? AppearanceFilterReason.None;
-    public bool CanForceLoadAppearance => IsAppearanceFiltered && IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
+    private bool CanChangeAppearance => IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
+    public bool IsManuallyFiltered => _manualThresholdFilter;
+    public bool CanFilterAppearance => HasAppliedUnfilteredAppearance && !IsAppearanceFiltered && !IsManuallyFiltered && CanChangeAppearance;
+    public bool CanForceLoadAppearance => IsAppearanceFiltered && CanChangeAppearance;
     public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
     public PairFilterType IpcFilter => _serverConfigurationManager.CurrentNotesStorage().IpcPairFilters.GetValueOrDefault(UserData.UID);
     public bool ShouldFilterMods => IpcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
@@ -265,6 +269,17 @@ public class Pair
         return true;
     }
 
+    public void FilterAppearance()
+    {
+        if (!CanFilterAppearance)
+        {
+            return;
+        }
+
+        _manualThresholdFilter = true;
+        _mediator.Publish(new ReapplyCachedPairDataMessage(this, DoAppearanceChecking: true));
+    }
+
     public void ForceLoadAppearance()
     {
         if (!CanForceLoadAppearance)
@@ -272,6 +287,7 @@ public class Pair
             return;
         }
 
+        _manualThresholdFilter = false;
         SetIpcFilter(PairFilterType.None);
         DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
         _mediator.Publish(new ReapplyCachedPairDataMessage(this, ForceLoadEvenIfFiltered: true));
@@ -335,6 +351,7 @@ public class Pair
         // data handler cleanup still needs the cached character for reverting, so do this one first
         var dataHandler = DataHandler;
         DataHandler = null;
+        _manualThresholdFilter = false;
         try
         {
             dataHandler?.Dispose();

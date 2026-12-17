@@ -101,8 +101,7 @@ public class IdDisplayHandler
 
             var filterReasons = pair.AppearanceFilterReasons;
             bool isAppearanceFiltered = filterReasons != AppearanceFilterReason.None;
-            var (usePairColor, pairColor) = isDj ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave()))
-                : isAppearanceFiltered ? (true, ImGui.GetColorU32(ImGuiCol.TextDisabled)) : _uiSharedService.GetPairNameColorForUiList(pair);
+            var (usePairColor, pairColor) = isDj ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave())) : _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
 
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
             using (ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor))
@@ -120,11 +119,14 @@ public class IdDisplayHandler
                 _lastMouseOverUid = id;
 
                 bool showProfile = _mareConfigService.Current.ProfilesShow && _popupTime < DateTime.UtcNow;
-                if (isAppearanceFiltered || !showProfile)
+                if (isAppearanceFiltered)
                 {
-                    ImGui.SetTooltip(isAppearanceFiltered 
-                        ? $"Appearance is being filtered ({filterReasons})" 
-                        : "Left click to switch between UID display and nick" + Environment.NewLine + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine + "Middle Mouse Button to open their profile in a separate window");
+                    UiSharedService.AttachPairNameToolTip(filterReasons);
+                }
+                else if (!showProfile)
+                {
+                    ImGui.SetTooltip("Left click to switch between UID display and nick" + Environment.NewLine + "Right click to change nick for " + pair.UserData.AliasOrUID 
+                        + Environment.NewLine + "Middle Mouse Button to open their profile in a separate window");
                 }
 
                 if (showProfile && !_popupShown)

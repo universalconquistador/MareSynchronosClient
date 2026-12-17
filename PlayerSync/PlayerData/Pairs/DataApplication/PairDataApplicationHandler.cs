@@ -47,6 +47,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         public bool FilterInsteadOfPausing;
         public bool ForceLoad;
         public bool FilteredByThreshold;
+        public string? ExceededThreshold;
         public bool FilteredByAdaptiveVisibility;
         public bool FilteredByModFiltering;
         public AppearanceFilterReason FilterReasons => (FilteredByAdaptiveVisibility ? AppearanceFilterReason.APV : AppearanceFilterReason.None)
@@ -739,7 +740,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         // A manual appearance filter also applies to cached data when automatic APV is disabled.
         dataApplication.FilteredByAdaptiveVisibility = !filterMods && (ipcFilter == PairFilterType.APV
             || (appearanceFilter == AppearanceFilterReason.APV && _pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)));
-        dataApplication.FilteredByThreshold = dataApplication.FilteredByAdaptiveVisibility && dataApplication.FilterInsteadOfPausing && IsFilteredByThreshold;
+        var manualThresholdFilter = Pair.IsManuallyFiltered;
+        dataApplication.FilteredByThreshold = manualThresholdFilter || (dataApplication.FilteredByAdaptiveVisibility && dataApplication.FilterInsteadOfPausing && IsFilteredByThreshold);
 
         if (_pendingAppearanceCheck == null && !dataApplication.FilterInsteadOfPausing && !dataApplication.IsAppearanceFiltered && !IsAppearanceFiltered && !_keepVanillaAppearance 
             && dataApplication.CharacterDataToUpdate.Count == 1 && dataApplication.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var playerChanges) && playerChanges.Count == 1)
@@ -769,7 +771,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             throw new PairDataApplicationException(PairDataExceptionReason.ThresholdViolation, "Pair violates the height threshold.");
         }
 
-        bool startedThresholdFiltering = dataApplication.FilteredByThreshold && !IsFilteredByThreshold;
+        bool startedThresholdFiltering = dataApplication.ExceededThreshold != null && !IsFilteredByThreshold;
         bool startedAppearanceFiltering = dataApplication.IsAppearanceFiltered && (!IsAppearanceFiltered || !_keepVanillaAppearance);
         if (dataApplication.IsAppearanceFiltered)
         {
@@ -854,17 +856,19 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, DoAppearanceChecking: true));
         }
-        else if ((dataApplication.FilteredByThreshold && !_performanceConfig.Current.AutoPausePlayersExceedingThresholds)
+        else if ((dataApplication.FilteredByThreshold && !manualThresholdFilter && !_performanceConfig.Current.AutoPausePlayersExceedingThresholds)
             || (dataApplication.FilteredByAdaptiveVisibility && ipcFilter != PairFilterType.APV && !_pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)))
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, ForceApplyMods: false, DoAppearanceChecking: true));
         }
         else if (startedThresholdFiltering)
         {
-            var message = $"Player {Pair.PlayerName} ({Pair.UserData.AliasOrUID}) exceeded a performance threshold. Their appearance has been filtered.";
+            var message = $"Player {Pair.PlayerName} ({Pair.UserData.AliasOrUID}) exceeded your configured {dataApplication.ExceededThreshold}. Their appearance has been filtered.";
             Mediator.Publish(new EventMessage(new Event(Pair.PlayerName, Pair.UserData, nameof(PairDataApplicationHandler), EventSeverity.Warning, message)));
             if (performanceConfig.WarnOnPausedExceedingThresholds)
+            {
                 Mediator.Publish(new NotificationMessage("Pair appearance filtered", message, NotificationType.Warning));
+            }
         }
     }
 
@@ -1109,12 +1113,16 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                 }
 
                 // basically check the meta data for each of the files before we even download them to see if it'll exceed thresholds
-                bool meetsThresholds = await _playerPerformanceService.CheckVramUsageThresholds(Pair, charaData, toDownloadFiles, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false)
-                    && (!dataApplication.FilterInsteadOfPausing || await _playerPerformanceService.CheckTriangleUsageThresholds(Pair, charaData, filterInsteadOfPausing: true, cancellationToken: cancellationToken).ConfigureAwait(false));
-                if (!meetsThresholds && !TryOverrideAppearanceThreshold(dataApplication))
+                var exceededThreshold = await _playerPerformanceService.CheckVramUsageThresholds(Pair, charaData, toDownloadFiles, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false);
+                if (exceededThreshold == null && dataApplication.FilterInsteadOfPausing)
+                {
+                    exceededThreshold = await _playerPerformanceService.CheckTriangleUsageThresholds(Pair, charaData, filterInsteadOfPausing: true, cancellationToken).ConfigureAwait(false);
+                }
+
+                if (exceededThreshold != null && !TryOverrideAppearanceThreshold(dataApplication))
                 {
                     _downloadManager.ClearDownload();
-                    HandlePerformanceThresholdViolation(dataApplication);
+                    HandlePerformanceThresholdViolation(dataApplication, exceededThreshold);
 
                     return null;
                 }
@@ -1197,12 +1205,15 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             }
         }
 
-        if ((dataApplication.UpdateModdedPaths || dataApplication.FilterInsteadOfPausing)
-            && !await _playerPerformanceService.CheckBothThresholds(Pair, charaData, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false) && !TryOverrideAppearanceThreshold(dataApplication))
+        if (dataApplication.UpdateModdedPaths || dataApplication.FilterInsteadOfPausing)
         {
-            HandlePerformanceThresholdViolation(dataApplication);
+            var exceededThreshold = await _playerPerformanceService.CheckBothThresholds(Pair, charaData, dataApplication.FilterInsteadOfPausing, cancellationToken).ConfigureAwait(false);
+            if (exceededThreshold != null && !TryOverrideAppearanceThreshold(dataApplication))
+            {
+                HandlePerformanceThresholdViolation(dataApplication, exceededThreshold);
 
-            return null;
+                return null;
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -1226,11 +1237,12 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         return true;
     }
 
-    private void HandlePerformanceThresholdViolation(DataApplication dataApplication)
+    private void HandlePerformanceThresholdViolation(DataApplication dataApplication, string exceededThreshold)
     {
         if (dataApplication.FilterInsteadOfPausing)
         {
             dataApplication.FilteredByThreshold = true;
+            dataApplication.ExceededThreshold = exceededThreshold;
 
             return;
         }
