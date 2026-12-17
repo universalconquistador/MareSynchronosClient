@@ -4,12 +4,12 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Services;
 using Dalamud.Utility;
 using MareSynchronos.API.Data;
 using MareSynchronos.FileCache;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
-using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
@@ -22,6 +22,8 @@ using MareSynchronos.WebAPI.Files.Models;
 using MareSynchronos.WebAPI.SignalR.Utils;
 using MareSynchronos.WebAPI.SignalR;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Interop.Mitigations;
+using PlayerSync.PlayerData.Pairs;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
@@ -42,6 +44,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly FileCompactor _fileCompactor;
     private readonly FileUploadManager _fileTransferManager;
     private readonly FileTransferOrchestrator _fileTransferOrchestrator;
+    private readonly IGameConfig _gameConfig;
     private readonly IpcManager _ipcManager;
     private readonly PairManager _pairManager;
     private readonly PairDataApplicationManager _dataManager;
@@ -49,12 +52,14 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
     private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ZoneSyncConfigService _zoneSyncConfigService;
+    private readonly GroupZoneSyncManager _zoneSyncManager;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly UiSharedService _uiShared;
     private readonly GatewayUtils _gatewayUtils;
     private readonly IProgress<(int, int, FileCacheEntity)> _validationProgress;
     private readonly IBroadcastManager _broadcastManager;
     private readonly PreloaderService _preloaderService;
+    private readonly MitigationsManager _mitigationsManager;
     private (int, int, FileCacheEntity) _currentProgress;
     private bool _deleteAccountPopupModalShown = false;
     private bool _deleteFilesPopupModalShown = false;
@@ -98,14 +103,15 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         PerformanceConfigurationManager performanceConfigurationManager,
         MareMediator mediator, PerformanceCollectorService performanceCollector,
         ZoneSyncConfigService zoneSyncConfigService,
+        GroupZoneSyncManager zoneSyncManager,
         FileUploadManager fileTransferManager,
         FileTransferOrchestrator fileTransferOrchestrator,
         FileCacheManager fileCacheManager,
         FileCompactor fileCompactor, ApiController apiController,
-        IpcManager ipcManager, CacheMonitor cacheMonitor,
+        IGameConfig gameConfig, IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
-        PreloaderService preloaderService) : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
+        PreloaderService preloaderService, MitigationsManager mitigationsManager) : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
     {
         _configService = configService;
         _stageConfigService = stageConfigService;
@@ -115,11 +121,13 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _playerPerformanceConfigService = playerPerformanceConfigService;
         _performanceConfigurationManager = performanceConfigurationManager;
         _zoneSyncConfigService = zoneSyncConfigService;
+        _zoneSyncManager = zoneSyncManager;
         _performanceCollector = performanceCollector;
         _fileTransferManager = fileTransferManager;
         _fileTransferOrchestrator = fileTransferOrchestrator;
         _fileCacheManager = fileCacheManager;
         _apiController = apiController;
+        _gameConfig = gameConfig;
         _ipcManager = ipcManager;
         _cacheMonitor = cacheMonitor;
         _dalamudUtilService = dalamudUtilService;
@@ -128,6 +136,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _uiShared = uiShared;
         _broadcastManager = broadcastManager;
         _preloaderService = preloaderService;
+        _mitigationsManager = mitigationsManager;
         _gatewayUtils = new(logger);
         _theme = theme;
 
@@ -146,6 +155,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             MaximumSize = new Vector2(1000, 2000),
         };
 
+        _gameConfig.SystemChanged += OnSystemConfigChanged;
         Mediator.Subscribe<OpenSettingsUiMessage>(this, (_) => Toggle());
         Mediator.Subscribe<SwitchToIntroUiMessage>(this, (_) => IsOpen = false);
         Mediator.Subscribe<CutsceneStartMessage>(this, (_) => UiSharedService_GposeStart());
@@ -164,6 +174,12 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
 
     public CharacterData? LastCreatedCharacterData { private get; set; }
     private ApiController ApiController => _uiShared.ApiController;
+
+    protected override void Dispose(bool disposing)
+    {
+        _gameConfig.SystemChanged -= OnSystemConfigChanged;
+        base.Dispose(disposing);
+    }
 
     protected override void DrawInternal()
     {
@@ -195,6 +211,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
 
     public override void OnOpen()
     {
+        _displayLimitsDirty = true;
         _nextAuthTokenTitleUpdate = 0;
         _gatewayLoadRequested = false;
         _uiShared.ResetOAuthTasksState();
@@ -322,6 +339,19 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         }
         catch { }
         
+    }
+
+    private void DrawUidOverrides(PairOverrideList list, string title, string description, ref string input, ref string? selectedUid)
+    {
+        using var id = ImRaii.PushId((int)list);
+        var (uid, add) = _uiShared.DrawListEditorControls(title, description, "UID or vanity ID", 20, ref input, ref selectedUid);
+        bool changed = uid != null && _performanceConfigurationManager.ChangeOverride(list, new(uid), add);
+        if (changed && list == PairOverrideList.PairVisibility)
+        {
+            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
+        }
+
+        UiSharedService.DrawListEntries(_performanceConfigurationManager.GetOverrides(list), ref selectedUid);
     }
 
     private static bool InputColorPicker(string label, ref SeStringTextColors colors, bool drawDtr = false, bool showGlow = true)

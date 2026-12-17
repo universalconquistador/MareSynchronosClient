@@ -1,4 +1,4 @@
-﻿using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.UI;
 using Microsoft.Extensions.Logging;
 using MareSynchronos.PlayerData.Handlers;
@@ -12,6 +12,12 @@ public class MareConfig : IMareConfiguration
     public bool AcceptedAgreement { get; set; } = false;
     public string CacheFolder { get; set; } = string.Empty;
     public bool DisableOptionalPluginWarnings { get; set; } = false;
+    public bool SendCharacterSelectNameNotifications { get; set; } = false;
+    public bool DisableCharacterSelectNameNotifications { get; set; } = false;
+    public bool UseExperimentalRedrawHandler { get; set; } = true;
+    public bool UseExperimentalAudio { get; set; } = true;
+    public bool AutoPlaySongOnTrackSelection { get; set; } = false;
+    public bool DisableDjVisualEffects { get; set; } = false;
     public bool ShowPairingRequestNotification { get; set; } = true;
     public bool ShowAvailableBroadcastsNotification { get; set; } = true;
     public bool EnableDtrEntry { get; set; } = false;
@@ -63,6 +69,9 @@ public class MareConfig : IMareConfiguration
     public bool TransferBarsShowText { get; set; } = true;
     public int TransferBarsWidth { get; set; } = 250;
     public bool UseCompactor { get; set; } = false;
+    public bool EnableSkeletonMappingFix { get; set; } = true;
+    public bool EnableAnimationBindGuard { get; set; } = true;
+    public bool EnableShaderBufferGuard { get; set; } = true;
     public bool DebugStopWhining { get; set; } = false;
     public bool DebugThrottleUploads { get; set; } = false;
     public bool AutoPopulateEmptyNotesFromCharaName { get; set; } = false;
@@ -79,13 +88,13 @@ public class MareConfig : IMareConfiguration
     public bool ShowAnalysisCompactUiColor {  get; set; } = true;
     public bool ShowCompactStats { get; set; } = true;
     public bool FilterAnimations { get; set; } = false;
+    public bool FilterModdedTeleports { get; set; } = false;
     public bool FilterSounds { get; set; } = false;
     public bool FilterVfx { get; set; } = false;
     public bool FilterMods { get; set; } = false;
     public bool FilterMinionsAndMounts { get; set; } = false;
     public bool FilterPets { get; set; } = false;
     public bool DoFilteringBidirectionDirectPairs { get; set; } = true;
-    public List<string> UIDsToOverrideFilter { get; set; } = new();
     public bool OverrideCdnTimeZone { get; set; } = false;
     public string OverrideCdnTimeZoneId { get; set; } = string.Empty;
     public bool IgnoreWarningOverrideCdnTimeZone { get; set; } = false;

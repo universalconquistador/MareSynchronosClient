@@ -12,9 +12,10 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
-using MareSynchronos.Services.Models;
-using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Configuration;
+using MareSynchronos.Services.Mediator;
+using MareSynchronos.Services.Models;
+using MareSynchronos.UI;
 using MareSynchronos.UI.Handlers;
 using MareSynchronos.WebAPI;
 
@@ -33,9 +34,11 @@ public class DrawUserPair
     protected Pair _pair;
     private readonly string _id;
     private readonly SelectTagForPairUi _selectTagForPairUi;
+    private readonly PairManager _pairManager;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly UiSharedService _uiSharedService;
     private readonly PlayerPerformanceConfigService _performanceConfigService;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly MareConfigService _configService;
     private readonly StageConfigService _stageConfigService;
     private readonly CharaDataManager _charaDataManager;
@@ -49,9 +52,9 @@ public class DrawUserPair
         GroupFullInfoDto? currentGroup,
         ApiController apiController, IdDisplayHandler uIDDisplayHandler,
         MareMediator mareMediator, SelectTagForPairUi selectTagForPairUi,
-        ServerConfigurationManager serverConfigurationManager,
+        PairManager pairManager, ServerConfigurationManager serverConfigurationManager,
         UiSharedService uiSharedService, PlayerPerformanceConfigService performanceConfigService,
-        MareConfigService mareConfigService, StageConfigService stageConfigService, CharaDataManager charaDataManager, IpcManager ipcManager)
+        PerformanceConfigurationManager performanceConfigurationManager, MareConfigService mareConfigService, StageConfigService stageConfigService, CharaDataManager charaDataManager, IpcManager ipcManager)
     {
         _id = id;
         _pair = entry;
@@ -61,9 +64,11 @@ public class DrawUserPair
         _displayHandler = uIDDisplayHandler;
         _mediator = mareMediator;
         _selectTagForPairUi = selectTagForPairUi;
+        _pairManager = pairManager;
         _serverConfigurationManager = serverConfigurationManager;
         _uiSharedService = uiSharedService;
         _performanceConfigService = performanceConfigService;
+        _performanceConfigurationManager = performanceConfigurationManager;
         _configService = mareConfigService;
         _stageConfigService = stageConfigService;
         _charaDataManager = charaDataManager;
@@ -166,6 +171,19 @@ public class DrawUserPair
             }
             UiSharedService.AttachToolTip("Loads this pair's appearance and adds the applicable filter overrides");
         }
+
+        if (_pairManager.CanUpdateSyncDj)
+        {
+            if (_uiSharedService.IconTextButton(FontAwesomeIcon.Music, _pairManager.ActiveDj == _pair ? "Clear active DJ" : "Set as active DJ", _menuWidth, true))
+            {
+                _pairManager.ToggleActiveDj(_pair);
+                ImGui.CloseCurrentPopup();
+            }
+
+            UiSharedService.AttachToolTip("Prioritize this pair as the active DJ. Only bpm*.scd and filenames listed in the Audio Handler are treated as music.");
+        }
+
+        DrawAddToOverridesMenu();
         ImGui.Separator();
 
         ImGui.TextUnformatted("Pair Permission Functions");
@@ -224,6 +242,30 @@ public class DrawUserPair
             _ = _apiController.UserSetPairPermissions(new UserPermissionsDto(_pair.UserData, permissions));
         }
         UiSharedService.AttachToolTip("Changes VFX sync permissions with this user." + (individual ? individualText : string.Empty));
+    }
+
+    private void DrawAddToOverridesMenu()
+    {
+        if (!ImGui.BeginMenu("Add to Overrides"))
+        {
+            return;
+        }
+
+        try
+        {
+            var user = _pair.UserData;
+            foreach (var (list, label) in PerformanceConfigurationManager.OverrideMenuItems)
+            {
+                if (ImGui.MenuItem(label, string.Empty, false, !_performanceConfigurationManager.HasOverride(list, user)))
+                {
+                    _performanceConfigurationManager.AddOverrideFromMenu(list, _pair);
+                }
+            }
+        }
+        finally
+        {
+            ImGui.EndMenu();
+        }
     }
 
     private void DrawIndividualMenu()
@@ -301,13 +343,20 @@ public class DrawUserPair
             {
                 if (ImGui.BeginMenu("Lifestream Invite"))
                 {
+                    if (ImGui.MenuItem("Use Current Location"))
+                    {
+                        ImGui.CloseCurrentPopup();
+                        _ = _apiController.SendLifestreamInviteToPair(_pair);
+                    }
+
                     var folders = _ipcManager.Lifestream.GetAddressBookEntriesWithFolders();
 
                     // get default book first - "Default Book" is Lifestream's Default Address book. Anything outside of this will show up in a folder. And technically Default Book is already a folder. We are just handling it first. 
                     folders.TryGetValue("Default Book", out var defaultBookEntries);
 
-                    if (defaultBookEntries != null)
+                    if (defaultBookEntries is { Count: > 0 })
                     {
+                        ImGui.Separator();
                         var sortedRoot = defaultBookEntries
                             .OrderBy(e => string.IsNullOrWhiteSpace(e.Name) ? 1 : 0)
                             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
@@ -325,12 +374,9 @@ public class DrawUserPair
                                 _ = _apiController.SendLifestreamInviteToPair(_pair, entry);
                             }
                         }
-
-                        if (sortedRoot.Count > 0)
-                            ImGui.Separator();
                     }
 
-                    // Folders
+                    bool firstFolder = true;
                     foreach (var folder in folders.OrderBy(f => f.Key))
                     {
                         if (folder.Key.Equals("Default Book", StringComparison.OrdinalIgnoreCase))
@@ -338,6 +384,12 @@ public class DrawUserPair
 
                         if (folder.Value.Count == 0)
                             continue; //if folder is empty doesnt render into the menu
+
+                        if (firstFolder)
+                        {
+                            ImGui.Separator();
+                            firstFolder = false;
+                        }
 
                         if (ImGui.BeginMenu(folder.Key))
                         {
@@ -362,14 +414,6 @@ public class DrawUserPair
                         }
                     }
 
-                    if (folders.Count > 1) // changed to 1 as Default Book is technically considered a folder, this removes double line draw.
-                        ImGui.Separator();
-
-                    if (ImGui.MenuItem("Use Current Location"))
-                    {
-                        ImGui.CloseCurrentPopup();
-                        _ = _apiController.SendLifestreamInviteToPair(_pair);
-                    }
                     ImGui.EndMenu();
                 }
                 UiSharedService.AttachToolTip("This will only notify the user if they have Lifestream installed.");
@@ -467,8 +511,7 @@ public class DrawUserPair
         UiSharedService.AttachToolTip(userPairText);
 
         if (_performanceConfigService.Current.ShowPerformanceIndicator
-            && !_performanceConfigService.Current.UIDsToIgnore
-                .Exists(uid => string.Equals(uid, UserPair.User.Alias, StringComparison.Ordinal) || string.Equals(uid, UserPair.User.UID, StringComparison.Ordinal))
+            && !_performanceConfigurationManager.HasOverride(PairOverrideList.AutoThresholdPausing, UserPair.User)
             && ((_performanceConfigService.Current.VRAMSizeWarningThresholdMiB > 0 && _performanceConfigService.Current.VRAMSizeWarningThresholdMiB * 1024 * 1024 < _pair.LastAppliedApproximateVRAMBytes)
                 || (_performanceConfigService.Current.TrisWarningThresholdThousands > 0 && _performanceConfigService.Current.TrisWarningThresholdThousands * 1000 < _pair.LastAppliedDataTris))
             && (!_pair.UserPair.OwnPermissions.IsSticky()
@@ -501,7 +544,7 @@ public class DrawUserPair
 
     private void DrawName(float leftSide, float rightSide)
     {
-        _displayHandler.DrawPairText(_id, _pair, leftSide, () => rightSide - leftSide);
+        _displayHandler.DrawPairText(_id, _pair, leftSide, () => rightSide - leftSide, _pairManager.IsDj(_pair));
     }
 
     private void DrawPairedClientMenu()
@@ -534,6 +577,8 @@ public class DrawUserPair
         var usingSingleClickPause = _configService.Current.NoPauseSubmenuForPairsOnMainUi;
         var pauseIcon = _pair.UserPair!.OwnPermissions.IsPaused() ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause;
         var pauseButtonSize = _uiSharedService.GetIconButtonSize(pauseIcon);
+        var alternatePauseIcon = pauseIcon == FontAwesomeIcon.Pause ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause;
+        var pauseColumnWidth = Math.Max(pauseButtonSize.X, _uiSharedService.GetIconButtonSize(alternatePauseIcon).X);
         var barButtonSize = _uiSharedService.GetIconButtonSize(FontAwesomeIcon.EllipsisV);
         var spacingX = ImGui.GetStyle().ItemSpacing.X;
         var windowEndX = ImGui.GetWindowContentRegionMin().X + UiSharedService.GetWindowContentRegionWidth();
@@ -600,6 +645,11 @@ public class DrawUserPair
                 ImGui.EndPopup();
             }
         }
+
+        currentRightSide -= pauseColumnWidth - pauseButtonSize.X;
+        var permissionColumnWidth = Math.Max(_uiSharedService.GetIconSize(FontAwesomeIcon.ArrowCircleUp).X, _uiSharedService.GetIconSize(FontAwesomeIcon.InfoCircle).X);
+        currentRightSide -= permissionColumnWidth + spacingX;
+
         if (_pair.IsPaired)
         {
             var individualSoundsDisabled = (_pair.UserPair?.OwnPermissions.IsDisableSounds() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableSounds() ?? false);
@@ -610,8 +660,6 @@ public class DrawUserPair
 
             if (individualAnimDisabled || individualSoundsDisabled || individualVFXDisabled || individualIsSticky)
             {
-                currentRightSide -= (_uiSharedService.GetIconSize(individualIcon).X + spacingX);
-
                 ImGui.SameLine(currentRightSide);
                 using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow, individualAnimDisabled || individualSoundsDisabled || individualVFXDisabled))
                     _uiSharedService.IconText(individualIcon);
@@ -691,6 +739,9 @@ public class DrawUserPair
             }
         }
 
+        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: true);
+        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: false);
+
         if (_charaDataManager.SharedWithYouData.TryGetValue(_pair.UserData, out var sharedData))
         {
             currentRightSide -= (_uiSharedService.GetIconSize(FontAwesomeIcon.Running).X + (spacingX / 2f));
@@ -713,23 +764,10 @@ public class DrawUserPair
                 icon = FontAwesomeIcon.Crown;
                 text = "User is owner of this syncshell";
             }
-            else if (_currentGroup.GroupPairUserInfos.TryGetValue(_pair.UserData.UID, out var userinfo))
+            else if (_currentGroup.GroupPairUserInfos.TryGetValue(_pair.UserData.UID, out var userinfo) && userinfo.IsModerator())
             {
-                if (userinfo.IsModerator())
-                {
-                    icon = FontAwesomeIcon.UserShield;
-                    text = "User is moderator in this syncshell";
-                }
-                else if (userinfo.IsPinned())
-                {
-                    icon = FontAwesomeIcon.Thumbtack;
-                    text = "User is pinned in this syncshell";
-                }
-                else if (userinfo.IsGuest())
-                {
-                    icon = FontAwesomeIcon.PersonWalkingLuggage;
-                    text = "User is guest in this syncshell";
-                }
+                icon = FontAwesomeIcon.UserShield;
+                text = "User is moderator in this syncshell";
             }
 
             if (!string.IsNullOrEmpty(text))
@@ -741,65 +779,75 @@ public class DrawUserPair
             }
         }
 
-        if (Pair.LastLoadedSoundSinceRedrawTime != null)
-        {
-            var individualSoundsDisabled = (_pair.UserPair?.OwnPermissions.IsDisableSounds() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableSounds() ?? false);
-            var individualAnimDisabled = (_pair.UserPair?.OwnPermissions.IsDisableAnimations() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableAnimations() ?? false);
-            var individualVFXDisabled = (_pair.UserPair?.OwnPermissions.IsDisableVFX() ?? false) || (_pair.UserPair?.OtherPermissions.IsDisableVFX() ?? false);
-            var individualIsSticky = _pair.UserPair!.OwnPermissions.IsSticky();
-            var individualIcon = individualIsSticky ? FontAwesomeIcon.ArrowCircleUp : FontAwesomeIcon.InfoCircle;
-            var timepassed = DateTimeOffset.UtcNow - Pair.LastLoadedSoundSinceRedrawTime.Value;
-
-            FontAwesomeIcon icon = FontAwesomeIcon.VolumeOff;
-            float iconspacing = _uiSharedService.GetIconSize(individualIcon).X + spacingX;
-
-            var color = UiSharedService.TimePassedIconColor(timepassed);
-            if (individualAnimDisabled || individualSoundsDisabled || individualVFXDisabled || individualIsSticky)
+        if (ImGui.BeginPopup("User Flyout Menu"))
             {
-                ImGui.SameLine(currentRightSide);
+                using (ImRaii.PushId($"buttons-{_pair.UserData.UID}"))
+                {
+                    ImGui.TextUnformatted("Common Pair Functions");
+                    DrawCommonClientMenu();
+                    ImGui.Separator();
+                    DrawPairedClientMenu();
+                    if (_menuWidth <= 0)
+                    {
+                        _menuWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
+                    }
+                }
+
+                ImGui.EndPopup();
+            }
+
+            return currentRightSide - spacingX;
+        }
+
+    private float DrawResourceIndicator(float rightSide, float spacingX, bool isSound)
+    {
+        var icon = isSound ? FontAwesomeIcon.VolumeOff : FontAwesomeIcon.WandMagicSparkles;
+        var position = rightSide - _uiSharedService.GetIconSize(icon).X - spacingX;
+        var loadedAt = isSound ? Pair.LastLoadedSoundSinceRedrawTime : Pair.LastLoadedVFXSinceRedrawTime;
+        if (loadedAt is not { } timestamp)
+        {
+            return position;
+        }
+
+        const double vfxLifetimeSeconds = 30; // fade out sooner
+        var elapsed = DateTimeOffset.UtcNow - timestamp;
+        if (isSound ? elapsed.TotalMinutes > TableHelper.decaylimit : elapsed.TotalSeconds >= vfxLifetimeSeconds)
+        {
+            return position;
+        }
+
+        var color = isSound ? UiSharedService.TimePassedIconColor(elapsed, ImGuiColors.HealerGreen) : ImGuiColors.ParsedPink;
+        if (!isSound)
+        {
+            color.W *= (float)(1 - Math.Max(0, elapsed.TotalSeconds) / vfxLifetimeSeconds);
+        }
+
+        ImGui.SameLine(position);
+        _uiSharedService.IconText(icon, color);
+
+        var resource = isSound ? "audio" : "VFX";
+        var permission = isSound ? "sound" : "VFX";
+        UiSharedService.AttachToolTip(
+            $"Started playing modded {resource} {UiSharedService.ApproxElapsedTimeToString(elapsed)}." +
+            $"{UiSharedService.TooltipSeparator}CTRL + Click to disable {permission} sync with {Pair.UserData.AliasOrUID}.");
+
+        if (ImGui.IsItemClicked(ImGuiMouseButton.Left) && UiSharedService.CtrlPressed())
+        {
+            var permissions = _pair.UserPair!.OwnPermissions;
+            permissions.SetSticky(true);
+            if (isSound)
+            {
+                permissions.SetDisableSounds(true);
             }
             else
             {
-                currentRightSide -= iconspacing;
+                permissions.SetDisableVFX(true);
             }
 
-            currentRightSide -= _uiSharedService.GetIconSize(icon).X + spacingX;
-            ImGui.SameLine(currentRightSide);
-            _uiSharedService.IconText(icon, color);
-
-            UiSharedService.AttachToolTip(
-                $"Started playing modded audio {UiSharedService.ApproxElapsedTimeToString(timepassed)}." +
-                $"{UiSharedService.TooltipSeparator}CTRL + Click to disable sound sync with {Pair.UserData.AliasOrUID}."
-            );
-
-            if (ImGui.IsItemClicked(ImGuiMouseButton.Left) && UiSharedService.CtrlPressed())
-            {
-                var perm = _pair.UserPair!.OwnPermissions;
-
-                perm.SetSticky(true);
-                perm.SetDisableSounds(true);
-                _ = _apiController.UserSetPairPermissions(new(_pair.UserData, perm));
-            }
+            _ = _apiController.UserSetPairPermissions(new(_pair.UserData, permissions));
         }
 
-        if (ImGui.BeginPopup("User Flyout Menu"))
-        {
-            using (ImRaii.PushId($"buttons-{_pair.UserData.UID}"))
-            {
-                ImGui.TextUnformatted("Common Pair Functions");
-                DrawCommonClientMenu();
-                ImGui.Separator();
-                DrawPairedClientMenu();
-                if (_menuWidth <= 0)
-                {
-                    _menuWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
-                }
-            }
-
-            ImGui.EndPopup();
-        }
-
-        return currentRightSide - spacingX;
+        return position;
     }
 
     private void DrawSyncshellMenu(GroupFullInfoDto group, bool selfIsOwner, bool selfIsModerator, bool userIsPinned, bool userIsModerator)

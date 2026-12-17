@@ -92,6 +92,16 @@ public partial class ApiController
         }
     }
 
+    public async Task SendCharacterSelectNameToPair(Pair pair, string name)
+    {
+        var jsonData = System.Text.Json.JsonSerializer.Serialize(name);
+        var response = await UserSendJsonData(new(pair.UserData, JsonDataType.CharacterSelect, jsonData)).ConfigureAwait(false);
+        if (!response.WasSuccessful)
+        {
+            Logger.LogDebug("CharacterSelect+ name notification rejected: {response}", response.ResponseMessage);
+        }
+    }
+
     public async Task SendMoodlesRemoteApply(nint address, string data)
     {
         var pair = await _dalamudUtil.RunOnFrameworkThread(() => _pairManager.GetPairByPtr(address)).ConfigureAwait(false);

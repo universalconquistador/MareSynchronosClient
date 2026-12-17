@@ -1,5 +1,7 @@
 ﻿using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
+using MareSynchronos.MareConfiguration;
+using MareSynchronos.Utils;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System;
@@ -10,12 +12,12 @@ using FFXIVClientStructs.Havok.Animation.Animation;
 using FFXIVClientStructs.Havok.Common.Base.Container.Array;
 using Dalamud.Utility.Signatures;
 
-namespace PlayerSync.Interop;
+namespace PlayerSync.Interop.Mitigations;
 
-internal unsafe class SkeletonMappingFix : IHostedService, IDisposable
+public sealed unsafe class SkeletonMappingFix : IHostedService, IDisposable
 {
     private readonly ILogger _logger;
-    private readonly IGameInteropProvider _gameInteropProvider;
+    private readonly MareConfigService _configService;
 
     // How to find: Look for the only usage of `hkaDefaultAnimationControlMapperData::`vftable'`, this will be the last function called there.
     private delegate void SetupSkeletonMappingDelegate(hkaSkeletonMapper* skeletonMapper, hkaAnimationBinding* animationBinding, hkArray<short>* srcBoneToTrackIndices, hkArray<short>* dstBoneToTrackIndices, hkArray<short>* dstTrackToBoneIndices);
@@ -31,13 +33,29 @@ internal unsafe class SkeletonMappingFix : IHostedService, IDisposable
     private const string _globalHavokAllocatorSig = "48 8D 15 ?? ?? ?? ?? 45 8B CF 48 8D 4D 68";
     private readonly nint _globalHavokAllocator; // hkMemoryAllocator*
 
-    public SkeletonMappingFix(ILogger<SkeletonMappingFix> logger, IGameInteropProvider gameInteropProvider, ISigScanner sigScanner)
+    public SkeletonMappingFix(ILogger<SkeletonMappingFix> logger, IGameInteropProvider gameInteropProvider, ISigScanner sigScanner, MareConfigService configService)
     {
         _logger = logger;
-        _gameInteropProvider = gameInteropProvider;
+        _configService = configService;
 
-        _gameInteropProvider.InitializeFromAttributes(this);
-        _globalHavokAllocator = sigScanner.GetStaticAddressFromSig(_globalHavokAllocatorSig);
+        try
+        {
+            gameInteropProvider.InitializeFromAttributes(this);
+            _globalHavokAllocator = sigScanner.GetStaticAddressFromSig(_globalHavokAllocatorSig);
+            if (_setupSkeletonMappingHook != null && _hkArrayUtilReserve != null && _globalHavokAllocator != 0)
+            {
+                return;
+            }
+
+            _logger.LogWarning("SkeletonMappingFix is inactive. A required signature did not resolve.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SkeletonMappingFix could not initialize and is inactive.");
+        }
+
+        _setupSkeletonMappingHook?.Dispose();
+        _setupSkeletonMappingHook = null;
     }
 
     private void SetupSkeletonMappingDetour(hkaSkeletonMapper* skeletonMapper, hkaAnimationBinding* animationBinding, hkArray<short>* srcBoneToTrackIndices, hkArray<short>* dstBoneToTrackIndices, hkArray<short>* dstTrackToBoneIndices)
@@ -89,9 +107,13 @@ internal unsafe class SkeletonMappingFix : IHostedService, IDisposable
         return true;
     }
 
+    public bool? IsEnabled => _setupSkeletonMappingHook?.IsEnabled;
+
+    public bool TrySetEnabled(bool enabled) => _setupSkeletonMappingHook.TrySetEnabled(enabled, _logger);
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _setupSkeletonMappingHook?.Enable();
+        TrySetEnabled(_configService.Current.EnableSkeletonMappingFix);
         return Task.CompletedTask;
     }
 

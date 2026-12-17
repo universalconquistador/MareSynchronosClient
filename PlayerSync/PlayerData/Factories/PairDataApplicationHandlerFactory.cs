@@ -1,5 +1,6 @@
 ﻿using Dalamud.Plugin.Services;
 using MareSynchronos.FileCache;
+using MareSynchronos.Interop;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
@@ -20,6 +21,7 @@ public class PairDataApplicationHandlerFactory
     private readonly GameObjectHandlerFactory _gameObjectHandlerFactory;
     private readonly IHostApplicationLifetime _hostApplicationLifetime;
     private readonly IpcManager _ipcManager;
+    private readonly ExperimentalMusic _music;
     private readonly Lazy<PairDataApplicationManager> _pairDataApplicationManager;
     private readonly ILoggerFactory _loggerFactory;
     private readonly MareMediator _mareMediator;
@@ -32,7 +34,7 @@ public class PairDataApplicationHandlerFactory
     private readonly IDataManager _dataManager;
     private readonly ZoneSyncConfigService _zoneSyncConfigService;
 
-    public PairDataApplicationHandlerFactory(ILoggerFactory loggerFactory, GameObjectHandlerFactory gameObjectHandlerFactory, IpcManager ipcManager,
+    public PairDataApplicationHandlerFactory(ILoggerFactory loggerFactory, GameObjectHandlerFactory gameObjectHandlerFactory, IpcManager ipcManager, ExperimentalMusic music,
         FileDownloadManagerFactory fileDownloadManagerFactory, DalamudUtilService dalamudUtilService,
         PluginWarningNotificationService pluginWarningNotificationManager, IHostApplicationLifetime hostApplicationLifetime,
         FileCacheManager fileCacheManager, MareMediator mareMediator, PlayerPerformanceService playerPerformanceService,
@@ -42,6 +44,7 @@ public class PairDataApplicationHandlerFactory
         _loggerFactory = loggerFactory;
         _gameObjectHandlerFactory = gameObjectHandlerFactory;
         _ipcManager = ipcManager;
+        _music = music;
         _pairDataApplicationManager = pairDataApplicationManager;
         _fileDownloadManagerFactory = fileDownloadManagerFactory;
         _dalamudUtilService = dalamudUtilService;
@@ -60,7 +63,7 @@ public class PairDataApplicationHandlerFactory
 
     public PairDataApplicationHandler Create(Pair pair)
     {
-        return new PairDataApplicationHandler(_loggerFactory.CreateLogger<PairDataApplicationHandler>(), pair, _gameObjectHandlerFactory, _ipcManager, 
+        return new PairDataApplicationHandler(_loggerFactory.CreateLogger<PairDataApplicationHandler>(), pair, _gameObjectHandlerFactory, _ipcManager, _music,
             _fileDownloadManagerFactory.Create(), _pluginWarningNotificationManager, _dalamudUtilService, _hostApplicationLifetime,
             _fileCacheManager, _mareMediator, _playerPerformanceService, _compressedAlternateManager, 
             _mareConfigService, _performanceConfig, _performanceConfigurationManager, _zoneSyncConfigService, _dataManager, _pairDataApplicationManager.Value);

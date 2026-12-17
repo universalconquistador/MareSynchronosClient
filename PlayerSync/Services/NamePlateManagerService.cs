@@ -56,9 +56,8 @@ namespace PlayerSync.Services
                 || _configService.Current.ShowSoundSourceIndicator
                 || _configService.Current.ShowNameHighlights)) return;
 
-            var visiblePairs = _pairs.GetVisiblePairs();
             Dictionary<nint, Pair> visibleByAddress = new();
-            foreach (var pair in visiblePairs)
+            foreach (var pair in _pairs.EnumerateVisiblePairs())
             {
                 var address = pair.Address;
                 if (address == nint.Zero)

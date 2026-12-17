@@ -8,7 +8,7 @@ public sealed partial class IpcManager : DisposableMediatorSubscriberBase
     public IpcManager(ILogger<IpcManager> logger, MareMediator mediator,
         IpcCallerPenumbra penumbraIpc, IpcCallerGlamourer glamourerIpc, IpcCallerCustomize customizeIpc, IpcCallerHeels heelsIpc,
         IpcCallerHonorific honorificIpc, IpcCallerMoodles moodlesIpc, IpcCallerPetNames petnamesIpc, IpcCallerBrio brioIpc,
-        IpcCallerLoci lociIpc, IpcCallerLifestream lifestreamIpc, IpcCallerStagehand stagehandIpc) : base(logger, mediator)
+        IpcCallerCharacterSelect characterSelectIpc, IpcCallerLoci lociIpc, IpcCallerLifestream lifestreamIpc, IpcCallerStagehand stagehandIpc) : base(logger, mediator)
     {
         CustomizePlus = customizeIpc;
         Heels = heelsIpc;
@@ -18,6 +18,7 @@ public sealed partial class IpcManager : DisposableMediatorSubscriberBase
         Moodles = moodlesIpc;
         PetNames = petnamesIpc;
         Brio = brioIpc;
+        CharacterSelect = characterSelectIpc;
         Loci = lociIpc;
         Lifestream = lifestreamIpc;
         Stagehand = stagehandIpc;
@@ -49,6 +50,7 @@ public sealed partial class IpcManager : DisposableMediatorSubscriberBase
     public IpcCallerMoodles Moodles { get; }
     public IpcCallerPetNames PetNames { get; }
     public IpcCallerBrio Brio { get; }
+    public IpcCallerCharacterSelect CharacterSelect { get; }
     public IpcCallerLoci Loci { get; }
     public IpcCallerLifestream Lifestream { get; }
     public IpcCallerStagehand Stagehand { get; }

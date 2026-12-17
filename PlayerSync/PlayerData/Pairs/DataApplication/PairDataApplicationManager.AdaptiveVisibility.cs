@@ -1,5 +1,8 @@
 using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Extensions;
+using MareSynchronos.Interop.Ipc.Enums;
+using MareSynchronos.Services.Configuration;
+using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.VramTools;
 using Microsoft.Extensions.Logging;
 
@@ -12,7 +15,8 @@ public sealed partial class PairDataApplicationManager
     private VramSystemData? _adaptiveMemory;
     private VramSystemData? _deviceStats;
     private int _deviceStatsRefreshRequested;
-    private long _nextAdaptiveScan;
+    private volatile List<Pair>? _adaptivePruneCandidates;
+    private long _lastAdaptiveScan;
     private long _nextAdaptiveCheck;
     private bool _adaptiveVisibilityWasEnabled;
 
@@ -27,13 +31,16 @@ public sealed partial class PairDataApplicationManager
 
     public void RefreshAdaptiveVisibility()
     {
-        Interlocked.Exchange(ref _nextAdaptiveScan, 0);
+        Interlocked.Exchange(ref _lastAdaptiveScan, 0);
     }
+
+    public bool CanApplyAdaptiveFiltering(Pair pair) => IsAdaptiveVisibilityEnabled && pair.IpcFilter == PairFilterType.None && !BypassAdaptiveFiltering(pair);
 
     private void ResetAdaptiveVisibility()
     {
         lock (_applyDataLock)
         {
+            SetAdaptivePruneCandidates(null);
             _loadedPairs.Clear();
             _nearbyPairs.Clear();
             Volatile.Write(ref _adaptiveMemory, null);
@@ -44,13 +51,13 @@ public sealed partial class PairDataApplicationManager
         _playerPerformanceService.ClearAdaptiveFileSizes();
     }
 
-    private bool BypassAdaptiveFiltering(Pair pair) => _performanceConfigurationManager.BypassAdaptiveFiltering(pair.UserData, pair.IsDirectlyPaired);
+    private bool BypassAdaptiveFiltering(Pair pair) => _pairManager.IsDj(pair) || _performanceConfigurationManager.BypassAdaptiveFiltering(pair.UserData, pair.IsDirectlyPaired);
 
     private (int Priority, float Distance) GetAdaptivePriority(Pair pair)
     {
         var (priority, distance) = _nearbyPairs.GetValueOrDefault(pair, (2, float.PositiveInfinity));
 
-        return (pair.IsDirectlyPaired ? -2 : BypassAdaptiveFiltering(pair) ? -1 : priority, distance);
+        return (HasTopLoadingPriority(pair) ? -2 : _performanceConfigurationManager.HasOverride(PairOverrideList.PairVisibility, pair.UserData) ? -1 : priority, distance);
     }
 
     // we need to subtract exempt pairs so we have a proper cap to how many pairs we can load
@@ -167,7 +174,7 @@ public sealed partial class PairDataApplicationManager
 
     private async Task<bool> FilterAdaptiveAppearanceAsync(Pair pair, CharacterData? incoming, bool force, bool filter, CancellationToken cancellationToken)
     {
-        if (!IsAdaptiveVisibilityEnabled || BypassAdaptiveFiltering(pair))
+        if (!CanApplyAdaptiveFiltering(pair))
         {
             return false;
         }
@@ -206,7 +213,10 @@ public sealed partial class PairDataApplicationManager
                 var applied = !force && pair.HasAppliedUnfilteredAppearance ? cached : null;
                 var (total, additional) = await _playerPerformanceService.GetAdaptiveAppearanceBytesAsync(data, applied, cancellationToken).ConfigureAwait(false);
                 Interlocked.Exchange(ref pair.AdaptiveAppearanceBytes, total ?? -1);
-                CheckAdaptiveMemory(pair, additional);
+                if (CanApplyAdaptiveFiltering(pair))
+                {
+                    CheckAdaptiveMemory(pair, additional);
+                }
             }
             catch (PairDataApplicationException ex) when (ex.Reason == PairDataExceptionReason.AdaptiveVisibilityLimit)
             {
@@ -223,7 +233,7 @@ public sealed partial class PairDataApplicationManager
     {
         lock (_applyDataLock)
         {
-            if (IsAdaptiveVisibilityEnabled && _isConnected && !_isZoning && pair.IsOnline && pair.IsVisible && pair.HasAppliedUnfilteredAppearance && !BypassAdaptiveFiltering(pair))
+            if (_isConnected && !_isZoning && pair.IsOnline && pair.IsVisible && pair.HasAppliedUnfilteredAppearance && CanApplyAdaptiveFiltering(pair))
             {
                 _loadedPairs.TryAdd(pair, 0);
             }
@@ -245,6 +255,77 @@ public sealed partial class PairDataApplicationManager
         return stats;
     }
 
+    private void SetAdaptivePruneCandidates(List<Pair>? candidates)
+    {
+        lock (_applyDataLock)
+        {
+            if (_adaptivePruneCandidates == null && candidates != null)
+            {
+                Mediator.Subscribe<FrameworkUpdateMessage>(this, _ => PruneAdaptivePairOnFramework());
+            }
+            else if (_adaptivePruneCandidates != null && candidates == null)
+            {
+                Mediator.Unsubscribe<FrameworkUpdateMessage>(this);
+            }
+
+            _adaptivePruneCandidates = candidates;
+        }
+    }
+
+    private void PruneAdaptivePairOnFramework()
+    {
+        lock (_applyDataLock)
+        {
+            if (_adaptivePruneCandidates is not { } candidates)
+            {
+                return;
+            }
+            if (!_isConnected || _isZoning || !IsAdaptiveVisibilityEnabled || DeferringDataApplications || _dalamudUtilService.IsSyncPausedByDuty || _dalamudUtilService.IsSyncPausedByPvP
+                || AdaptiveMemory is not { } memory || !_playerPerformanceService.GetAdaptiveMemoryAllottedValues(memory).OverLimit)
+            {
+                SetAdaptivePruneCandidates(null);
+
+                return;
+            }
+            if (_runningApplyDataTasks.Count >= _maxConcurrentApplyData)
+            {
+                return;
+            }
+
+            // The scan orders pairs from highest to lowest priority
+            for (int i = candidates.Count - 1; i >= 0; i--)
+            {
+                var pair = candidates[i];
+                if (!pair.IsOnline || !pair.IsVisible || !pair.IsPaired || pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused() || !pair.HasAppliedUnfilteredAppearance || pair.ShouldFilterMods || BypassAdaptiveFiltering(pair))
+                {
+                    candidates.RemoveAt(i);
+
+                    continue;
+                }
+                if (!pair.CanApplyModdedData || _runningApplyDataTasks.Contains(pair) || _deferredPairDataApplications.ContainsKey(pair) || _applyQueuedDataQueue.ContainsKey(pair) || _pendingAppearanceReapplies.ContainsKey(pair))
+                {
+                    continue;
+                }
+
+                candidates.RemoveAt(i);
+                _runningApplyDataTasks.Add(pair);
+                var (priority, distance) = GetAdaptivePriority(pair);
+                Logger.LogDebug("[ADAPTIVE] Filtering {pair}. Priority: {priority} Distance: {distance:F1}.", pair.PairUIDName, priority, distance);
+                // The normal pipeline checks the latest budget again before applying the cached appearance
+                _ = Task.Run(() => ApplyPairDataAsync(pair, queuedData: null, force: false, filterAppearance: false, forceLoad: false));
+
+                if (candidates.Count == 0)
+                {
+                    SetAdaptivePruneCandidates(null);
+                }
+
+                return;
+            }
+
+            SetAdaptivePruneCandidates(null);
+        }
+    }
+
     private async Task UpdateAdaptiveVisibilityAsync(CancellationToken managerCancellationToken)
     {
         bool refreshDeviceStats = Interlocked.Exchange(ref _deviceStatsRefreshRequested, 0) != 0;
@@ -255,7 +336,7 @@ public sealed partial class PairDataApplicationManager
             {
                 _adaptiveVisibilityWasEnabled = false;
                 ResetAdaptiveVisibility();
-                foreach (var pair in _pairManager.GetOnlineUserPairs().Where(pair => pair.IsFilteredByAdaptiveVisibility))
+                foreach (var pair in _pairManager.EnumerateOnlinePairs().Where(pair => pair.IsFilteredByAdaptiveVisibility && pair.IpcFilter == PairFilterType.None))
                 {
                     QueueAppearanceReapply(pair);
                 }
@@ -271,12 +352,33 @@ public sealed partial class PairDataApplicationManager
 
         var config = _performanceConfig.Current;
         var cancellationToken = _dataApplicationPipelineTopLevelCts!.Token;
-        _adaptiveVisibilityWasEnabled = true;
         long now = Environment.TickCount64;
-        if (now >= _nextAdaptiveCheck)
+        int interval = Math.Clamp(config.PairVisibilityUpdateFrequencySeconds, 15, 120);
+        long lastScan = Volatile.Read(ref _lastAdaptiveScan);
+        bool scanDue = !_adaptiveVisibilityWasEnabled || lastScan == 0 || now - lastScan >= interval * 1000L;
+        bool canScan = scanDue && !DeferringDataApplications && !_dalamudUtilService.IsSyncPausedByDuty && !_dalamudUtilService.IsSyncPausedByPvP;
+        _adaptiveVisibilityWasEnabled = true;
+        bool refreshNearby = canScan || now >= _nextAdaptiveCheck;
+        var vramData = AdaptiveMemory;
+        if (refreshNearby || _adaptivePruneCandidates != null)
         {
-            _nextAdaptiveCheck = now + 1000; // check every 1000ms
-            var vramData = await GetDeviceStatsAsync(cancellationToken).ConfigureAwait(false);
+            vramData = await GetDeviceStatsAsync(cancellationToken).ConfigureAwait(false);
+            lock (_applyDataLock)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (vramData != null)
+                {
+                    Volatile.Write(ref _adaptiveMemory, vramData);
+                }
+                if (vramData == null || !_playerPerformanceService.GetAdaptiveMemoryAllottedValues(vramData).OverLimit)
+                {
+                    SetAdaptivePruneCandidates(null);
+                }
+            }
+        }
+        if (refreshNearby)
+        {
+            _nextAdaptiveCheck = now + 1000;
             var nearby = await _dalamudUtilService.RunOnFrameworkThread(_dalamudUtilService.GetVisiblePairLoadingInfoOnFramework).WaitAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -285,7 +387,8 @@ public sealed partial class PairDataApplicationManager
                 _nearbyPairs = [];
                 foreach (var player in nearby)
                 {
-                    if (_pairManager.TryGetPairByIdent(player.Ident, out var pair) && pair != null)
+                    // IPC filters do not participate in automatic loading, pairs remain filtered regardless
+                    if (_pairManager.TryGetPairByIdent(player.Ident, out var pair) && pair != null && pair.IpcFilter == PairFilterType.None)
                     {
                         _nearbyPairs[pair] = (player.Priority, player.Distance);
                     }
@@ -293,7 +396,7 @@ public sealed partial class PairDataApplicationManager
 
                 foreach (var pair in _loadedPairs.Keys.ToArray())
                 {
-                    if (!pair.IsOnline || !pair.IsVisible || BypassAdaptiveFiltering(pair))
+                    if (!pair.IsOnline || !pair.IsVisible || !CanApplyAdaptiveFiltering(pair))
                     {
                         _loadedPairs.Remove(pair);
                     }
@@ -306,25 +409,20 @@ public sealed partial class PairDataApplicationManager
                 {
                     _loadedPairs.TryAdd(pair, 0);
                 }
-
-                if (vramData != null)
-                {
-                    Volatile.Write(ref _adaptiveMemory, vramData);
-                }
             }
         }
 
-        if (!IsAdaptiveVisibilityEnabled || now < Volatile.Read(ref _nextAdaptiveScan) || DeferringDataApplications || _dalamudUtilService.IsSyncPausedByDuty || _dalamudUtilService.IsSyncPausedByPvP)
+        if (!canScan || !IsAdaptiveVisibilityEnabled)
         {
             return;
         }
 
-        int interval = Math.Clamp(config.PairVisibilityUpdateFrequencySeconds, 15, 120);
-        Interlocked.Exchange(ref _nextAdaptiveScan, now + interval * 1000L);
         lock (_applyDataLock)
         {
-            var memory = AdaptiveMemory;
-            (bool OverLimit, long? AvailableBytes) replacementBytesAvailable = memory == null ? (false, null) : _playerPerformanceService.GetAdaptiveMemoryAllottedValues(memory);
+            cancellationToken.ThrowIfCancellationRequested();
+            Interlocked.Exchange(ref _lastAdaptiveScan, now);
+            var lastKnownMemory = vramData ?? AdaptiveMemory;
+            (bool OverLimit, long? AvailableBytes) replacementBytesAvailable = lastKnownMemory == null ? (false, null) : _playerPerformanceService.GetAdaptiveMemoryAllottedValues(lastKnownMemory);
             var pairs = _nearbyPairs.Keys.Where(pair => pair.IsOnline && pair.IsVisible && pair.IsPaired && pair.HasCachedData && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused())
                 .OrderBy(GetAdaptivePriority).ToArray();
             var pairsToCheck = pairs.Where(pair => !BypassAdaptiveFiltering(pair) && !pair.ShouldFilterMods).ToArray();
@@ -336,7 +434,8 @@ public sealed partial class PairDataApplicationManager
 
             var loadedPairs = pairsToCheck.Where(_loadedPairs.ContainsKey).ToArray();
             int limit = GetAdaptivePairLimit();
-            var pairsToLoad = replacementBytesAvailable.OverLimit ? loadedPairs.Take(Math.Min(limit, Math.Max(0, loadedPairs.Length - 1))).ToHashSet() 
+            SetAdaptivePruneCandidates(vramData != null && replacementBytesAvailable.OverLimit && loadedPairs.Length > 0 ? [.. loadedPairs] : null);
+            var pairsToLoad = replacementBytesAvailable.OverLimit ? loadedPairs.ToHashSet()
                 : SelectAdaptivePairs(pairsToCheck, loadedPairs, limit, replacementBytesAvailable.AvailableBytes);
             foreach (var pair in loadedPairs)
             {

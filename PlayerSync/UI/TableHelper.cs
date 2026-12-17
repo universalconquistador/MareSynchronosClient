@@ -12,6 +12,8 @@ namespace MareSynchronos.UI
         /// <param name="text"></param>
         /// <param name="centerHorizontally"></param>
         /// <param name="leftPadding"></param>
+
+        public const float decaylimit = 10f;
         public static void CText(string text, bool centerHorizontally = true, float leftPadding = 10f)
         {
             float cellWidth = ImGui.GetColumnWidth();

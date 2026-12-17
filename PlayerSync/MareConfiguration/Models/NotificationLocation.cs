@@ -16,4 +16,5 @@ public enum NotificationType
     Invite,
     Token,
     StageSaved,
+    CharacterSelect,
 }

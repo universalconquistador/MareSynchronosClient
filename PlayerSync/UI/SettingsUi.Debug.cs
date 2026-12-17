@@ -19,12 +19,14 @@ public partial class SettingsUi
     [
         new(DebugTabs.Debug, "Debug", DrawDebug),
         new(DebugTabs.Data, "Data", DrawDebugData),
+        new(DebugTabs.Mitigations, "Mitigations", DrawMitigations),
     ];
 
     private enum DebugTabs
     {
         Debug,
-        Data
+        Data,
+        Mitigations
     }
 
     private void DrawDebugSettings()
@@ -83,12 +85,11 @@ public partial class SettingsUi
 
         ImGuiHelpers.ScaledDummy(5);
         bool disableSoundIndicators = _configService.Current.DebugDisableSoundIndicators;
-        if (ImGui.Checkbox("Disable sound indicators", ref disableSoundIndicators))
+        if (ImGui.Checkbox("Disable resource logging", ref disableSoundIndicators))
         {
             _configService.Current.DebugDisableSoundIndicators = disableSoundIndicators;
             _configService.Save();
         }
-        _uiShared.DrawHelpText("You must reconnect to the service for this to take effect for existing pairs.");
 
         ImGuiHelpers.ScaledDummy(5);
         bool throttleUploads = _configService.Current.DebugThrottleUploads;
@@ -185,6 +186,50 @@ public partial class SettingsUi
         //    _configService.Save();
         //}
         //_uiShared.DrawHelpText("Prevents the deferral of pair data once the idle time is reached.");
+    }
+
+    private void DrawMitigations()
+    {
+        _lastTab = "Debug";
+
+        _uiShared.BigText("Mitigations");
+        ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("These protections help prevent game crashes. Changes apply immediately. Leave them enabled unless you are troubleshooting.");
+
+        ImGuiHelpers.ScaledDummy(5);
+        if (DrawMitigationCheckbox("Skeleton mapping fix", _mitigationsManager.SkeletonMappingFix.IsEnabled, out var mapping)
+            && _mitigationsManager.SkeletonMappingFix.TrySetEnabled(mapping))
+        {
+            _configService.Current.EnableSkeletonMappingFix = mapping;
+            _configService.Save();
+        }
+        _uiShared.DrawHelpText("Resizes the animation mapping table when a track references a bone beyond the skeleton's bone count. Skips bindings with negative bone indices.");
+
+        ImGuiHelpers.ScaledDummy(5);
+        if (DrawMitigationCheckbox("Animation bind guard", _mitigationsManager.AnimationBindGuard.IsEnabled, out var animation)
+            && _mitigationsManager.AnimationBindGuard.TrySetEnabled(animation))
+        {
+            _configService.Current.EnableAnimationBindGuard = animation;
+            _configService.Save();
+        }
+        _uiShared.DrawHelpText("Skips an animation update if the skeleton mapper is temporarily missing during a redraw.");
+
+        ImGuiHelpers.ScaledDummy(5);
+        if (DrawMitigationCheckbox("Shader buffer guard", _mitigationsManager.ShaderBufferGuard.IsEnabled, out var shader)
+            && _mitigationsManager.ShaderBufferGuard.TrySetEnabled(shader))
+        {
+            _configService.Current.EnableShaderBufferGuard = shader;
+            _configService.Save();
+        }
+        _uiShared.DrawHelpText("Skips a draw when the pixel shader is missing a required constant buffer. Part of a character's appearance may be hidden until the buffer is available.");
+    }
+
+    private static bool DrawMitigationCheckbox(string label, bool? current, out bool enabled)
+    {
+        enabled = current == true;
+        using var disabled = ImRaii.Disabled(!current.HasValue);
+
+        return ImGui.Checkbox(current.HasValue ? label : label + " (unavailable)", ref enabled);
     }
 
     private void DrawDebugData()

@@ -22,8 +22,9 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
     private string _desiredSyncshellToJoin = string.Empty;
     private string? _prefillSyncshellToJoin = null;
     private GroupJoinInfoDto? _groupJoinInfo = null;
-    private GroupJoinInfoDto? _groupJoinInviteInfo = null;
-    private string _groupJoinInvitePassword = string.Empty;
+    private PreloadJoinSyncshellDtoMessage? _groupJoinInvite;
+    private GroupJoinResult? _initialJoinResult;
+    private Task<GroupJoinResult>? _groupJoinFinalizeTask;
     private DefaultPermissionsDto _ownPermissions = null!;
     private string _previousPassword = string.Empty;
     private string _syncshellPassword = string.Empty;
@@ -33,7 +34,6 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
     private bool _guestmode = false;
     private int _globalControlCountdown = 0;
     private bool _timerRunning = false;
-    private bool _fixMe = false;
     private readonly UiTheme _theme;
 
     public JoinSyncshellUI(ILogger<JoinSyncshellUI> logger, MareMediator mediator,
@@ -58,8 +58,8 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
         });
         Mediator.Subscribe<PreloadJoinSyncshellDtoMessage>(this, message =>
         {
-            _groupJoinInviteInfo = message.Dto;
-            _groupJoinInvitePassword = message.Password;
+            _groupJoinInvite = message;
+            IsOpen = true;
         });
         Flags = ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoResize;
     }
@@ -87,25 +87,49 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
         _syncshellPassword = string.Empty;
         _previousPassword = string.Empty;
         _groupJoinInfo = null;
+        _initialJoinResult = null;
         _ownPermissions = _apiController.DefaultPermissions.DeepClone()!;
-
-        if (_groupJoinInviteInfo != null)
-        {
-            _groupJoinInfo = _groupJoinInviteInfo;
-            _previousPassword = _groupJoinInvitePassword;
-        }
     }
 
     public override void OnClose()
     {
-        _groupJoinInviteInfo = null;
-        _groupJoinInvitePassword = string.Empty;
+        _groupJoinFinalizeTask = null;
         base.OnClose();
+    }
+
+    private async Task<GroupJoinResult> FinalizeJoinAsync(GroupJoinDto dto)
+    {
+        try
+        {
+            return await _apiController.GroupJoinFinalizeV2(dto).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to finalize Syncshell join");
+            return GroupJoinResult.Unknown;
+        }
     }
 
     protected override void DrawInternal()
     {
         using var theme = _theme.PushWindowStyle();
+
+        if (Interlocked.Exchange(ref _groupJoinInvite, null) is { } invite)
+        {
+            _initialJoinResult = invite.Result;
+            _groupJoinInfo = invite.Dto;
+            _previousPassword = invite.Password;
+            _groupJoinFinalizeTask = null;
+        }
+
+        GroupJoinResult? joinResult = _groupJoinFinalizeTask is { IsCompletedSuccessfully: true } joinTask
+            ? joinTask.Result
+            : null;
+        if (joinResult == GroupJoinResult.Success)
+        {
+            IsOpen = false;
+            return;
+        }
 
         using (_uiSharedService.UidFont.Push())
             //ImGui.TextUnformatted(_groupJoinInfo == null || !_groupJoinInfo.Success ? "Join Syncshell" : "Finalize join Syncshell " + _groupJoinInfo.GroupAliasOrGID);
@@ -170,29 +194,31 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
                 {
                     try
                     {
-                        _groupJoinInfo = _apiController.GroupJoin(new GroupPasswordDto(new API.Data.GroupData(syncshellToJoin), _syncshellPassword)).Result;
+                        (_initialJoinResult, _groupJoinInfo) = _apiController.GroupJoinV2(
+                            new GroupPasswordDto(new API.Data.GroupData(syncshellToJoin), _syncshellPassword)).GetAwaiter().GetResult();
                         _previousPassword = _syncshellPassword;
                         _syncshellPassword = string.Empty;
                     }
                     catch (Exception ex)
                     {
-                        // temp until we push server fix
-                        _logger.LogError(ex.ToString());
-                        _fixMe = true;
+                        _logger.LogError(ex, "Failed to check Syncshell join");
+                        _initialJoinResult = GroupJoinResult.Unknown;
                     }
                 }
             }
-            if ((_groupJoinInfo != null && !_groupJoinInfo.Success) || _fixMe)
+            if (_initialJoinResult is { } failure && failure != GroupJoinResult.Success)
             {
-                UiSharedService.ColorTextWrapped("Failed to join the Syncshell. This is due to one of following reasons:" + Environment.NewLine +
-                    "- The Syncshell does not exist or the password is incorrect" + Environment.NewLine +
-                    "- You are already in that Syncshell or are banned from that Syncshell" + Environment.NewLine +
-                    "- The Syncshell is at capacity or has invites disabled" + Environment.NewLine, ImGuiColors.DalamudYellow);
+                var message = failure == GroupJoinResult.Unknown
+                    ? "Failed to join the Syncshell. This is due to one of following reasons:" + Environment.NewLine +
+                        "- The Syncshell does not exist or the password is incorrect" + Environment.NewLine +
+                        "- You are already in that Syncshell or are banned from that Syncshell" + Environment.NewLine +
+                        "- The Syncshell is at capacity or has invites disabled" + Environment.NewLine
+                    : GetJoinFailureMessage(failure);
+                UiSharedService.ColorTextWrapped(message, ImGuiColors.DalamudYellow);
             }
         }
         else
         {
-            _fixMe = false;
             //ImGui.TextUnformatted("You are about to join the Syncshell " + _groupJoinInfo.GroupAliasOrGID + " by " + _groupJoinInfo.OwnerAliasOrUID);
             _uiSharedService.HeaderText("Joining Syncshell: " + _groupJoinInfo.GroupAliasOrGID);
             ImGuiHelpers.ScaledDummy(2f);
@@ -301,7 +327,7 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
                 UiSharedService.ColorTextWrapped("Your default syncshell permissions are in line with the suggested Syncshell permissions.", ImGuiColors.HealerGreen);
             }
             ImGuiHelpers.ScaledDummy(2f);
-            using (ImRaii.Disabled(_globalControlCountdown > 0))
+            using (ImRaii.Disabled(_globalControlCountdown > 0 || (_groupJoinFinalizeTask != null && joinResult == null)))
             {
                 if (_uiSharedService.IconTextButton(Dalamud.Interface.FontAwesomeIcon.Plus, "Finalize and join " + _groupJoinInfo.GroupAliasOrGID))
                 {
@@ -309,15 +335,31 @@ internal class JoinSyncshellUI : WindowMediatorSubscriberBase
                     joinPermissions.SetDisableSounds(_ownPermissions.DisableGroupSounds);
                     joinPermissions.SetDisableAnimations(_ownPermissions.DisableGroupAnimations);
                     joinPermissions.SetDisableVFX(_ownPermissions.DisableGroupVFX);
-                    _ = _apiController.GroupJoinFinalize(new GroupJoinDto(_groupJoinInfo.Group, _previousPassword, joinPermissions));
-                    IsOpen = false;
+                    _groupJoinFinalizeTask = FinalizeJoinAsync(new GroupJoinDto(_groupJoinInfo.Group, _previousPassword, joinPermissions));
+                    joinResult = null;
                 }
                 if (_globalControlCountdown > 0)
                 {
                     UiSharedService.AttachToolTip($"Please read the rules before joining. ({_globalControlCountdown})");
                 }
             }
+            if (joinResult is { } failure)
+            {
+                UiSharedService.ColorTextWrapped(GetJoinFailureMessage(failure), ImGuiColors.DalamudYellow);
+            }
             ImGuiHelpers.ScaledDummy(5f);
         }
     }
+
+    private static string GetJoinFailureMessage(GroupJoinResult result) => result switch
+    {
+        GroupJoinResult.Banned => "You are banned from joining this Syncshell.",
+        GroupJoinResult.Full => "This Syncshell is full.",
+        GroupJoinResult.Locked => "This Syncshell has invites disabled.",
+        GroupJoinResult.MaximumJoined => "You have reached this service's Syncshell limit.",
+        GroupJoinResult.WrongPassword => "The Syncshell password or invite is invalid.",
+        GroupJoinResult.Invalid => "This Syncshell is unavailable to join.",
+        GroupJoinResult.AlreadyJoined => "You are already a member of this Syncshell.",
+        _ => "Could not join this Syncshell."
+    };
 }

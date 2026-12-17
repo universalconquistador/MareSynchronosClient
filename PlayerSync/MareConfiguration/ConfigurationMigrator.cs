@@ -1,13 +1,16 @@
 using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Text.Json;
 
 namespace MareSynchronos.MareConfiguration;
 
 public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, TransientConfigService transientConfigService,
     ServerConfigService serverConfigService, NotesConfigService notesConfigService, ServerTagConfigService serverTagConfigService,
-    ZoneSyncConfigService zoneSyncConfigService, MareConfigService mareConfigService, CharaDataConfigService charaDataConfigService) : IHostedService
+    ZoneSyncConfigService zoneSyncConfigService, MareConfigService mareConfigService, CharaDataConfigService charaDataConfigService,
+    PlayerPerformanceConfigService performanceConfigService, ServerConfigurationManager serverConfigurationManager) : IHostedService
 {
     private readonly ILogger<ConfigurationMigrator> _logger = logger;
 
@@ -146,14 +149,18 @@ public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, Transi
         {
             var oldKey = "wss://playersync.io";
             var newKey = "wss://sync.playersync.io";
-            if (notesConfigService.Current.ServerNotes.TryGetValue(oldKey, out var notes))
+            if (notesConfigService.Current.ServerNotes.TryRemove(oldKey, out var notes))
             {
                 notesConfigService.Current.ServerNotes[newKey] = notes;
-                notesConfigService.Current.ServerNotes.Remove(oldKey);
             }
             notesConfigService.Current.Version = 1;
             notesConfigService.Save();
+        }
 
+        if (performanceConfigService.Current.Version == 1)
+        {
+            // we move this all into notes.json by service uri
+            MigratePerformanceOverrides();
         }
 
         // server tags migration
@@ -170,11 +177,10 @@ public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, Transi
             serverTagConfigService.Save();
         }
 
-        // zone sync migration
-        if (zoneSyncConfigService.Current.Version == 1)
+        var zoneSync = zoneSyncConfigService.Current;
+        if (zoneSync.Version == 1)
         {
-            _logger.LogInformation("Migrating Server Config V1 => V2");
-            var zoneSync = zoneSyncConfigService.Current;
+            _logger.LogInformation("Migrating ZoneSync Config V1 => V2");
 
             switch (zoneSync.ZoneSyncFilter)
             {
@@ -208,8 +214,96 @@ public class ConfigurationMigrator(ILogger<ConfigurationMigrator> logger, Transi
                     break;
             }
 
-            zoneSyncConfigService.Current.Version = 2;
+            zoneSync.Version = 2;
+        }
+
+        if (zoneSync.Version == 2)
+        {
+            _logger.LogInformation("Migrating ZoneSync Config V2 => V3");
+            var entries = zoneSync.ZoneSyncEnabledPerCharacter;
+            foreach (var characters in serverConfigService.Current.ServerStorage.SelectMany(s => s.Authentications).GroupBy(a => a.CharacterName, StringComparer.Ordinal))
+            {
+                if (string.IsNullOrEmpty(characters.Key) || characters.Key.StartsWith("cid:", StringComparison.Ordinal) || !entries.TryGetValue(characters.Key, out var enabled))
+                {
+                    continue;
+                }
+
+                // A name used on multiple worlds previously shared one setting, oops
+                foreach (var cid in characters.Select(a => a.LastSeenCID.GetValueOrDefault()).Where(cid => cid != 0).Distinct())
+                {
+                    entries.TryAdd($"cid:{cid}", enabled);
+                }
+
+                if (characters.All(a => a.LastSeenCID is > 0))
+                {
+                    entries.TryRemove(characters.Key, out _);
+                }
+            }
+
+            zoneSync.Version = 3;
             zoneSyncConfigService.Save();
+        }
+    }
+
+    // call this manually since we need runtime data
+    public void MigrateZoneSyncCharacter(string name, uint homeWorldId, string key)
+    {
+        var entries = zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter;
+        if (!entries.TryGetValue(name, out var enabled))
+        {
+            return;
+        }
+
+        bool changed = entries.TryAdd(key, enabled);
+
+        // Keep the name until characters on the other worlds have a known ContentId
+        if (!serverConfigService.Current.ServerStorage.SelectMany(s => s.Authentications).Any(a => a.CharacterName == name && a.WorldId != homeWorldId && a.LastSeenCID is null or 0))
+        {
+            changed |= entries.TryRemove(name, out _);
+        }
+
+        if (changed)
+        {
+            zoneSyncConfigService.Save();
+        }
+    }
+
+    private void MigratePerformanceOverrides()
+    {
+        var path = performanceConfigService.ConfigurationPath;
+        ServerNotesStorage? previous = null;
+        try
+        {
+            if (File.Exists(path))
+            {
+                previous = JsonSerializer.Deserialize<ServerNotesStorage>(File.ReadAllText(path));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _logger.LogWarning(ex, "Could not read performance overrides from {path}", path);
+
+            return;
+        }
+
+        if (previous != null && (previous.UIDsToOverrideVisibility?.Count > 0 || previous.UIDsToOverride?.Count > 0 || previous.UIDsToIgnore?.Count > 0 || previous.UIDsToIgnoreForHeightPausing?.Count > 0))
+        {
+            // Global overrides have no service identifiers, we default to whatever you connect to first #yolo
+            var notes = serverConfigurationManager.CurrentNotesStorage();
+            Merge(notes.UIDsToOverrideVisibility, previous.UIDsToOverrideVisibility);
+            Merge(notes.UIDsToOverride, previous.UIDsToOverride);
+            Merge(notes.UIDsToIgnore, previous.UIDsToIgnore);
+            Merge(notes.UIDsToIgnoreForHeightPausing, previous.UIDsToIgnoreForHeightPausing);
+            notesConfigService.Save();
+        }
+
+        performanceConfigService.Current.Version = 2;
+        performanceConfigService.Save();
+
+        static void Merge(List<string> current, List<string>? previous)
+        {
+            var entries = (previous ?? []).Where(uid => !string.IsNullOrWhiteSpace(uid)).Select(uid => uid.Trim());
+            current.AddRange(entries.Except(current, StringComparer.OrdinalIgnoreCase));
         }
     }
 

@@ -32,7 +32,7 @@ public partial class SettingsUi
     }
 
     private string _uidToAddForIgnorePairRequest = string.Empty;
-    private int _selectedIgnoreEntry = -1;
+    private string? _selectedIgnoredUid;
 
     private string _uidToBlock = string.Empty;
     private string _pausedPairFilter = string.Empty;
@@ -77,53 +77,23 @@ public partial class SettingsUi
         }
         _uiShared.DrawHelpText("Let other PlayerSync users send you direct pair requests.");
 
-        ImGuiHelpers.ScaledDummy(5f);
-        ImGui.TextUnformatted("Ignored UIDs");
-        UiSharedService.TextWrapped("You will not be notified of pair requests for ignored UIDs.");
-        ImGuiHelpers.ScaledDummy(5f);
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##ignoreuid", ref _uidToAddForIgnorePairRequest, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForIgnorePairRequest.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
+        var (uid, add) = _uiShared.DrawListEditorControls("Ignored UIDs", "You will not be notified of pair requests for ignored UIDs. UIDs are case sensitive.", "UID", 20, 
+            ref _uidToAddForIgnorePairRequest, ref _selectedIgnoredUid);
+        if (uid != null)
         {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID to ignore list"))
+            if (add)
             {
-                if (!_serverConfigurationManager.IsUidBlacklistedForPairRequest(uidToAdd))
-                {
-                    _serverConfigurationManager.AddPairingRequestBlacklistUid(uidToAdd);
-                }
-                _uidToAddForIgnorePairRequest = string.Empty;
+                _serverConfigurationManager.AddPairingRequestBlacklistUid(uid);
             }
-        }
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var ignoreUidList = _serverConfigurationManager.GetAllBlacklistUidForPairRequest();
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var ignoreList = ImRaii.ListBox("Pair Request Ignore List"))
-        {
-            if (ignoreList)
+            else
             {
-                for (int i = 0; i < ignoreUidList.Count; i++)
-                {
-                    bool shouldBeSelected = _selectedIgnoreEntry == i;
-                    if (ImGui.Selectable(ignoreUidList[i] + "##" + i, shouldBeSelected))
-                    {
-                        _selectedIgnoreEntry = i;
-                    }
-                    UiSharedService.CopyUidOnClick(ignoreUidList[i]);
-                }
-            }
-        }
-        using (ImRaii.Disabled(_selectedIgnoreEntry == -1))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
-            {
-                _serverConfigurationManager.RemovePairingRequestBlacklistUid(ignoreUidList[_selectedIgnoreEntry]);
-                _selectedIgnoreEntry = -1;
+                _serverConfigurationManager.RemovePairingRequestBlacklistUid(uid);
             }
         }
 
-        ImGuiHelpers.ScaledDummy(5f);
+        var ignoredUids = _serverConfigurationManager.GetAllBlacklistUidForPairRequest();
+        UiSharedService.DrawListEntries(ignoredUids.Select(value => (value, (string?)null)), ref _selectedIgnoredUid, copyOnClick: true);
+
         _uiShared.HeaderText("Other Plugins");
         var allowInvites = preferences.IsEnableLifestreamInvites;
         if (ImGui.Checkbox("Allow Lifestream Invites", ref allowInvites))

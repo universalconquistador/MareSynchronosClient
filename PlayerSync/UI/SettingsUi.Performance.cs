@@ -1,10 +1,12 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.Config;
 using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.UI.ModernUi;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.VramTools;
 using System.Numerics;
@@ -23,13 +25,22 @@ public partial class SettingsUi
     private (long Total, int Percent, string? Info) _sharedMemoryInfo;
     private (long Total, int Percent, string? Info) _systemMemoryInfo;
 
+    private volatile bool _displayLimitsDirty = true;
+    private readonly (SystemConfigOption Option, string Label, (uint Value, string Text)[] Choices, int Selected)[] _displayLimits =
+    [
+        (SystemConfigOption.DisplayObjectLimitType2, "Character and Object Quantity", [(0, "Automatic"), (1, "Maximum"), (2, "High"), (3, "Normal"), (4, "Low"), (5, "Minimum")], -1),
+        (SystemConfigOption.DynamicAroundRangeMode, "Character Display Range", [(2, "Maximum"), (1, "Extended"), (0, "Normal")], -1),
+        (SystemConfigOption.DisplayHouseIndoorPcLimitType, "Characters Displayed in Housing Areas", [(2, "Maximum"), (1, "Normal"), (0, "Minimum")], -1),
+    ];
+
     private IReadOnlyList<UiNav.Tab<PerformanceTabs>>? _performanceTabs;
     private IReadOnlyList<UiNav.Tab<PerformanceTabs>> PerformanceTabsList => _performanceTabs ??=
         [
             new(PerformanceTabs.AdaptiveVisibility, "Adaptive Pair Visibility", DrawAdaptivePairVisibility),
-            new(PerformanceTabs.Texture, "Auto Texture Compression", DrawPerformanceTextureCompression),
-            new(PerformanceTabs.Threshold, "Auto Threshold Pausing", DrawPerformanceThresholdPausing),
-            new(PerformanceTabs.PairLoading, "Pair Loading", DrawPairLoading),
+            new(PerformanceTabs.Texture, "Texture Compression", DrawPerformanceTextureCompression),
+            new(PerformanceTabs.Threshold, "Threshold Pausing", DrawPerformanceThresholdPausing),
+            new(PerformanceTabs.Height, "Height Pausing", DrawAutoHeightPausing),
+            new(PerformanceTabs.GameSettings, "Game Settings", DrawGameSettings),
         ];
 
     private enum PerformanceTabs
@@ -37,7 +48,8 @@ public partial class SettingsUi
         AdaptiveVisibility,
         Texture,
         Threshold,
-        PairLoading
+        Height,
+        GameSettings
     }
 
     private void DrawPerformanceSettings()
@@ -51,6 +63,14 @@ public partial class SettingsUi
         _selectedTabPerformance.TabAction.Invoke();
     }
 
+    private void OnSystemConfigChanged(object? sender, ConfigChangeEvent change)
+    {
+        if (change.Option is SystemConfigOption.DisplayObjectLimitType2 or SystemConfigOption.DynamicAroundRangeMode or SystemConfigOption.DisplayHouseIndoorPcLimitType)
+        {
+            _displayLimitsDirty = true;
+        }
+    }
+
     private void DrawAdaptivePairVisibility()
     {
         var config = _playerPerformanceConfigService.Current;
@@ -62,7 +82,7 @@ public partial class SettingsUi
         //ImGuiHelpers.ScaledDummy(5f);
         ImGuiHelpers.ScaledDummy(2);
         _uiShared.HeaderText("Appearance Filtering");
-        UiSharedService.TextWrapped("Automatically filter pair mod data to save system resources. Direct pairs take priority, then Friend list, then party and alliance members, then nearby players. " +
+        UiSharedService.TextWrapped("Automatically filter pair mods to save system resources. Direct pairs and active DJs load first, followed by friends, party and alliance members, then nearby players. " +
             "Filtered pairs will appear \"greyed out\" in the UI lists, but they will keep syncing other addons.");
 
         bool enabled = config.EnableAdaptivePairVisibility;
@@ -70,6 +90,10 @@ public partial class SettingsUi
         if (changed)
         {
             config.EnableAdaptivePairVisibility = enabled;
+            if (enabled)
+            {
+                _dataManager.RefreshAdaptiveVisibility();
+            }
         }
 
         using (ImRaii.PushIndent(2))
@@ -96,7 +120,7 @@ public partial class SettingsUi
         using (ImRaii.Disabled(!enabled))
         {
             _uiShared.HeaderText("Pair Limits");
-            UiSharedService.TextWrapped("Direct pairs and visibility overrides count toward the limit. Visibility overrides can exceed it. " +
+            UiSharedService.TextWrapped("Direct pairs, active DJs and visibility overrides count toward the limit. Active DJs and visibility overrides are exempt from APV and can exceed the limit. " +
                 "Direct pairs can exceed it when direct pair filtering is off. Set the limit to 0 for unlimited pairs.");
             int frequency = config.PairVisibilityUpdateFrequencySeconds;
             ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
@@ -114,7 +138,7 @@ public partial class SettingsUi
                     }
                 }
             }
-            _uiShared.DrawHelpText("This controls how often APV will filter or reapply the modded appearance of others.");
+            _uiShared.DrawHelpText("This is the refresh interval in which APV will make decissions to filter or unfilter pairs. This keeps players from flipping between modded and vanilla every frame, etc.");
 
             int maxLoaded = Math.Clamp(config.MaxLoadedPairs, 0, 100);
             ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
@@ -158,10 +182,10 @@ public partial class SettingsUi
         if (changed)
         {
             _playerPerformanceConfigService.Save();
-            _dataManager.RefreshAdaptiveVisibility();
         }
 
-        DrawVisibilityOverrides();
+        DrawUidOverrides(PairOverrideList.PairVisibility, "Override Visibility", "Adaptive Pair Visibility never filters pairs on this list.", 
+            ref _uidToAddForVisibilityOverride, ref _selectedVisibilityOverride);
     }
 
     private void DrawAdaptiveUsage(VramSystemData? systemData)
@@ -187,7 +211,7 @@ public partial class SettingsUi
 
             int pairsWithData = 0;
             int apvFilteredPairs = 0;
-            foreach (var pair in _pairManager.GetVisiblePairs())
+            foreach (var pair in _pairManager.EnumerateVisiblePairs())
             {
                 if (!pair.HasCachedData)
                 {
@@ -229,63 +253,6 @@ public partial class SettingsUi
         return changed;
     }
 
-    private void DrawVisibilityOverrides()
-    {
-        ImGuiHelpers.ScaledDummy(5f);
-        _uiShared.BigText("Override Visibility");
-        ImGuiHelpers.ScaledDummy(2);
-        UiSharedService.TextWrapped("Pairs in this list will never be subject to APV filtering.");
-
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##visibilityoverrideuids", ref _uidToAddForVisibilityOverride, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForVisibilityOverride.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
-            {
-                if (_performanceConfigurationManager.AddVisibilityOverride(uidToAdd))
-                {
-                    Mediator.Publish(new AdaptiveVisibilityChangedMessage());
-                }
-                _uidToAddForVisibilityOverride = string.Empty;
-            }
-        }
-
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var overrides = _playerPerformanceConfigService.Current.UIDsToOverrideVisibility;
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var list = ImRaii.ListBox("UID overrides"))
-        {
-            if (list)
-            {
-                for (int i = 0; i < overrides.Length; i++)
-                {
-                    var uid = overrides[i];
-                    if (ImGui.Selectable(uid + "##" + i, string.Equals(_selectedVisibilityOverride, uid, StringComparison.Ordinal)))
-                    {
-                        _selectedVisibilityOverride = uid;
-                    }
-                }
-            }
-        }
-
-        using (ImRaii.Disabled(_selectedVisibilityOverride == null))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID") && _selectedVisibilityOverride != null)
-            {
-                if (_performanceConfigurationManager.RemoveVisibilityOverride(_selectedVisibilityOverride))
-                {
-                    Mediator.Publish(new AdaptiveVisibilityChangedMessage());
-                }
-                _selectedVisibilityOverride = null;
-            }
-        }
-
-        ImGui.Dummy(new Vector2(10));
-    }
-
     private static readonly int[] AdaptiveVisibilityUpdateIntervals = [15, 30, 60, 120];
 
     private void DrawPerformanceTextureCompression()
@@ -325,55 +292,9 @@ public partial class SettingsUi
             _uiShared.DrawHelpText("Downloads and applies automatically-compressed versions of other players' uncompressed textures.\n\nThis choice saves the most bandwidth, storage, and VRAM, but it does not clear out any uncompressed textures that have been already downloaded.");
         }
 
-        _uiShared.BigText("Override UIDs");
-        ImGuiHelpers.ScaledDummy(2);
-
-        UiSharedService.TextWrapped("The entries in the list below will always use source quality.");
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##overrideuids", ref _uidToAddForOverride, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForOverride.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
-            {
-                if (!_playerPerformanceConfigService.Current.UIDsToOverride.Contains(uidToAdd, StringComparer.Ordinal))
-                {
-                    _playerPerformanceConfigService.Current.UIDsToOverride.Add(uidToAdd);
-                    _playerPerformanceConfigService.Save();
-                }
-                _uidToAddForOverride = string.Empty;
-            }
-        }
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var overrideList = _playerPerformanceConfigService.Current.UIDsToOverride;
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var lb = ImRaii.ListBox("UID overrides"))
-        {
-            if (lb)
-            {
-                for (int i = 0; i < overrideList.Count; i++)
-                {
-                    bool shouldBeSelected = string.Equals(_selectedOverrideEntry, overrideList[i], StringComparison.Ordinal);
-                    if (ImGui.Selectable(overrideList[i] + "##" + i, shouldBeSelected))
-                    {
-                        _selectedOverrideEntry = overrideList[i];
-                    }
-                }
-            }
-        }
-        using (ImRaii.Disabled(_selectedOverrideEntry == null || !overrideList.Contains(_selectedOverrideEntry, StringComparer.Ordinal)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
-            {
-                _playerPerformanceConfigService.Current.UIDsToOverride.Remove(_selectedOverrideEntry!);
-                _selectedOverrideEntry = null;
-                _playerPerformanceConfigService.Save();
-            }
-        }
-
-        ImGui.Dummy(new Vector2(10));
+        DrawUidOverrides(PairOverrideList.AutoTextureCompression, "Override UIDs",
+            "Pairs on this list always use source quality.",
+            ref _uidToAddForOverride, ref _selectedOverrideEntry);
     }
 
     private void DrawPerformanceThresholdPausing()
@@ -444,7 +365,7 @@ public partial class SettingsUi
             _playerPerformanceConfigService.Save();
             if (!autoPause)
             {
-                foreach (var pair in _pairManager.GetOnlineUserPairs().Where(pair => pair.IsFilteredByThreshold))
+                foreach (var pair in _pairManager.EnumerateOnlinePairs().Where(pair => pair.IsFilteredByThreshold))
                 {
                     Mediator.Publish(new ReapplyCachedPairDataMessage(pair, ForceApplyMods: false, DoAppearanceChecking: true));
                 }
@@ -516,76 +437,223 @@ public partial class SettingsUi
         }, PauseDuration.Indefinitely);
         _uiShared.DrawHelpText("Applies to fully paused pairs. Pairs paused indefinitely require a manual unpause.");
 
+        DrawUidOverrides(PairOverrideList.AutoThresholdPausing, "Override UIDs", "Pairs on this list are exempt from performance warnings and automatic threshold actions.", ref _uidToAddForIgnore, ref _selectedEntry);
+    }
+
+    private void DrawAutoHeightPausing()
+    {
+        var maxHeightManual = _playerPerformanceConfigService.Current.MaxHeightManual;
+        var maxHeightActual = _playerPerformanceConfigService.Current.MaxHeightAbsolute;
+        var maxHeightMultiplier = _playerPerformanceConfigService.Current.MaxHeightMultiplier;
+        var shouldPauseHeight = _playerPerformanceConfigService.Current.AutoPausePlayersExceedingHeightThresholds;
+        var shouldNotifyOnHeight = _playerPerformanceConfigService.Current.WarnOnAutoHeightExceedingThreshold;
+        var noAutoPausePairs = _playerPerformanceConfigService.Current.NoAutoPauseDirectPairs;
+        var notifyOnPausedHeightThreshold = _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold;
+
+        _uiShared.BigText("Auto Height Pausing");
+        ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("Configure auto pausing for players based on their scaled height.");
         ImGui.Dummy(new Vector2(10));
-        _uiShared.BigText("Whitelisted UIDs");
-        UiSharedService.TextWrapped("The entries below are exempt from performance warnings and automatic threshold actions.");
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##ignoreuid", ref _uidToAddForIgnore, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForIgnore.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
+
+        if (ImGui.Checkbox("Warn on loading player who exceed your height thresholds", ref shouldNotifyOnHeight))
         {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to whitelist"))
+            _playerPerformanceConfigService.Current.WarnOnAutoHeightExceedingThreshold = shouldNotifyOnHeight;
+            _playerPerformanceConfigService.Save();
+        }
+
+        if (ImGui.Checkbox("Auto pause players exceeding thresholds", ref shouldPauseHeight))
+        {
+            _playerPerformanceConfigService.Current.AutoPausePlayersExceedingHeightThresholds = shouldPauseHeight;
+            _playerPerformanceConfigService.Save();
+            if (shouldPauseHeight)
             {
-                if (!_playerPerformanceConfigService.Current.UIDsToIgnore.Contains(uidToAdd, StringComparer.Ordinal))
-                {
-                    _playerPerformanceConfigService.Current.UIDsToIgnore.Add(uidToAdd);
-                    _playerPerformanceConfigService.Save();
-                }
-                _uidToAddForIgnore = string.Empty;
+                Mediator.Publish(new FilteringSettingChangeMessage());
+            }
+            else
+            {
+                Mediator.Publish(new UnpauseByReasonMessage(PauseReason.ThresholdHeight));
             }
         }
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var playerList = _playerPerformanceConfigService.Current.UIDsToIgnore;
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var lb = ImRaii.ListBox("UID whitelist"))
+        UiSharedService.ColorTextWrapped("Toggle this feature off/on again after changing values to refresh pairs immediately.", ImGuiColors.DalamudRed);
+
+        if (ImGui.Checkbox("Don't auto pause direct pairs exceeding thresholds", ref noAutoPausePairs))
         {
-            if (lb)
+            _playerPerformanceConfigService.Current.NoAutoPauseDirectPairs = noAutoPausePairs;
+            _playerPerformanceConfigService.Save();
+            if (!noAutoPausePairs && shouldPauseHeight)
             {
-                for (int i = 0; i < playerList.Count; i++)
-                {
-                    bool shouldBeSelected = string.Equals(_selectedEntry, playerList[i], StringComparison.Ordinal);
-                    if (ImGui.Selectable(playerList[i] + "##" + i, shouldBeSelected))
-                    {
-                        _selectedEntry = playerList[i];
-                    }
-                }
+                Mediator.Publish(new FilteringSettingChangeMessage());
             }
         }
-        using (ImRaii.Disabled(_selectedEntry == null || !playerList.Contains(_selectedEntry, StringComparer.Ordinal)))
+
+        if (ImGui.Checkbox("Warn when automatically pausing a pair##height", ref notifyOnPausedHeightThreshold))
         {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
+            _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold = notifyOnPausedHeightThreshold;
+            _playerPerformanceConfigService.Save();
+        }
+        _uiShared.DrawHelpText("PlayerSync will print a warning in chat when a player is paused for exceeding a threshold.");
+
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        _uiShared.DrawCombo("Auto Pause Duration##autoPauseHeight", [
+                PauseDuration.ThirtyMinutes,
+                PauseDuration.FourHours,
+                PauseDuration.EightHours,
+                PauseDuration.Indefinitely
+            ],
+            (s) => s switch
             {
-                _playerPerformanceConfigService.Current.UIDsToIgnore.Remove(_selectedEntry!);
-                _selectedEntry = null;
+                PauseDuration.ThirtyMinutes => "Pause for 30 minutes",
+                PauseDuration.FourHours => "Pause for 4 hours",
+                PauseDuration.EightHours => "Pause for 8 hours",
+                PauseDuration.Indefinitely => "Indefinitely",
+                _ => throw new NotSupportedException()
+            }, (s) =>
+            {
+                _playerPerformanceConfigService.Current.PauseDurationAutoPauseExceedingHeightThresholds = s;
+                _playerPerformanceConfigService.Save();
+            }, PauseDuration.Indefinitely);
+        _uiShared.DrawHelpText("Pairs paused indefinitely require a manual unpause unless unpaused via a Syncshell resume.");
+
+        ImGui.Dummy(new Vector2(4));
+        UiSharedService.ColorTextWrapped("Values are scaled by race and M/F vanilla defaults.", ImGuiColors.DalamudYellow);
+        UiSharedService.ColorTextWrapped("Set slider to 100% to pause anyone not vanilla height.", ImGuiColors.DalamudYellow);
+
+        using (ImRaii.Disabled(maxHeightManual))
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted("Pause players above ");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(130f * ImGuiHelpers.GlobalScale);
+            if (ImGui.SliderFloat("##max", ref maxHeightMultiplier, 100.0f, 500.0f, "%.0f%%"))
+            {
+                _playerPerformanceConfigService.Current.MaxHeightMultiplier = maxHeightMultiplier;
+                _playerPerformanceConfigService.Save();
+            }
+            ImGui.SameLine();
+            ImGui.TextUnformatted("their normal max height.");
+        }
+
+        if (ImGui.Checkbox("Manually set max height threshold applied to all players", ref maxHeightManual))
+        {
+            _playerPerformanceConfigService.Current.MaxHeightManual = maxHeightManual;
+            _playerPerformanceConfigService.Save();
+        }
+        _uiShared.DrawHelpText("This will effectivley pause all players beyond a specified height.");
+
+        using (ImRaii.Disabled(!maxHeightManual))
+        {
+            using var ident = ImRaii.PushIndent(2);
+            bool changedImperial = false;
+            bool changedMetric = false;
+            int _maxHeightCm = _playerPerformanceConfigService.Current.MaxHeightAbsolute;
+            CmToFeetInches(_maxHeightCm, out var _maxHeightFeet, out var _maxHeightInches);
+
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted("Max height:");
+            ImGui.SameLine();
+
+            // Feet
+            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
+            changedImperial |= ImGui.InputInt("##maxFeet", ref _maxHeightFeet);
+            ImGui.SameLine();
+            ImGui.TextUnformatted("feet");
+
+            ImGui.SameLine();
+
+            // Inches
+            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
+            changedImperial |= ImGui.InputInt("##maxInches", ref _maxHeightInches);
+            ImGui.SameLine();
+            ImGui.TextUnformatted("inches or");
+
+            ImGui.SameLine();
+
+            // Centimeters
+            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
+            changedMetric |= ImGui.InputInt("##maxCm", ref _maxHeightCm);
+            ImGui.SameLine();
+            ImGui.TextUnformatted("cm");
+
+            if (changedImperial)
+            {
+                if (_maxHeightFeet < 0) _maxHeightFeet = 0;
+                if (_maxHeightInches < 0) _maxHeightInches = 0;
+
+                int totalInches = _maxHeightFeet * 12 + _maxHeightInches;
+                if (totalInches < 0) totalInches = 0;
+
+                _maxHeightFeet = totalInches / 12;
+                _maxHeightInches = totalInches % 12;
+                _maxHeightCm = FeetInchesToCm(_maxHeightFeet, _maxHeightInches);
+
+                _playerPerformanceConfigService.Current.MaxHeightAbsolute = _maxHeightCm;
+                _playerPerformanceConfigService.Save();
+            }
+            else if (changedMetric)
+            {
+                if (_maxHeightCm < 0) _maxHeightCm = 0;
+
+                _playerPerformanceConfigService.Current.MaxHeightAbsolute = _maxHeightCm;
                 _playerPerformanceConfigService.Save();
             }
         }
 
-        ImGui.Dummy(new Vector2(10));
+        //UiSharedService.ColorTextWrapped("Paused pairs must be manually unpaused.", ImGuiColors.DalamudYellow);
+        DrawUidOverrides(PairOverrideList.AutoHeightPausing, "Override UIDs",
+            "Pairs on this list are exempt from height warnings and automatic height pausing.",
+            ref _uidToAddForHeightIgnore, ref _selectedHeightEntry);
     }
 
-    private void DrawPairLoading()
+    private void DrawGameSettings()
     {
-        int maxConcurrent = _configService.Current.MaxConcurrentApplications;
-
-        _uiShared.BigText("Pair Loading");
+        _uiShared.BigText("Game Settings");
         ImGuiHelpers.ScaledDummy(2);
-        ImGui.TextUnformatted("Settings here affect how Pairs get loaded.");
-        ImGuiHelpers.ScaledDummy(5f);
-
-        ImGui.TextUnformatted("Max Concurrent Applications");
-        ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
-        if (ImGui.SliderInt("##maxConcurrent", ref maxConcurrent, 1, 20))
+        UiSharedService.TextWrapped("These settings are the exact settings from the game, listed here only for convenience as they control nothing within PlayerSync itself.");
+        ImGui.Dummy(new Vector2(10));
+        _uiShared.HeaderText("Display Limits");
+        UiSharedService.ColorTextWrapped("Settings set to \"Automatic\" will dynamically reduce visible players when your FPS drops.", ImGuiColors.DalamudYellow);
+        if (_displayLimitsDirty)
         {
-            if (maxConcurrent < 1 || maxConcurrent > 99)
+            _displayLimitsDirty = false;
+            foreach (ref var limit in _displayLimits.AsSpan())
             {
-                maxConcurrent = 10;
+                limit.Selected = _gameConfig.TryGet(limit.Option, out uint value) ? Array.FindIndex(limit.Choices, choice => choice.Value == value) : -1;
             }
-            _dataManager.MaxConcurrentApplyData = maxConcurrent;
         }
-        _uiShared.DrawHelpText("This affects how many pairs you download/apply mods to at the same time." + UiSharedService.TooltipSeparator +
-            "A lower number may help smooth loading and prevent lag/lockups for PCs with modest specs.");
+
+        using var table = ImRaii.Table("##displayLimits", 2);
+        if (!table)
+        {
+            return;
+        }
+
+        ImGui.TableSetupColumn("Setting", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch);
+        foreach (var limit in _displayLimits)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(limit.Label);
+            ImGui.TableNextColumn();
+            using var id = ImRaii.PushId((int)limit.Option);
+            using var disabled = ImRaii.Disabled(limit.Selected < 0);
+            ImGui.SetNextItemWidth(Math.Min(245f * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X));
+            using var combo = ImRaii.Combo("##value", limit.Selected < 0 ? "Unavailable" : limit.Choices[limit.Selected].Text);
+            if (!combo)
+            {
+                continue;
+            }
+
+            for (int i = 0; i < limit.Choices.Length; i++)
+            {
+                var choice = limit.Choices[i];
+                if (ImGui.Selectable(choice.Text, i == limit.Selected) && i != limit.Selected)
+                {
+                    _gameConfig.Set(limit.Option, choice.Value);
+                    _displayLimitsDirty = true;
+                }
+            }
+        }
     }
 }

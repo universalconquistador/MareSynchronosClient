@@ -7,49 +7,47 @@ namespace MareSynchronos.Interop.Ipc;
 
 public partial class IpcProvider
 {
-    private readonly List<Action> _unregisterOverrideListIpcs = [];
-
     private void RegisterOverrideListIpcs()
     {
         foreach (var list in Enum.GetValues<PairOverrideList>())
         {
-            var getUids = _pi.GetIpcProvider<Task<string[]?>>($"PlayerSync.GetUidsFromOverrideList{list}");
-            getUids.RegisterFunc(() => _dalamudUtil.RunOnFrameworkThread(() => GetOverrideUids(list)));
-            _unregisterOverrideListIpcs.Add(getUids.UnregisterFunc);
+            var getUids = _pi.GetIpcProvider<Task<List<(string uid, string? name)>?>>($"PlayerSync.GetUidsFromOverrideList{list}");
+            getUids.RegisterFunc(() => Task.Run(() => GetOverrideUids(list)));
+            _unregisterIpcs.Add(getUids.UnregisterFunc);
 
             var removeUid = _pi.GetIpcProvider<string, Task<bool>>($"PlayerSync.RemoveUidFromOverrideList{list}");
-            removeUid.RegisterFunc(uid => _dalamudUtil.RunOnFrameworkThread(() => ChangeOverride(list, ResolveOverrideUser(uid), add: false)));
-            _unregisterOverrideListIpcs.Add(removeUid.UnregisterFunc);
+            removeUid.RegisterFunc(uid => ChangeOverrideByUid(list, uid, add: false));
+            _unregisterIpcs.Add(removeUid.UnregisterFunc);
 
             var addUid = _pi.GetIpcProvider<string, Task<bool>>($"PlayerSync.AddUidToOverrideList{list}");
-            addUid.RegisterFunc(uid => _dalamudUtil.RunOnFrameworkThread(() => ChangeOverride(list, ResolveOverrideUser(uid), add: true)));
-            _unregisterOverrideListIpcs.Add(addUid.UnregisterFunc);
+            addUid.RegisterFunc(uid => ChangeOverrideByUid(list, uid, add: true));
+            _unregisterIpcs.Add(addUid.UnregisterFunc);
 
             var addByName = _pi.GetIpcProvider<string, string?, Task<bool>>($"PlayerSync.AddPlayerNameToOverrideList{list}");
-            addByName.RegisterFunc((name, world) => _dalamudUtil.RunOnFrameworkThread(() => AddNameToOverrideList(list, name, world)));
-            _unregisterOverrideListIpcs.Add(addByName.UnregisterFunc);
+            addByName.RegisterFunc((name, world) => RunForPlayerByName(name, world, uid => ChangeOverrideByUid(list, uid, add: true)));
+            _unregisterIpcs.Add(addByName.UnregisterFunc);
 
             var addByIndex = _pi.GetIpcProvider<int, Task<bool>>($"PlayerSync.AddPlayerByObjectTableIndexToOverrideList{list}");
-            addByIndex.RegisterFunc(index => Task.FromResult(AddIndexToOverrideList(list, index)));
-            _unregisterOverrideListIpcs.Add(addByIndex.UnregisterFunc);
+            addByIndex.RegisterFunc(index => ChangeOverrideByUid(list, GetPlayerUidByIndex(index), add: true));
+            _unregisterIpcs.Add(addByIndex.UnregisterFunc);
         }
     }
 
-    private string[]? GetOverrideUids(PairOverrideList list)
+    private List<(string uid, string? name)>? GetOverrideUids(PairOverrideList list)
     {
-        var uids = new List<string>();
+        var uids = new List<(string uid, string? name)>();
         foreach (var entry in _performanceConfigurationManager.GetOverrides(list))
         {
-            var user = ResolveOverrideUser(entry);
+            var user = ResolveOverrideUser(entry.UID);
             if (user == null)
             {
                 return null;
             }
 
-            uids.Add(user.UID);
+            uids.Add((user.UID, entry.Name));
         }
 
-        return uids.Distinct(StringComparer.Ordinal).ToArray();
+        return uids.DistinctBy(entry => entry.uid, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private UserData? ResolveOverrideUser(string? uidOrAlias)
@@ -61,29 +59,18 @@ public partial class IpcProvider
 
         var value = uidOrAlias.Trim();
 
-        return _pairManager.GetUserDataByAliasOrUid(value) ?? _apiController.BlockedPairs.Pairs?.FirstOrDefault(pair => string.Equals(pair.User.UID, value, StringComparison.Ordinal) || string.Equals(pair.User.Alias, value, StringComparison.Ordinal))?.User;
+        return _pairManager.GetPairByAliasOrUID(value)?.UserData
+            ?? _apiController.BlockedPairs.Pairs?.FirstOrDefault(pair => string.Equals(pair.User.UID, value, StringComparison.OrdinalIgnoreCase) || string.Equals(pair.User.Alias, value, StringComparison.OrdinalIgnoreCase))?.User;
     }
 
-    private bool AddNameToOverrideList(PairOverrideList list, string playerName, string? world)
+    private Task<bool> ChangeOverrideByUid(PairOverrideList list, string? uid, bool add)
     {
-        if (!_apiController.IsConnected || string.IsNullOrWhiteSpace(playerName))
+        if (!_apiController.IsConnected || string.IsNullOrWhiteSpace(uid))
         {
-            return false;
+            return Task.FromResult(false);
         }
 
-        var player = _dalamudUtil.FindUniquePlayerByNameOnFramework(playerName.Trim(), world?.Trim());
-
-        return ChangeOverride(list, GetPlayerUserData(player), add: true);
-    }
-
-    private bool AddIndexToOverrideList(PairOverrideList list, int index)
-    {
-        if (!_dalamudUtil.IsOnFrameworkThread || !_apiController.IsConnected || _dalamudUtil.IsZoning)
-        {
-            return false;
-        }
-
-        return ChangeOverride(list, GetPlayerUserData(_dalamudUtil.GetCharacterFromObjectTableByIndex(index)), add: true);
+        return Task.Run(() => ChangeOverride(list, ResolveOverrideUser(uid), add));
     }
 
     private bool ChangeOverride(PairOverrideList list, UserData? user, bool add)
@@ -97,7 +84,7 @@ public partial class IpcProvider
         {
             Mediator.Publish(new AdaptiveVisibilityChangedMessage());
         }
-        else if (_pairManager.GetPairByUID(user.UID) is { IsVisible: true, IsOnline: true, IsPaused: false } pair && !pair.UserPair.OtherPermissions.IsPaused())
+        else if (list != PairOverrideList.ModFiltering && _pairManager.TryGetPairByUserData(user, out var pair) && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
         {
             Mediator.Publish(new CyclePauseMessage(user));
         }

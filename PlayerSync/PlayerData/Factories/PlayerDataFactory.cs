@@ -1,13 +1,16 @@
-﻿using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.ClientState.Objects.Types;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.FileCache;
+using MareSynchronos.Interop;
 using MareSynchronos.Interop.Ipc;
+using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Data;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
+using MareSynchronos.Utils;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Text;
@@ -22,6 +25,7 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
     private readonly DalamudUtilService _dalamudUtil;
     private readonly FileCacheManager _fileCacheManager;
     private readonly IpcManager _ipcManager;
+    private readonly MareConfigService _configService;
     private readonly ILogger<PlayerDataFactory> _logger;
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly XivDataAnalyzer _modelAnalyzer;
@@ -32,11 +36,13 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
 
     public PlayerDataFactory(ILogger<PlayerDataFactory> logger, DalamudUtilService dalamudUtil, IpcManager ipcManager,
         TransientResourceManager transientResourceManager, FileCacheManager fileReplacementFactory,
-        PerformanceCollectorService performanceCollector, XivDataAnalyzer modelAnalyzer, MareMediator mareMediator) : base(logger, mareMediator)
+        PerformanceCollectorService performanceCollector, XivDataAnalyzer modelAnalyzer, MareMediator mareMediator,
+        MareConfigService configService) : base(logger, mareMediator)
     {
         _logger = logger;
         _dalamudUtil = dalamudUtil;
         _ipcManager = ipcManager;
+        _configService = configService;
         _transientResourceManager = transientResourceManager;
         _fileCacheManager = fileReplacementFactory;
         _performanceCollector = performanceCollector;
@@ -232,8 +238,21 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
                 throw new InvalidDataException("Character became unavailable during capture");
             }
 
-            return (Bones: objectKind == ObjectKind.Player ? _modelAnalyzer.GetSkeletonBoneIndices(actor.Address) : null, Paths: _ipcManager.Penumbra.GetCharacterDataOnFramework(actor.ObjectIndex));
+            var bones = objectKind == ObjectKind.Player ? _modelAnalyzer.GetSkeletonBoneIndices(actor.Address) : null;
+            var penumbra = _ipcManager.Penumbra;
+            var bindings = penumbra.GetCharacterDataOnFramework(actor.ObjectIndex);
+            if (characterFunc == null && objectKind == ObjectKind.Player && bindings != null && _configService.Current.UseExperimentalRedrawHandler)
+            {
+                PairMetadataRedraw.CaptureMissingEquipmentMaterials(penumbra, _logger, actor.ObjectIndex, actor.Address, bindings);
+            }
+
+            return (Bones: bones, Paths: bindings);
         }).ConfigureAwait(false);
+        if (characterFunc == null && _dalamudUtil.IsOnFrameworkThread)
+        {
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        }
+
         boneIndices = captured.Bones;
         resolvedPaths = captured.Paths;
         if (resolvedPaths == null)
@@ -329,6 +348,11 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
         }).ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
+
+        if (characterFunc == null && _dalamudUtil.IsOnFrameworkThread)
+        {
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        }
 
         fragment.CustomizePlusScale = string.IsNullOrEmpty(fragment.CustomizePlusScale) ? string.Empty : Convert.ToBase64String(Encoding.UTF8.GetBytes(fragment.CustomizePlusScale));
         if (playerFragment != null)

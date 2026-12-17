@@ -295,7 +295,7 @@ public partial class SettingsUi
             _configService.Current.ShowProfileIconByNames = showProfileIcon;
             _configService.Save();
         }
-        _uiShared.DrawHelpText("Shows a portrain icon by player entries in the main UI if they have a profile picture set.");
+        _uiShared.DrawHelpText("Shows a portrait icon by player entries in the main UI if they have a profile picture set.");
         if (ImGui.Checkbox("Mystery Setting", ref mysterySetting))
         {
             _configService.Current.MysterySetting = mysterySetting;
@@ -496,7 +496,7 @@ public partial class SettingsUi
         ImGuiHelpers.ScaledDummy(2);
         if (_uiShared.IconTextButton(FontAwesomeIcon.StickyNote, "Export all your user notes to clipboard"))
         {
-            ImGui.SetClipboardText(UiSharedService.GetNotes(_pairManager.DirectPairs.UnionBy(_pairManager.GroupPairs.SelectMany(p => p.Value), p => p.UserData, UserDataComparer.Instance).ToList()));
+            ImGui.SetClipboardText(UiSharedService.GetNotes(_pairManager.DirectPairs.UnionBy(_pairManager.GroupPairs.SelectMany(p => p.Value), p => p.UserData, UserDataComparer.Instance)));
         }
         if (_uiShared.IconTextButton(FontAwesomeIcon.FileImport, "Import notes from clipboard"))
         {
@@ -647,6 +647,8 @@ public partial class SettingsUi
             _configService.Save();
         }
         _uiShared.DrawHelpText("Enabling this will not show any \"Warning\" labeled messages for missing optional plugins.");
+
+        DrawDisableCharacterSelectNameNotifications();
 
         if (ImGui.Checkbox("Enable warning for files that cannot sync", ref notifyCannotSyncFiles))
         {
