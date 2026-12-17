@@ -1,4 +1,4 @@
-﻿using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin.Services;
@@ -52,7 +52,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly MareConfigService _configService;
 
-    private readonly Dictionary<ulong, (string Ident, string Name)> _frameworkCharacters = new(100);
+    private readonly Dictionary<ulong, (string Ident, string Name, uint HomeWorldId)> _frameworkCharacters = new(100);
     private readonly List<ObjectTablePlayersFrameworkUpdate> _frameworkCharacterChanges = new(100);
     private HashSet<ulong> _playersSeenThisFrame = new(100);
     private HashSet<ulong> _playersSeenPreviousFrame = new(100);
@@ -65,7 +65,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     private uint _lastZone = 0;
     private uint _lastWorld = 0;
     private bool _sentBetweenAreas = false;
-    private Lazy<ulong> _cid;
+    private ulong _cid;
     private string? _playerName;
 
     public event Action<IReadOnlyList<ObjectTablePlayersFrameworkUpdate>>? FrameworkCharactersChanged;
@@ -93,28 +93,9 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         _performanceCollector = performanceCollector;
         _configService = configService;
         gameInteropProvider.InitializeFromAttributes(this);
-        WorldData = new(() =>
-        {
-            return gameData.GetExcelSheet<World>(Dalamud.Game.ClientLanguage.English)!
-                .Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.Name.ToString()[0])))
-                .ToDictionary(w => (ushort)w.RowId, w => w.Name.ToString());
-        });
-        WorldToDataCenterData = new(() =>
-        {
-            return gameData.GetExcelSheet<World>(Dalamud.Game.ClientLanguage.English)!
-                .Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.Name.ToString()[0])))
-                .ToDictionary(
-                    w => (ushort)w.RowId,
-                    w => w.DataCenter.Value.Name.ToString());
-        });
-        WorldToDataCenterIdData = new(() =>
-        {
-            return gameData.GetExcelSheet<World>(Dalamud.Game.ClientLanguage.English)!
-                .Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.Name.ToString()[0])))
-                .ToDictionary(
-                    w => (ushort)w.RowId,
-                    w => w.DataCenter.RowId);
-        });
+        WorldData = new(() => GetPlayerWorlds().ToDictionary(w => (ushort)w.RowId, w => w.Name.ToString()));
+        WorldToDataCenterData = new(() => GetPlayerWorlds().ToDictionary(w => (ushort)w.RowId, w => w.DataCenter.Value.Name.ToString()));
+        WorldToDataCenterIdData = new(() => GetPlayerWorlds().ToDictionary(w => (ushort)w.RowId, w => w.DataCenter.RowId));
         JobData = new(() =>
         {
             return gameData.GetExcelSheet<ClassJob>(Dalamud.Game.ClientLanguage.English)!
@@ -161,7 +142,6 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         mediator.Subscribe<TargetPairMessage>(this, (msg) => TargetPairByTargetType(msg.Pair, msg.TargetType));
 
         IsWine = Util.IsWine();
-        _cid = RebuildCID();
 
         InstalledExpansions = 0;
         unsafe
@@ -184,6 +164,86 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
     }
 
+    private IEnumerable<World> GetPlayerWorlds(Dalamud.Game.ClientLanguage? language = null)
+    {
+        // Fix for CN and KR worlds
+        return _gameData.GetExcelSheet<World>(language).Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.InternalName.ToString().FirstOrDefault())));
+    }
+
+    private ILookup<string, uint>? _zoneSyncZones;
+
+    public ILookup<string, uint> ZoneSyncZones
+    {
+        get
+        {
+            return _zoneSyncZones ??= TerritoryTools.TerritoryStaticMap.Map.Where(entry => !entry.Value).ToLookup(entry => GetZoneSyncName(entry.Key), entry => entry.Key, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    public string GetZoneSyncName(uint id)
+    {
+        var territory = GetTerritory(id);
+        var name = territory?.PlaceName.Value.Name.ToString();
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            return name;
+        }
+
+        if (territory?.TerritoryIntendedUse.RowId == 14)
+        {
+            return $"Housing interior ({territory.Value.Name})";
+        }
+
+        return territory?.Name.ToString() ?? "Unknown territory";
+    }
+
+    // Unknown0 is special use case like matchmaking
+    private static uint GetZoneSyncDataCenterId(World world)
+    {
+        return world.Unknown0 == 0 ? world.DataCenter.RowId : world.Unknown0;
+    }
+
+    public uint GetZoneSyncDataCenterId(uint worldId)
+    {
+        return _gameData.GetExcelSheet<World>().GetRowOrDefault(worldId) is { } world ? GetZoneSyncDataCenterId(world) : 0;
+    }
+
+    public IEnumerable<(uint Id, string Name, string EnglishName, uint DataCenterId, string DataCenter, string Region)> GetZoneSyncWorlds()
+    {
+        var dataCenters = _gameData.GetExcelSheet<WorldDCGroupType>(Dalamud.Game.ClientLanguage.English);
+        foreach (var world in GetPlayerWorlds(Dalamud.Game.ClientLanguage.English))
+        {
+            var dataCenter = dataCenters.GetRowOrDefault(GetZoneSyncDataCenterId(world)) ?? world.DataCenter.Value;
+            if (dataCenter.RowId is 12 or 13) // dead dcs Shadow and NA Cloud
+            {
+                continue;
+            }
+
+            yield return (world.RowId, world.Name.ToString(), world.InternalName.ToString(), dataCenter.RowId, dataCenter.Name.ToString(), dataCenter.Region.Value.Name.ToString());
+        }
+    }
+
+    public (uint TerritoryId, uint IntendedUse, uint RegionId) GetZoneSyncArea(uint territoryId)
+    {
+        EnsureIsOnFramework();
+        var territory = GetTerritory(territoryId);
+        var intendedUse = territory?.TerritoryIntendedUse.RowId ?? 0;
+        var region = territory?.PlaceNameRegion.RowId ?? 0;
+
+        // renovated interiors have no region of their own so keep the physical ID for the blocklist
+        if (intendedUse == 14 && region == 0)
+        {
+            region = GetTerritory(HousingManager.GetOriginalHouseTerritoryTypeId())?.PlaceNameRegion.RowId ?? 0;
+        }
+
+        return (_clientState.TerritoryType, intendedUse, region);
+    }
+
+    public TerritoryType? GetTerritory(uint id)
+    {
+        return _gameData.GetExcelSheet<TerritoryType>(Dalamud.Game.ClientLanguage.English).GetRowOrDefault(id);
+    }
+
     public string GetWorldName(int worldId)
     {
         return WorldData.Value.TryGetValue((ushort)worldId, out var worldName) ? worldName : string.Empty;
@@ -203,8 +263,6 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     {
         return (InstalledExpansions & (1UL << index)) != 0;
     }
-
-    private Lazy<ulong> RebuildCID() => new(GetCID);
 
     public bool IsWine { get; init; }
 
@@ -314,6 +372,36 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
 
         return false;
+    }
+
+    internal unsafe List<nint> GetPlayerAddressesOnFramework(IEnumerable<ulong> contentIds)
+    {
+        EnsureIsOnFramework();
+        // Look up all tracked players in one pass vs scanning the object table once per handler
+        var remaining = contentIds.ToHashSet();
+        remaining.Remove(0);
+        List<nint> addresses = [];
+        if (remaining.Count == 0)
+        {
+            return addresses;
+        }
+
+        foreach (var player in _objectTable.PlayerObjects)
+        {
+            nint address = player.Address;
+            if (address == nint.Zero || !player.IsValid() || !remaining.Remove(((BattleChara*)address)->Character.ContentId))
+            {
+                continue;
+            }
+
+            addresses.Add(address);
+            if (remaining.Count == 0)
+            {
+                break;
+            }
+        }
+
+        return addresses;
     }
 
     /// <summary>
@@ -574,17 +662,30 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return await RunOnFrameworkThread(GetPlayerName).ConfigureAwait(false);
     }
 
-    public async Task<ulong> GetCIDAsync()
+    public Task<ulong> GetCIDAsync()
     {
-        return await RunOnFrameworkThread(GetCID).ConfigureAwait(false);
+        var cid = Volatile.Read(ref _cid);
+
+        return cid != 0 ? Task.FromResult(cid) : RunOnFrameworkThread(GetCID);
     }
 
     public unsafe ulong GetCID()
     {
+        var cid = Volatile.Read(ref _cid);
+        if (cid != 0)
+        {
+            return cid;
+        }
+
         EnsureIsOnFramework();
         var playerChar = GetPlayerCharacter();
+        if (playerChar != null)
+        {
+            cid = ((BattleChara*)playerChar.Address)->Character.ContentId;
+            Volatile.Write(ref _cid, cid);
+        }
 
-        return playerChar == null ? 0 : ((BattleChara*)playerChar.Address)->Character.ContentId;
+        return cid;
     }
 
     public unsafe string GetHashedCIDFromPlayerPointer(nint? ptr = null)
@@ -596,6 +697,12 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
 
         return ((BattleChara*)ptr)->Character.ContentId.ToString().GetHash256();
+    }
+
+    public static unsafe bool IsLocalPlayerAddress(nint address)
+    {
+        // Compare addresses directly because the AVFX hook can run outside the framework thread
+        return address != 0 && address == (nint)Control.GetLocalPlayer();
     }
 
     public IntPtr GetPlayerPtr()
@@ -892,6 +999,11 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
     }
 
+    public Task<T> RunAfterFrameworkTicks<T>(Func<T> action, int ticks, CancellationToken token)
+    {
+        return _framework.RunOnTick(action, delayTicks: ticks, cancellationToken: token);
+    }
+
     public async Task RunOnFrameworkThread(System.Action act, [CallerMemberName] string callerMember = "", [CallerFilePath] string callerFilePath = "", [CallerLineNumber] int callerLineNumber = 0)
     {
         var fileName = Path.GetFileNameWithoutExtension(callerFilePath);
@@ -1071,16 +1183,23 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return gameObject != null && gameObject.IsValid() ? gameObject : null;
     }
 
+    internal uint GetPlayerHomeWorldIdOnFramework(ulong contentId)
+    {
+        EnsureIsOnFramework();
+
+        return _frameworkCharacters.GetValueOrDefault(contentId).HomeWorldId;
+    }
+
     public string? FindPlayerByNameHash(string ident)
     {
         return _frameworkCharacters.FirstOrDefault(p => p.Value.Ident == ident).Value.Name;
     }
 
-    internal IEnumerable<string> GetVisiblePlayerIdents()
+    internal List<string> GetVisiblePlayerIdents()
     {
         EnsureIsOnFramework();
 
-        return _playersSeenThisFrame.Select(contentId => _frameworkCharacters[contentId].Ident).ToArray();
+        return _playersSeenThisFrame.Select(contentId => _frameworkCharacters[contentId].Ident).ToList();
     }
 
     internal unsafe List<(string Ident, int Priority, float Distance)> GetVisiblePairLoadingInfoOnFramework()
@@ -1117,10 +1236,10 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return players;
     }
 
-    internal unsafe List<string> GetVisibleAllianceAndPartyMembers()
+    internal unsafe HashSet<string> GetVisibleAllianceAndPartyMembers()
     {
         EnsureIsOnFramework();
-        List<string> result = [];
+        HashSet<string> result = new(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < 200; i += 2)
         {
             if (_objectTable[i] is IBattleChara chara && chara.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Pc && chara.IsValid() && chara.Address != nint.Zero)
@@ -1212,7 +1331,8 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
 
                 if (!_frameworkCharacters.ContainsKey(contentId))
                 {
-                    _frameworkCharacters.Add(contentId, (contentId.ToString().GetHash256(), chara.Name.ToString()));
+                    uint homeWorldId = chara is IPlayerCharacter player ? player.HomeWorld.RowId : 0;
+                    _frameworkCharacters.Add(contentId, (contentId.ToString().GetHash256(), chara.Name.ToString(), homeWorldId));
                 }
             }
         }
@@ -1506,7 +1626,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
             _logger.LogDebug("Logged in");
             IsLoggedIn = true;
             _lastZone = _clientState.TerritoryType;
-            _cid = RebuildCID();
+            Volatile.Write(ref _cid, 0);
             Mediator.Publish(new DalamudLoginMessage());
         }
         else if (localPlayer == null && IsLoggedIn)
@@ -1514,6 +1634,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
             _logger.LogDebug("Logged out");
             _frameworkCharacters.Clear();
             IsLoggedIn = false;
+            Volatile.Write(ref _cid, 0);
             _playerName = null;
             Mediator.Publish(new DalamudLogoutMessage());
         }

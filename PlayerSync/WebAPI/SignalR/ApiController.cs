@@ -303,6 +303,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
             await StopConnectionAsync(ServerState.Disconnected).ConfigureAwait(false);
             ServerState = ServerState.Connecting;
+            int? pairLoad = null;
 
             try
             {
@@ -361,6 +362,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                 }
 
                 _mareHub = _hubFactory.GetOrCreate(token);
+                pairLoad = await _pairManager.BeginPairLoadAsync().ConfigureAwait(false);
                 InitializeApiHooks();
 
                 await _mareHub.StartAsync(token).ConfigureAwait(false);
@@ -382,6 +384,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                             NotificationType.Error));
                     }
                     await StopConnectionAsync(ServerState.VersionMisMatch).ConfigureAwait(false);
+
                     return;
                 }
 
@@ -443,9 +446,12 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                            NotificationType.Warning));
                 }
 
-                await LoadIninitialPairsAsync().ConfigureAwait(false);
-                await RefreshBlockedPairsAsync().ConfigureAwait(false);
-                await LoadOnlinePairsAsync().ConfigureAwait(false);
+                if (!await LoadPairsAsync(pairLoad.Value).ConfigureAwait(false))
+                {
+                    return;
+                }
+
+                pairLoad = null;
                 Mediator.Publish(new GroupZoneSyncUpdateMessage());
             }
             catch (OperationCanceledException)
@@ -476,9 +482,20 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             catch (Exception ex)
             {
                 Logger.LogWarning(ex, "Exception on Connection");
+                if (pairLoad.HasValue && ServerState == ServerState.Connected)
+                {
+                    ServerState = ServerState.Reconnecting;
+                }
 
                 Logger.LogInformation("Failed to establish connection, retrying");
                 await Task.Delay(TimeSpan.FromSeconds(new Random().Next(5, 20)), token).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (pairLoad.HasValue)
+                {
+                    await _pairManager.CancelPairLoadAsync(pairLoad.Value).ConfigureAwait(false);
+                }
             }
         }
     }
@@ -493,8 +510,12 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         cts.CancelAfter(TimeSpan.FromSeconds(5));
         _ = Task.Run(async () =>
         {
-            var pair = _pairManager.GetOnlineUserPairs().Single(p => p.UserPair != null && p.UserData == userData);
-            var perm = pair.UserPair!.OwnPermissions;
+            if (!_pairManager.TryGetPairByUserData(userData, out var pair) || pair is not { IsOnline: true } || pair.UserData != userData)
+            {
+                return;
+            }
+
+            var perm = pair.UserPair.OwnPermissions;
             perm.SetPaused(paused: true);
             await UserSetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
             // wait until it's changed
@@ -749,31 +770,19 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         _initialized = true;
     }
 
-    private async Task LoadIninitialPairsAsync()
+    private async Task<bool> LoadPairsAsync(int version)
     {
-        foreach (var entry in await GroupsGetAll().ConfigureAwait(false))
+        var groups = await GroupsGetAll().ConfigureAwait(false);
+        var pairs = await UserGetPairedClients().ConfigureAwait(false);
+        await RefreshBlockedPairsAsync().ConfigureAwait(false);
+        if (!await _pairManager.BeginOnlinePairLoadAsync(version).ConfigureAwait(false))
         {
-            Logger.LogDebug("Group: {entry}", entry);
-            _pairManager.AddGroup(entry);
+            return false;
         }
 
-        foreach (var userPair in await UserGetPairedClients().ConfigureAwait(false))
-        {
-            Logger.LogDebug("Individual Pair: {userPair}", userPair);
-            _pairManager.AddUserPair(userPair);
-        }
-    }
+        var online = await UserGetOnlinePairs(null).ConfigureAwait(false);
 
-    private async Task LoadOnlinePairsAsync()
-    {
-        _pairManager.DeferRecreate = true;
-        foreach (var entry in await UserGetOnlinePairs(null).ConfigureAwait(false))
-        {
-            Logger.LogDebug("Pair online: {pair}", entry);
-            _pairManager.MarkPairOnline(entry, sendNotif: false);
-        }
-        _pairManager.DeferRecreate = false;
-        _pairManager.RecreateLazy();
+        return await _pairManager.CompletePairLoadAsync(version, groups, pairs, online).ConfigureAwait(false);
     }
 
     private void MareHubOnClosed(Exception? arg)
@@ -796,16 +805,21 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         ServerState = ServerState.Reconnecting;
         try
         {
+            var pairLoad = await _pairManager.BeginPairLoadAsync().ConfigureAwait(false);
             InitializeApiHooks();
             _connectionDto = await GetConnectionDtoAsync(publishConnected: false).ConfigureAwait(false);
             if (_connectionDto.ServerVersion != IMareHub.ApiVersion)
             {
                 await StopConnectionAsync(ServerState.VersionMisMatch).ConfigureAwait(false);
+
                 return;
             }
             ServerState = ServerState.Connected;
-            await LoadIninitialPairsAsync().ConfigureAwait(false);
-            await LoadOnlinePairsAsync().ConfigureAwait(false);
+            if (!await LoadPairsAsync(pairLoad).ConfigureAwait(false))
+            {
+                return;
+            }
+
             Mediator.Publish(new GroupZoneSyncUpdateMessage());
             Mediator.Publish(new ConnectedMessage(_connectionDto));
         }
@@ -819,6 +833,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
     private void MareHubOnReconnecting(Exception? arg)
     {
         _doNotNotifyOnNextInfo = true;
+        _ = _pairManager.CancelPairLoadAsync();
         _healthCheckTokenSource?.Cancel();
         ServerState = ServerState.Reconnecting;
         Logger.LogWarning(arg, "Connection closed... Reconnecting");

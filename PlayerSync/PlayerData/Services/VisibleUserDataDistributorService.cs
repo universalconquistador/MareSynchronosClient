@@ -58,7 +58,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
             }
             else
             {
-                Logger.LogTrace("Data hash {hash} equal to stored data", newData.DataHash.Value);
+                Logger.LogTrace("[REDRAW] sender snapshot unchanged hash: {hash}", newData.DataHash.Value);
             }
         });
         Mediator.Subscribe<PairOfflineMessage>(this, (msg) =>
@@ -108,7 +108,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
 
     private void PushToAllVisibleUsers(bool forced = false)
     {
-        var visiblePlayers = _pairManager.GetVisibleUsers();
+        var visiblePlayers = _pairManager.EnumerateVisibleUsers().ToList();
         if (visiblePlayers.Count > 0)
         {
             Logger.LogDebug("Pushing data {hash} for {count} visible players", _lastCreatedData?.DataHash.Value ?? "UNKNOWN", visiblePlayers.Count);
@@ -123,7 +123,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
             return;
         }
 
-        var allVisibleUsers = _pairManager.GetVisibleUsers();
+        var allVisibleUsers = _pairManager.EnumerateVisibleUsers().ToList();
         List<UserData> newVisibleUsers;
 
         lock (_pushDataLock)
@@ -400,10 +400,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
         await _pushDataSemaphore.WaitAsync(_runtimeCts.Token).ConfigureAwait(false);
         try
         {
-            foreach (var user in _pairManager.GetVisibleUsers())
-            {
-                _usersToPushPartialDataTo.Add(user);
-            }
+            _usersToPushPartialDataTo.UnionWith(_pairManager.EnumerateVisibleUsers());
 
             if (_usersToPushPartialDataTo.Count == 0)
             {

@@ -91,7 +91,7 @@ public class IdDisplayHandler
         }
     }
 
-    public void DrawPairText(string id, Pair pair, float textPosX, Func<float> editBoxWidth)
+    public void DrawPairText(string id, Pair pair, float textPosX, Func<float> editBoxWidth, bool isDj)
     {
         ImGui.SameLine(textPosX);
         (bool textIsUid, string playerText) = GetPlayerText(pair);
@@ -101,7 +101,8 @@ public class IdDisplayHandler
 
             var filterReasons = pair.AppearanceFilterReasons;
             bool isAppearanceFiltered = filterReasons != AppearanceFilterReason.None;
-            var (usePairColor, pairColor) = isAppearanceFiltered ? (true, ImGui.GetColorU32(ImGuiCol.TextDisabled)) : _uiSharedService.GetPairNameColorForUiList(pair);
+            var (usePairColor, pairColor) = isDj ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave()))
+                : isAppearanceFiltered ? (true, ImGui.GetColorU32(ImGuiCol.TextDisabled)) : _uiSharedService.GetPairNameColorForUiList(pair);
 
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
             using (ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor))

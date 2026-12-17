@@ -3,7 +3,7 @@ using MareSynchronos.MareConfiguration;
 using Microsoft.Extensions.Logging;
 using System.Text;
 
-namespace MareSynchronos.Interop;
+namespace PlayerSync.Interop.Dalamud;
 
 internal sealed class DalamudLogger : ILogger
 {

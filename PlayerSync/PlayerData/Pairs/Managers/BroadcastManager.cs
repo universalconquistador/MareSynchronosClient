@@ -294,7 +294,7 @@ namespace MareSynchronos.PlayerData.Pairs
                         return ((List<string>?)null, default(WorldData), _zoneUpdateTracker);
                     }
 
-                    var idents = _dalamudUtilService.GetVisiblePlayerIdents().ToList();
+                    var idents = _dalamudUtilService.GetVisiblePlayerIdents();
                     var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, player.Rotation);
                     var worldData = new WorldData
                     {

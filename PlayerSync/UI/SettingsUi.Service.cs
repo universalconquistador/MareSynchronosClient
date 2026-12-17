@@ -125,6 +125,13 @@ public partial class SettingsUi
         return (true, failedConversions.Count != 0, sb.ToString());
     }
 
+    private string GetWorldDisplayName(uint worldId)
+    {
+        var name = worldId <= ushort.MaxValue ? _dalamudUtilService.GetWorldName((int)worldId) : string.Empty;
+
+        return string.IsNullOrEmpty(name) ? $"World {worldId}" : name;
+    }
+
     private void DrawService()
     {
         _lastTab = "Service";
@@ -162,7 +169,6 @@ public partial class SettingsUi
                 {
                     UiSharedService.ColorTextWrapped("Characters listed here will automatically connect to the selected PlayerSync service with the settings as provided below." +
                         " Make sure to enter the character names correctly or use the 'Add current character' button at the bottom.", ImGuiColors.DalamudYellow);
-                    int i = 0;
                     _uiShared.DrawUpdateOAuthUIDsButton(selectedServer);
 
                     if (selectedServer.UseOAuth2 && !string.IsNullOrEmpty(selectedServer.OAuthToken))
@@ -225,10 +231,10 @@ public partial class SettingsUi
                             ImGuiHelpers.ScaledDummy(5);
                             UiSharedService.ColorText("A potential rename/world change from this character was detected:", ImGuiColors.DalamudYellow);
                             using (ImRaii.PushIndent(10f))
-                                UiSharedService.ColorText("Entry: " + authWithCid.CharacterName + " - " + _dalamudUtilService.WorldData.Value[(ushort)authWithCid.WorldId], ImGuiColors.ParsedGreen);
+                                UiSharedService.ColorText("Entry: " + authWithCid.CharacterName + " - " + GetWorldDisplayName(authWithCid.WorldId), ImGuiColors.ParsedGreen);
                             UiSharedService.ColorText("Press the button below to adjust that entry to your current character:", ImGuiColors.DalamudYellow);
                             using (ImRaii.PushIndent(10f))
-                                UiSharedService.ColorText("Current: " + youName + " - " + _dalamudUtilService.WorldData.Value[(ushort)youWorld], ImGuiColors.ParsedGreen);
+                                UiSharedService.ColorText("Current: " + youName + " - " + GetWorldDisplayName(youWorld), ImGuiColors.ParsedGreen);
                             ImGuiHelpers.ScaledDummy(5);
                             if (_uiShared.IconTextButton(FontAwesomeIcon.ArrowRight, "Update Entry to Current Character"))
                             {
@@ -241,16 +247,11 @@ public partial class SettingsUi
                         ImGui.Separator();
                         ImGuiHelpers.ScaledDummy(5);
                     }
-                    foreach (var item in selectedServer.Authentications.ToList())
+                    var authentications = selectedServer.Authentications.ToList();
+                    for (int i = 0; i < authentications.Count; i++)
                     {
+                        var item = authentications[i];
                         using var charaId = ImRaii.PushId("selectedChara" + i);
-
-                        var worldIdx = (ushort)item.WorldId;
-                        var data = _uiShared.WorldData.OrderBy(u => u.Value, StringComparer.Ordinal).ToDictionary(k => k.Key, k => k.Value);
-                        if (!data.TryGetValue(worldIdx, out string? worldPreview))
-                        {
-                            worldPreview = data.First().Value;
-                        }
 
                         Dictionary<int, SecretKey> keys = [];
 
@@ -266,7 +267,7 @@ public partial class SettingsUi
 
                         bool thisIsYou = false;
                         if (string.Equals(youName, item.CharacterName, StringComparison.OrdinalIgnoreCase)
-                            && youWorld == worldIdx)
+                            && youWorld == item.WorldId)
                         {
                             thisIsYou = true;
                         }
@@ -306,15 +307,20 @@ public partial class SettingsUi
                             _serverConfigurationManager.Save();
                         }
 
-                        _uiShared.DrawCombo("World##" + item.CharacterName + i, data, (w) => w.Value,
-                            (w) =>
+                        using (var combo = ImRaii.Combo("World", GetWorldDisplayName(item.WorldId)))
+                        {
+                            if (combo)
                             {
-                                if (item.WorldId != w.Key)
+                                foreach (var world in _uiShared.WorldData.OrderBy(w => w.Value, StringComparer.Ordinal))
                                 {
-                                    item.WorldId = w.Key;
-                                    _serverConfigurationManager.Save();
+                                    if (ImGui.Selectable(world.Value, item.WorldId == world.Key) && item.WorldId != world.Key)
+                                    {
+                                        item.WorldId = world.Key;
+                                        _serverConfigurationManager.Save();
+                                    }
                                 }
-                            }, EqualityComparer<KeyValuePair<ushort, string>>.Default.Equals(data.FirstOrDefault(f => f.Key == worldIdx), default) ? data.First() : data.First(f => f.Key == worldIdx));
+                            }
+                        }
 
                         if (!useOauth)
                         {
@@ -343,8 +349,7 @@ public partial class SettingsUi
                             _serverConfigurationManager.RemoveCharacterFromServer(idx, item);
                         UiSharedService.AttachToolTip("Hold CTRL to delete this entry.");
 
-                        i++;
-                        if (item != selectedServer.Authentications.ToList()[^1])
+                        if (i < authentications.Count - 1)
                         {
                             ImGuiHelpers.ScaledDummy(5);
                             ImGui.Separator();

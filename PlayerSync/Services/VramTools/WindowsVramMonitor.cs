@@ -18,10 +18,10 @@ internal sealed partial class WindowsVramMonitor(DalamudUtilService dalamudUtil)
     public async Task<VramSystemData?> GetSystemDataAsync(CancellationToken cancellationToken)
     {
         // we'll try this with wine at some point
-        if (!OperatingSystem.IsWindows())
-        {
-            return null;
-        }
+        //if (!OperatingSystem.IsWindows())
+        //{
+        //    return null;
+        //}
 
         var adapter = await dalamudUtil.RunOnFrameworkThread(GetGameAdapter).WaitAsync(cancellationToken).ConfigureAwait(false);
 

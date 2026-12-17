@@ -1,9 +1,9 @@
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.WebAPI.SignalR.Utils;
@@ -14,15 +14,17 @@ namespace MareSynchronos.UI;
 public partial class SettingsUi
 {
     private UiNav.Tab<SyncTabs>? _selectedTabSync;
+    private (string Label, Action Draw)[]? _zoneSyncTabs;
 
     private IReadOnlyList<UiNav.Tab<SyncTabs>>? _syncTabs;
     private IReadOnlyList<UiNav.Tab<SyncTabs>> SyncTabsList => _syncTabs ??=
     [
         new(SyncTabs.Zone, "ZoneSync", DrawSyncZone),
         new(SyncTabs.Broadcast, "Broadcasts", DrawSyncBroadcast),
+        new(SyncTabs.PairLoading, "Pair Loading", DrawPairLoading),
+        new(SyncTabs.Music, "Audio Handler", DrawAudioHandler),
         new(SyncTabs.Duty, "Sync Pause", DrawDutyPause),
         new(SyncTabs.Filter, "Filtering", DrawSyncFilter),
-        new(SyncTabs.Height, "Auto Height Pausing", DrawAutoHeightPausing),
         new(SyncTabs.AddonPlugins, "Addon Plugins", DrawAddonPlugins),
     ];
 
@@ -30,13 +32,12 @@ public partial class SettingsUi
     {
         Zone,
         Broadcast,
+        PairLoading,
+        Music,
         Duty,
         Filter,
-        Height,
         AddonPlugins
     }
-
-    private string PlayerName => _uiShared.PlayerName;
 
     private void DrawSyncSettings()
     {
@@ -44,7 +45,7 @@ public partial class SettingsUi
 
         _selectedTabSync = UiNav.DrawTabsUnderline(_theme, SyncTabsList, _selectedTabSync, _uiShared.IconFont);
             
-        using var child = ImRaii.Child("##panel", new Vector2(0, 0), false);
+        using var child = ImRaii.Child(_selectedTabSync.Id == SyncTabs.Zone ? "##zoneSyncPanel" : "##panel", Vector2.Zero, false);
 
         _selectedTabSync.TabAction.Invoke();
     }
@@ -106,17 +107,49 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("3) No nuisance behavior (crashing people, taking up entire screen, etc.)");
         UiSharedService.TextWrapped("4) All player actions are subject to the PlayerSync Terms of Service.");
         ImGuiHelpers.ScaledDummy(5f);
-        UiSharedService.ColorTextWrapped("Absolutely no kitten mods, underage looking characters, bestiality, or politically/racially offensive mods in ZoneSync.", UiSharedService.ColorRGBWave());
-        ImGuiHelpers.ScaledDummy(5f);
+        UiSharedService.ColorTextWrapped("Absolutely no kitten mods, bestiality, or politically/racially offensive mods in ZoneSync.", UiSharedService.ColorRGBWave());
+        ImGuiHelpers.ScaledDummy(7f);
 
-        bool warningConfirmed = !_zoneSyncConfigService.Current.UserHasConfirmedWarning;
-        ImGui.BeginDisabled(warningConfirmed);
+        using var disabled = ImRaii.Disabled(!_zoneSyncConfigService.Current.UserHasConfirmedWarning);
+        using var tabs = ImRaii.TabBar("##zoneSyncTabs");
+        if (!tabs)
+        {
+            return;
+        }
 
-        bool enableGroupZoneSyncJoining = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining;
-        bool zoneSyncPerChara = _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter.ContainsKey(PlayerName);
-        bool zoneSyncEnabled = zoneSyncPerChara ? _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter[PlayerName] : enableGroupZoneSyncJoining;
+        _zoneSyncTabs ??=
+        [
+            ("ZoneSync Settings", DrawZoneSyncSettings),
+            ("Allowed Areas", DrawZoneSyncAreas),
+            ("Allowed Worlds", DrawZoneSyncWorlds),
+            ("Zone Blocklist", DrawZoneSyncBlocklist),
+        ];
 
-        using (ImRaii.Disabled(_globalControlCountdown > 0 && !zoneSyncEnabled))
+        foreach (var (label, draw) in _zoneSyncTabs)
+        {
+            using var tab = ImRaii.TabItem(label);
+            if (!tab)
+            {
+                continue;
+            }
+
+            using var child = ImRaii.Child("##content", Vector2.Zero, false);
+            if (!child)
+            {
+                continue;
+            }
+
+            ImGuiHelpers.ScaledDummy(5f);
+            draw();
+        }
+    }
+
+    private void DrawZoneSyncSettings()
+    {
+        var config = _zoneSyncConfigService.Current;
+        bool zoneSyncEnabled = _zoneSyncManager.ZoneSyncEnabled;
+
+        using (ImRaii.Disabled(!_zoneSyncManager.HasCharacter || (_globalControlCountdown > 0 && !zoneSyncEnabled)))
         {
             if (ImGui.Checkbox("Enable automatic joining of zone-based syncshells.", ref zoneSyncEnabled))
             {
@@ -124,11 +157,10 @@ public partial class SettingsUi
                 {
                     _ = GlobalControlCountdown(5);
                 }
-                Mediator.Publish(new GroupZoneSetEnableState(zoneSyncEnabled));
-                _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining = zoneSyncEnabled;
-                _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter[PlayerName] = zoneSyncEnabled;
-                _zoneSyncConfigService.Save();
+
+                _zoneSyncManager.SetZoneSyncEnabled(zoneSyncEnabled);
             }
+
             if (_globalControlCountdown != 0 && !zoneSyncEnabled)
             {
                 UiSharedService.AttachToolTip("You can enable ZoneSync again in " + _globalControlCountdown + " seconds.");
@@ -136,125 +168,63 @@ public partial class SettingsUi
         }
 
         ImGuiHelpers.ScaledDummy(5f);
-        ImGui.TextUnformatted("ZoneSync Allowed Areas:");
-        ImGui.Indent();
-        
-        bool enableFieldSync = _zoneSyncConfigService.Current.EnableFieldSync;
-        bool enableResidentialSync = _zoneSyncConfigService.Current.EnableResidentialSync;
-        bool enableTownSync = _zoneSyncConfigService.Current.EnableTownSync;
-        bool enableDungeonSync = _zoneSyncConfigService.Current.EnableDungeonSync;
-        bool enablePvpSync = _zoneSyncConfigService.Current.EnablePvpSync;
-        
-        var zoneSyncBlockStart = ImGui.GetCursorScreenPos();
-        var style = ImGui.GetStyle();
-        using (ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(style.IndentSpacing * 0.5f, style.CellPadding.Y)))
-        {
-            using var areas = ImRaii.Table("##ZoneSyncAllowedAreas", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoHostExtendX | ImGuiTableFlags.NoPadOuterX | ImGuiTableFlags.NoSavedSettings);
-            if (areas)
-            {
-                using var disabled = ImRaii.Disabled(_globalControlCountdown > 0 && zoneSyncEnabled);
-                ImGui.TableNextColumn();
-                if (ImGui.Checkbox("Open Fields", ref enableFieldSync))
-                {
-                    _zoneSyncConfigService.Current.EnableFieldSync = enableFieldSync;
-                    _zoneSyncConfigService.Save();
-                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
-                }
-                _uiShared.DrawHelpText("Outdoor zones in the game.");
-                ImGui.TableNextColumn();
-                if (ImGui.Checkbox("Residential", ref enableResidentialSync))
-                {
-                    _zoneSyncConfigService.Current.EnableResidentialSync = enableResidentialSync;
-                    _zoneSyncConfigService.Save();
-                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
-                }
-                _uiShared.DrawHelpText("Any area inside or containing player housing.");
-                ImGui.TableNextColumn();
-                if (ImGui.Checkbox("Towns", ref enableTownSync))
-                {
-                    _zoneSyncConfigService.Current.EnableTownSync = enableTownSync;
-                    _zoneSyncConfigService.Save();
-                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
-                }
-                _uiShared.DrawHelpText("All major towns in the game.");
-                ImGui.TableNextColumn();
-                if (ImGui.Checkbox("Dungeons", ref enableDungeonSync))
-                {
-                    _zoneSyncConfigService.Current.EnableDungeonSync = enableDungeonSync;
-                    _zoneSyncConfigService.Save();
-                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
-                }
-                _uiShared.DrawHelpText("Dungeons, Trials, Raids, etc...");
-                ImGui.TableNextColumn();
-                if (ImGui.Checkbox("PvP", ref enablePvpSync))
-                {
-                    _zoneSyncConfigService.Current.EnablePvpSync = enablePvpSync;
-                    _zoneSyncConfigService.Save();
-                    if (zoneSyncEnabled) _ = GlobalControlCountdown(5);
-                    Mediator.Publish(new GroupZoneSyncUpdateMessage());
-                }
-                _uiShared.DrawHelpText("Frontlines, Rival Wings, and Crystalline Conflict.");
-            }
-        }
-        if (_globalControlCountdown != 0 && zoneSyncEnabled &&
-            ImGui.IsMouseHoveringRect(zoneSyncBlockStart, new Vector2(zoneSyncBlockStart.X + ImGui.GetContentRegionAvail().X, ImGui.GetCursorScreenPos().Y)))
-            ImGui.SetTooltip("Wait a moment before changing...");
-        
-        ImGui.Unindent();
-        ImGuiHelpers.ScaledDummy(5f);
-
         ImGui.TextColoredWrapped(ImGuiColors.DalamudYellow, "Setting this too low may not give your PC enough time to unload/load other players.");
-        var zoneSyncJoinDelay = _zoneSyncConfigService.Current.ZoneJoinDelayTime;
-        ImGui.SetNextItemWidth(400); // TODO: Fix non scaling
+        var zoneSyncJoinDelay = config.ZoneJoinDelayTime;
+        ImGui.SetNextItemWidth(300 * ImGuiHelpers.GlobalScale);
         if (ImGui.SliderInt("ZoneSync Join Delay", ref zoneSyncJoinDelay, 5, 30))
         {
-            _zoneSyncConfigService.Current.ZoneJoinDelayTime = zoneSyncJoinDelay;
+            config.ZoneJoinDelayTime = zoneSyncJoinDelay;
             _zoneSyncConfigService.Save();
         }
-        _uiShared.DrawHelpText("Set the wait time in seconds between entering a zone and joining a ZoneSync." + UiSharedService.TooltipSeparator + "Increase this if you have pairing issues after zoning.");
+        _uiShared.DrawHelpText("Set the wait time in seconds between entering a zone and joining a ZoneSync." + UiSharedService.TooltipSeparator
+            + "Increase this if you have pairing issues after zoning.");
+
+        const int stepSeconds = 5;
+        int delaySteps = config.ZoneSyncPairLoadingDelaySeconds / stepSeconds;
+        ImGui.SetNextItemWidth(300 * ImGuiHelpers.GlobalScale);
+        if (ImGui.SliderInt("ZoneSync Pair Loading Delay", ref delaySteps, 0, 60 / stepSeconds, $"{delaySteps * stepSeconds}s", ImGuiSliderFlags.NoInput))
+        {
+            config.ZoneSyncPairLoadingDelaySeconds = delaySteps * stepSeconds;
+            _zoneSyncConfigService.Save();
+        }
+        _uiShared.DrawHelpText("Wait to load a ZoneSync-only pair, useful to avoid downloading pairs that are just passing through." + UiSharedService.TooltipSeparator + "Set to 0 to disable the delay.");
 
         ImGuiHelpers.ScaledDummy(5f);
 
         ImGui.TextWrapped("ZoneSync filters apply to ZoneSync-only pairs (not direct pairs or pairs from Syncshells.)");
         UiSharedService.ColorTextWrapped("Changing these options will redraw all visible pairs around you.", ImGuiColors.DalamudRed);
 
-        bool filterSounds = _zoneSyncConfigService.Current.ZoneSyncFilterSounds;
-        bool filterVfx = _zoneSyncConfigService.Current.ZoneSyncFilterVfx;
-        bool filterAnimations = _zoneSyncConfigService.Current.ZoneSyncFilterAnimations;
+        bool filterSounds = config.ZoneSyncFilterSounds;
+        bool filterVfx = config.ZoneSyncFilterVfx;
+        bool filterAnimations = config.ZoneSyncFilterAnimations;
 
         if (ImGui.Checkbox("Filter out modded sounds##ZoneSync", ref filterSounds))
         {
-            _zoneSyncConfigService.Current.ZoneSyncFilterSounds = filterSounds;
+            config.ZoneSyncFilterSounds = filterSounds;
             _zoneSyncConfigService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("Prevent the loading of modded sounds for players only paired via ZoneSync.");
 
         if (ImGui.Checkbox("Filter out modded vfx##ZoneSync", ref filterVfx))
         {
-            _zoneSyncConfigService.Current.ZoneSyncFilterVfx = filterVfx;
+            config.ZoneSyncFilterVfx = filterVfx;
             _zoneSyncConfigService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("Prevent the loading of modded VFX for players only paired via ZoneSync.");
 
         if (ImGui.Checkbox("Filter out modded animations##ZoneSync", ref filterAnimations))
         {
-            _zoneSyncConfigService.Current.ZoneSyncFilterAnimations = filterAnimations;
+            config.ZoneSyncFilterAnimations = filterAnimations;
             _zoneSyncConfigService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("Prevent the loading of modded animations for players only paired via ZoneSync.");
 
         ImGuiHelpers.ScaledDummy(5f);
-        UiSharedService.TextWrapped("ZoneSync Synchshell permissions are based on your Default Permission Settings.");
+        UiSharedService.TextWrapped("ZoneSync Syncshell permissions are based on your Default Permission Settings.");
         UiSharedService.TextWrapped("Permissions can be found under Settings > Service > Privacy & Access > Permissions.");
-
-        ImGui.EndDisabled();
     }
 
     private void DrawSyncBroadcast()
@@ -280,6 +250,136 @@ public partial class SettingsUi
         );
     }
 
+    private void DrawPairLoading()
+    {
+        _uiShared.BigText("Pair Loading");
+        ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("These settings affect how pairs get loaded.");
+        ImGui.Dummy(new Vector2(10));
+
+        _uiShared.HeaderText("General");
+        var config = _configService.Current;
+        int maxConcurrent = config.MaxConcurrentApplications;
+        ImGui.TextUnformatted("Max Concurrent Applications");
+        ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
+        if (ImGui.SliderInt("##maxConcurrent", ref maxConcurrent, 1, 20))
+        {
+            if (maxConcurrent < 1 || maxConcurrent > 99)
+            {
+                maxConcurrent = 10;
+            }
+
+            _dataManager.MaxConcurrentApplyData = maxConcurrent;
+        }
+
+        _uiShared.DrawHelpText("This affects how many pairs you download/apply mods to at the same time." + UiSharedService.TooltipSeparator +
+            "A lower number may help smooth loading and prevent lag/lockups for PCs with modest specs.");
+
+        ImGuiHelpers.ScaledDummy(5f);
+        _uiShared.HeaderText("Experimental");
+        bool redraw = config.UseExperimentalRedrawHandler;
+        if (ImGui.Checkbox("Use experimental redraw handler to reduce redraws", ref redraw))
+        {
+            config.UseExperimentalRedrawHandler = redraw;
+            _configService.Save();
+            _pairManager.RefreshDjPriority();
+        }
+        _uiShared.DrawHelpText("This option limits the redraws required when a pair changes mod settings/their appearance.");
+    }
+
+    private string _djSoundToAdd = string.Empty;
+    private string? _selectedDjSound;
+
+    private void DrawDjSoundFiles()
+    {
+        var (file, add) = _uiShared.DrawListEditorControls("Additional DJ Sound Files",
+            "Add exact scd filenames such as mycoolsong.scd to detect DJs the next time a song starts.",
+            "Filename.scd", 256, ref _djSoundToAdd, ref _selectedDjSound, CanAddDjSound);
+
+        var config = _playerPerformanceConfigService.Current;
+        if (file != null)
+        {
+            config.AdditionalDjSoundFiles = add
+                ? [.. config.AdditionalDjSoundFiles, file]
+                : Array.FindAll(config.AdditionalDjSoundFiles, name => !string.Equals(name, file, StringComparison.OrdinalIgnoreCase));
+            _playerPerformanceConfigService.Save();
+        }
+
+        UiSharedService.DrawListEntries(config.AdditionalDjSoundFiles.Select(name => (name, (string?)null)), ref _selectedDjSound, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool CanAddDjSound(string name)
+    {
+        return name.Length > 4 && name.EndsWith(".scd", StringComparison.OrdinalIgnoreCase) && !name.AsSpan().ContainsAny("\\/:*?\"<>|")
+            && !_performanceConfigurationManager.IsDjSound(name);
+    }
+
+    private void DrawAudioHandler()
+    {
+        var config = _configService.Current;
+        bool redraw = config.UseExperimentalRedrawHandler;
+        using (ImRaii.Group())
+        using (ImRaii.Disabled(!redraw))
+        {
+            _uiShared.BigText("Audio Handler");
+            ImGuiHelpers.ScaledDummy(2);
+            UiSharedService.ColorTextWrapped("These settings are experimental as this system is a WIP and subject to change.", ImGuiColors.DalamudRed);
+            ImGui.Dummy(new Vector2(10));
+            bool audio = config.UseExperimentalAudio;
+            if (ImGui.Checkbox("Use experimental audio hanler for sync DJs", ref audio))
+            {
+                config.UseExperimentalAudio = audio;
+                _configService.Save();
+                _pairManager.RefreshDjPriority();
+            }
+            UiSharedService.TextWrapped("This should reduce/eliminate redraws when sync DJs swap songs if and only if the scd is the only change. Dance emote or VFX changes will still issue a redraw.");
+
+            ImGuiHelpers.ScaledDummy(5f);
+            bool autoReload = _ipcManager.Glamourer.AutoReloadGearEnabled;
+            using (ImRaii.Disabled(!audio || !autoReload))
+            {
+                bool autoPlay = config.AutoPlaySongOnTrackSelection;
+                if (ImGui.Checkbox("DJ Live Playback Mode (Sync DJ only)", ref autoPlay))
+                {
+                    config.AutoPlaySongOnTrackSelection = autoPlay;
+                    _configService.Save();
+                }
+                if (redraw)
+                {
+                    UiSharedService.AttachToolTip(audio
+                        ? "DJ Live Playback Mode requires Auto-Reload Gear in Glamourer."
+                        : "Enable the experimental audio system for sync DJs to use DJ Live Playback Mode.");
+                }
+                _uiShared.DrawHelpText("Auto play song on track selection in Penumbra without needing to redraw self.");
+
+                UiSharedService.TextWrapped("Selecting this option will auto start the music track for you the moment you select it in your Penumbra mod (if emote is active). " +
+                    "With the Glamourer \"Auto-Reload Gear\" option enabled, this will also start playing immediatley for paired uses as well. Basically, this means what you hear is what " +
+                    "they get, without needing to redraw self to update the listened music track.");
+            }
+
+            ImGuiHelpers.ScaledDummy(5f);
+            using (ImRaii.Disabled(!audio))
+            {
+                bool disableVisuals = config.DisableDjVisualEffects;
+                if (ImGui.Checkbox("Hide DJ Visual Effects (Viewer only)", ref disableVisuals))
+                {
+                    config.DisableDjVisualEffects = disableVisuals;
+                    _configService.Save();
+                }
+
+                _uiShared.DrawHelpText("Hide VFX from users marked as a sync DJ.");
+                ImGuiHelpers.ScaledDummy(5f);
+                _uiShared.DrawClearSyncDjButton(_pairManager);
+                DrawDjSoundFiles();
+            }
+        }
+
+        if (!redraw)
+        {
+            UiSharedService.AttachToolTip("Enable \"Use experimental redraw handler to reduce redraws\" under Sync Settings > Pair Loading to use the audio handler.");
+        }
+    }
+
     private void DrawDutyPause()
     {
         bool disableSyncDuringDuty = _configService.Current.DisableSyncDuringDuty; bool disableSyncDuringPvP = _configService.Current.DisableSyncDuringPvP;
@@ -289,7 +389,9 @@ public partial class SettingsUi
         bool isConnectingOrConnected = _apiController.ServerState is ServerState.Connected or ServerState.Connecting or ServerState.Reconnecting;
 
         _uiShared.BigText("Sync Pause");
-        ImGuiHelpers.ScaledDummy(5f);
+        ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("These settings will disable syncing under certain conditions.");
+        ImGui.Dummy(new Vector2(10));
         if (ImGui.Checkbox("Auto disconnect when bound by duty", ref disableSyncDuringDuty))
         {
             if (isConnectingOrConnected && !_serverConfigurationManager.CurrentServer.FullPause && IsBoundByDuty && disableSyncDuringDuty)
@@ -339,6 +441,7 @@ public partial class SettingsUi
         bool filterSounds = _configService.Current.FilterSounds;
         bool filterVfx = _configService.Current.FilterVfx;
         bool filterAnimations = _configService.Current.FilterAnimations;
+        bool filterTeleports = _configService.Current.FilterModdedTeleports;
         bool filterInvalidFiles = _configService.Current.EnableValidationChecks;
         bool filterMods = _configService.Current.FilterMods;
         bool filterDirectPairs = _configService.Current.DoFilteringBidirectionDirectPairs;
@@ -349,41 +452,48 @@ public partial class SettingsUi
         ImGuiHelpers.ScaledDummy(2);
         UiSharedService.TextWrapped("These options do NOT change your per-pair permissions. Think of these as global overrides you can toggle on/off.");
         UiSharedService.TextWrapped("You will not see the filtered sfx/ani/vfx for other players, but they will still be able to see you (if permissions allow).");
-        UiSharedService.ColorTextWrapped("Changing these options will redraw all visible pairs around you.", ImGuiColors.DalamudRed);
+        UiSharedService.ColorTextWrapped("Changing these options may redraw affected visible pairs.", ImGuiColors.DalamudRed);
         ImGuiHelpers.ScaledDummy(5f);
         if (ImGui.Checkbox("Filter out modded sounds", ref filterSounds))
         {
             _configService.Current.FilterSounds = filterSounds;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded sounds from being heard.");
         if (ImGui.Checkbox("Filter out modded vfx", ref filterVfx))
         {
             _configService.Current.FilterVfx = filterVfx;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded vfx from being displayed.");
         if (ImGui.Checkbox("Filter out modded animations", ref filterAnimations))
         {
             _configService.Current.FilterAnimations = filterAnimations;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded animations from being displayed.");
+        if (ImGui.Checkbox("Filter out modded teleports", ref filterTeleports))
+        {
+            _configService.Current.FilterModdedTeleports = filterTeleports;
+            _configService.Save();
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Teleports));
+        }
+        _uiShared.DrawHelpText("This setting will prevent modded teleports from being displayed.");
         if (ImGui.Checkbox("Filter out modded minions and mounts (also affects Fashion Accessories)", ref filterMinionsAndMounts))
         {
             _configService.Current.FilterMinionsAndMounts = filterMinionsAndMounts;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded minions and mounts from being displayed. (Also affects Fashion Accessories.)");
         if (ImGui.Checkbox("Filter out modded pets", ref filterPets))
         {
             _configService.Current.FilterPets = filterPets;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage());
         }
         _uiShared.DrawHelpText("This setting will prevent modded pets from being displayed.");
 
@@ -400,7 +510,7 @@ public partial class SettingsUi
         {
             _configService.Current.FilterMods = filterMods;
             _configService.Save();
-            Mediator.Publish(new ChangeFilterMessage(ModFilteringOnly: true));
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.ModFiltering));
         }
         _uiShared.DrawHelpText("This setting will prevent all mods from other players from loading." + UiSharedService.TooltipSeparator +
             "Note: This does NOT prevent others from seeing your mods.");
@@ -413,293 +523,52 @@ public partial class SettingsUi
         {
             _configService.Current.DoFilteringBidirectionDirectPairs = filterDirectPairs;
             _configService.Save();
-            bool hasOtherFilters = filterAnimations || filterSounds || filterVfx || filterMinionsAndMounts || filterPets;
+            bool hasOtherFilters = filterAnimations || filterTeleports || filterSounds || filterVfx || filterMinionsAndMounts || filterPets;
             if (filterMods || hasOtherFilters)
             {
-                Mediator.Publish(new ChangeFilterMessage(ModFilteringOnly: !hasOtherFilters));
+                Mediator.Publish(new FilteringSettingChangeMessage(hasOtherFilters ? FilteringType.All : FilteringType.ModFiltering));
             }
         }
 
-        _uiShared.BigText("Override UIDs");
-        ImGuiHelpers.ScaledDummy(2);
-
-        UiSharedService.TextWrapped("The entries in the list below will not have filtering applied.");
-        UiSharedService.ColorTextWrapped("This will attempt to cycle pause state on a pair when adding or removing them from the list.", ImGuiColors.DalamudYellow);
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##filteroverrideuids", ref _uidToAddForOverrideFilter, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForOverrideFilter.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to overrides"))
-            {
-                if (!_configService.Current.UIDsToOverrideFilter.Contains(uidToAdd, StringComparer.Ordinal))
-                {
-                    var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, uidToAdd, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(u.UserData.Alias, uidToAdd, StringComparison.OrdinalIgnoreCase));
-
-                    if (pairToCycle != null && pairToCycle.IsVisible)
-                    {
-                        _ = _apiController.CyclePauseAsync(pairToCycle.UserData);
-                    }
-
-                    _configService.Current.UIDsToOverrideFilter.Add(uidToAdd);
-                    _configService.Save();
-                }
-                _uidToAddForOverrideFilter = string.Empty;
-            }
-        }
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var overrideList = _configService.Current.UIDsToOverrideFilter;
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var lb = ImRaii.ListBox("UID Filter Overrides"))
-        {
-            if (lb)
-            {
-                for (int i = 0; i < overrideList.Count; i++)
-                {
-                    bool shouldBeSelected = string.Equals(_selectedOverrideFilterEntry, overrideList[i], StringComparison.Ordinal);
-                    if (ImGui.Selectable(overrideList[i] + "##" + i, shouldBeSelected))
-                    {
-                        _selectedOverrideFilterEntry = overrideList[i];
-                    }
-                }
-            }
-        }
-        using (ImRaii.Disabled(_selectedOverrideFilterEntry == null || !overrideList.Contains(_selectedOverrideFilterEntry, StringComparer.Ordinal)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete selected UID"))
-            {
-                var pairId = _selectedOverrideFilterEntry;
-                var pairToCycle = _pairManager.GetOnlineUserPairs().FirstOrDefault(u => string.Equals(u.UserData.UID, pairId, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(u.UserData.Alias, pairId, StringComparison.OrdinalIgnoreCase));
-
-                if (pairToCycle != null && pairToCycle.IsVisible)
-                {
-                    _ = _apiController.CyclePauseAsync(pairToCycle.UserData);
-                }
-
-                _configService.Current.UIDsToOverrideFilter.Remove(_selectedOverrideFilterEntry!);
-                _selectedOverrideFilterEntry = null;
-                _configService.Save();
-            }
-        }
+        DrawUidOverrides(PairOverrideList.ModFiltering, "Override UIDs", "Pairs on this list are exempt from mod filtering.", ref _uidToAddForOverrideFilter, ref _selectedOverrideFilterEntry);
     }
 
-    private void DrawAutoHeightPausing()
+    private void DrawDisableCharacterSelectNameNotifications()
     {
-        var maxHeightManual = _playerPerformanceConfigService.Current.MaxHeightManual;
-        var maxHeightActual = _playerPerformanceConfigService.Current.MaxHeightAbsolute;
-        var maxHeightMultiplier = _playerPerformanceConfigService.Current.MaxHeightMultiplier;
-        var shouldPauseHeight = _playerPerformanceConfigService.Current.AutoPausePlayersExceedingHeightThresholds;
-        var shouldNotifyOnHeight = _playerPerformanceConfigService.Current.WarnOnAutoHeightExceedingThreshold;
-        var noAutoPausePairs = _playerPerformanceConfigService.Current.NoAutoPauseDirectPairs;
-        var notifyOnPausedHeightThreshold = _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold;
-
-        _uiShared.BigText("Auto Height Pausing");
-
-        UiSharedService.TextWrapped("Configure auto pausing for players based on their scaled height.");
-        ImGui.Dummy(new Vector2(10));
-
-        if (ImGui.Checkbox("Warn on loading player who exceed your height thresholds", ref shouldNotifyOnHeight))
+        bool disable = _configService.Current.DisableCharacterSelectNameNotifications;
+        if (ImGui.Checkbox("Disable CharacterSelect+ name notifications", ref disable))
         {
-            _playerPerformanceConfigService.Current.WarnOnAutoHeightExceedingThreshold = shouldNotifyOnHeight;
-            _playerPerformanceConfigService.Save();
+            _configService.Current.DisableCharacterSelectNameNotifications = disable;
+            _configService.Save();
         }
-
-        if (ImGui.Checkbox("Auto pause players exceeding thresholds", ref shouldPauseHeight))
-        {
-            _playerPerformanceConfigService.Current.AutoPausePlayersExceedingHeightThresholds = shouldPauseHeight;
-            _playerPerformanceConfigService.Save();
-            if (shouldPauseHeight)
-            {
-                Mediator.Publish(new ChangeFilterMessage());
-            }
-            else
-            {
-                Mediator.Publish(new UnpauseByReasonMessage(PauseReason.ThresholdHeight));
-            }
-        }
-        UiSharedService.ColorTextWrapped("Toggle this feature off/on again after changing values to refresh pairs immediately.", ImGuiColors.DalamudRed);
-
-        if (ImGui.Checkbox("Don't auto pause direct pairs exceeding thresholds", ref noAutoPausePairs))
-        {
-            _playerPerformanceConfigService.Current.NoAutoPauseDirectPairs = noAutoPausePairs;
-            _playerPerformanceConfigService.Save();
-            if (!noAutoPausePairs && shouldPauseHeight)
-            {
-                Mediator.Publish(new ChangeFilterMessage());
-            }
-        }
-
-        if (ImGui.Checkbox("Warn when automatically pausing a pair##height", ref notifyOnPausedHeightThreshold))
-        {
-            _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold = notifyOnPausedHeightThreshold;
-            _playerPerformanceConfigService.Save();
-        }
-        _uiShared.DrawHelpText("PlayerSync will print a warning in chat when a player is paused for exceeding a threshold.");
-
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        _uiShared.DrawCombo("Auto Pause Duration##autoPauseHeight", [
-                PauseDuration.ThirtyMinutes,
-                PauseDuration.FourHours,
-                PauseDuration.EightHours,
-                PauseDuration.Indefinitely
-            ],
-            (s) => s switch
-            {
-                PauseDuration.ThirtyMinutes => "Pause for 30 minutes",
-                PauseDuration.FourHours => "Pause for 4 hours",
-                PauseDuration.EightHours => "Pause for 8 hours",
-                PauseDuration.Indefinitely => "Indefinitely",
-                _ => throw new NotSupportedException()
-            }, (s) =>
-            {
-                _playerPerformanceConfigService.Current.PauseDurationAutoPauseExceedingHeightThresholds = s;
-                _playerPerformanceConfigService.Save();
-            }, PauseDuration.Indefinitely);
-        _uiShared.DrawHelpText("Pairs paused indefinitely require a manual unpause unless unpaused via a Syncshell resume.");
-
-        ImGui.Dummy(new Vector2(4));
-        UiSharedService.ColorTextWrapped("Values are scaled by race and M/F vanilla defaults.", ImGuiColors.DalamudYellow);
-        UiSharedService.ColorTextWrapped("Set slider to 100% to pause anyone not vanilla height.", ImGuiColors.DalamudYellow);
-
-        using (ImRaii.Disabled(maxHeightManual))
-        {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted("Pause players above ");
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(130f * ImGuiHelpers.GlobalScale);
-            if (ImGui.SliderFloat("##max", ref maxHeightMultiplier, 100.0f, 500.0f, "%.0f%%"))
-            {
-                _playerPerformanceConfigService.Current.MaxHeightMultiplier = maxHeightMultiplier;
-                _playerPerformanceConfigService.Save();
-            }
-            ImGui.SameLine();
-            ImGui.TextUnformatted("their normal max height.");
-        }
-
-        if (ImGui.Checkbox("Manually set max height threshold applied to all players", ref maxHeightManual))
-        {
-            _playerPerformanceConfigService.Current.MaxHeightManual = maxHeightManual;
-            _playerPerformanceConfigService.Save();
-        }
-        _uiShared.DrawHelpText("This will effectivley pause all players beyond a specified height.");
-
-        using (ImRaii.Disabled(!maxHeightManual))
-        {
-            using var ident = ImRaii.PushIndent(2);
-            bool changedImperial = false;
-            bool changedMetric = false;
-            int _maxHeightCm = _playerPerformanceConfigService.Current.MaxHeightAbsolute;
-            CmToFeetInches(_maxHeightCm, out var _maxHeightFeet, out var _maxHeightInches);
-
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted("Max height:");
-            ImGui.SameLine();
-
-            // Feet
-            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
-            changedImperial |= ImGui.InputInt("##maxFeet", ref _maxHeightFeet);
-            ImGui.SameLine();
-            ImGui.TextUnformatted("feet");
-
-            ImGui.SameLine();
-
-            // Inches
-            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
-            changedImperial |= ImGui.InputInt("##maxInches", ref _maxHeightInches);
-            ImGui.SameLine();
-            ImGui.TextUnformatted("inches or");
-
-            ImGui.SameLine();
-
-            // Centimeters
-            ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
-            changedMetric |= ImGui.InputInt("##maxCm", ref _maxHeightCm);
-            ImGui.SameLine();
-            ImGui.TextUnformatted("cm");
-
-            if (changedImperial)
-            {
-                if (_maxHeightFeet < 0) _maxHeightFeet = 0;
-                if (_maxHeightInches < 0) _maxHeightInches = 0;
-
-                int totalInches = _maxHeightFeet * 12 + _maxHeightInches;
-                if (totalInches < 0) totalInches = 0;
-
-                _maxHeightFeet = totalInches / 12;
-                _maxHeightInches = totalInches % 12;
-                _maxHeightCm = FeetInchesToCm(_maxHeightFeet, _maxHeightInches);
-
-                _playerPerformanceConfigService.Current.MaxHeightAbsolute = _maxHeightCm;
-                _playerPerformanceConfigService.Save();
-            }
-            else if (changedMetric)
-            {
-                if (_maxHeightCm < 0) _maxHeightCm = 0;
-
-                _playerPerformanceConfigService.Current.MaxHeightAbsolute = _maxHeightCm;
-                _playerPerformanceConfigService.Save();
-            }
-        }
-
-        //UiSharedService.ColorTextWrapped("Paused pairs must be manually unpaused.", ImGuiColors.DalamudYellow);
-        ImGui.Dummy(new Vector2(10));
-
-        _uiShared.BigText("Whitelisted UIDs");
-        UiSharedService.TextWrapped("The entries in the list below will be ignored for all warnings and auto HEIGHT pause operations.");
-        ImGui.Dummy(new Vector2(10));
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("##ignoreheightuid", ref _uidToAddForHeightIgnore, 20);
-        ImGui.SameLine();
-        var uidToAdd = _uidToAddForHeightIgnore.Trim();
-        using (ImRaii.Disabled(string.IsNullOrEmpty(uidToAdd)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Plus, "Add UID/Vanity ID to Whitelist"))
-            {
-                if (!_playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Contains(uidToAdd, StringComparer.Ordinal))
-                {
-                    _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Add(uidToAdd);
-                    _playerPerformanceConfigService.Save();
-                }
-                _uidToAddForHeightIgnore = string.Empty;
-            }
-        }
-        _uiShared.DrawHelpText("Hint: UIDs are case sensitive.");
-        var playerHeightList = _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing;
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        using (var lb = ImRaii.ListBox("UID Whitelist"))
-        {
-            if (lb)
-            {
-                for (int i = 0; i < playerHeightList.Count; i++)
-                {
-                    bool shouldBeSelected = string.Equals(_selectedHeightEntry, playerHeightList[i], StringComparison.Ordinal);
-                    if (ImGui.Selectable(playerHeightList[i] + "##" + i, shouldBeSelected))
-                    {
-                        _selectedHeightEntry = playerHeightList[i];
-                    }
-                }
-            }
-        }
-        using (ImRaii.Disabled(_selectedHeightEntry == null || !playerHeightList.Contains(_selectedHeightEntry, StringComparer.Ordinal)))
-        {
-            if (_uiShared.IconTextButton(FontAwesomeIcon.Trash, "Delete Selected UID"))
-            {
-                _playerPerformanceConfigService.Current.UIDsToIgnoreForHeightPausing.Remove(_selectedHeightEntry!);
-                _selectedHeightEntry = null;
-                _playerPerformanceConfigService.Save();
-            }
-        }
-        ImGui.Dummy(new Vector2(10));
+        _uiShared.DrawHelpText("Hides chat notifications about custom names when you receive tells from paired users.");
     }
 
     private void DrawAddonPlugins()
     {
         _uiShared.BigText("Addon Plugins");
         ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("Addon Plugins may have feature support or settings to affect PlayerSync behavior.");
+        ImGui.Dummy(new Vector2(10));
+
+        bool characterSelectAvailable = _ipcManager.CharacterSelect.APIAvailable;
+        using (ImRaii.Disabled(!characterSelectAvailable))
+        {
+            bool sendNames = characterSelectAvailable && _configService.Current.SendCharacterSelectNameNotifications;
+            if (ImGui.Checkbox("Send CharacterSelect+ custom name notifications to paired users", ref sendNames))
+            {
+                _configService.Current.SendCharacterSelectNameNotifications = sendNames;
+                _configService.Save();
+                Mediator.Publish(new SendCharacterSelectNameNotificationsChangedMessage(sendNames));
+            }
+        }
+        if (!characterSelectAvailable)
+        {
+            UiSharedService.DrawPluginInfoTooltip(_ipcManager.CharacterSelect.Description, _ipcManager.CharacterSelect.RepoUrl);
+        }
+        _uiShared.DrawHelpText("Shares your current CharacterSelect+ name on your first tell to visible users paired via PlayerSync. CharacterSelect+ name sharing must also be enabled.");
+
+        DrawDisableCharacterSelectNameNotifications();
 
         bool enableStageFeatures = _stageConfigService.Current.EnableStageFeatures;
         if (ImGui.Checkbox("Enable stage features", ref enableStageFeatures))

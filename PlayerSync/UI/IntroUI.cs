@@ -16,6 +16,7 @@ using MareSynchronos.UI.ModernUi;
 using MareSynchronos.WebAPI;
 using MareSynchronos.WebAPI.SignalR;
 using Microsoft.Extensions.Logging;
+using PlayerSync.PlayerData.Pairs;
 using System.Numerics;
 using System.Text.RegularExpressions;
 
@@ -29,7 +30,7 @@ public partial class IntroUi : WindowMediatorSubscriberBase
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly DalamudUtilService _dalamudUtilService;
     private readonly UiSharedService _uiShared;
-    private readonly ZoneSyncConfigService _zoneSyncConfigService;
+    private readonly GroupZoneSyncManager _zoneSyncManager;
     private readonly GatewayUtils _gatewayUtils;
     private readonly HttpClientProvider _httpClientProvider;
     private int _currentLanguage;
@@ -77,7 +78,7 @@ public partial class IntroUi : WindowMediatorSubscriberBase
 
     public IntroUi(ILogger<IntroUi> logger, UiSharedService uiShared, MareConfigService configService,
         CacheMonitor fileCacheManager, ServerConfigurationManager serverConfigurationManager, MareMediator mareMediator, HttpClientProvider httpClientProvider,
-        PerformanceCollectorService performanceCollectorService, DalamudUtilService dalamudUtilService, ZoneSyncConfigService zoneSyncConfigService, UiTheme theme)
+        PerformanceCollectorService performanceCollectorService, DalamudUtilService dalamudUtilService, GroupZoneSyncManager zoneSyncManager, UiTheme theme)
         : base(logger, mareMediator, "PlayerSync Setup", performanceCollectorService)
     {
         _uiShared = uiShared;
@@ -85,7 +86,7 @@ public partial class IntroUi : WindowMediatorSubscriberBase
         _cacheMonitor = fileCacheManager;
         _serverConfigurationManager = serverConfigurationManager;
         _dalamudUtilService = dalamudUtilService;
-        _zoneSyncConfigService = zoneSyncConfigService;
+        _zoneSyncManager = zoneSyncManager;
         _theme = theme;
         _gatewayUtils = new(logger);
         _httpClientProvider = httpClientProvider;
@@ -754,14 +755,13 @@ public partial class IntroUi : WindowMediatorSubscriberBase
         _uiShared.DrawHelpText("This will add PlayerSync connection status and visible pair count in the Server Info Bar.\nYou can further configure this through your Dalamud Settings.");
 
         ImGuiHelpers.ScaledDummy(5);
-        var enableGroupZoneSyncJoining = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining;
-        if (ImGui.Checkbox("Enable ZoneSync", ref enableGroupZoneSyncJoining))
+        bool zoneSyncEnabled = _zoneSyncManager.ZoneSyncEnabled;
+        using (ImRaii.Disabled(!_zoneSyncManager.HasCharacter))
         {
-            Mediator.Publish(new GroupZoneSetEnableState(enableGroupZoneSyncJoining));
-            _zoneSyncConfigService.Current.UserHasConfirmedWarning = true;
-            _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining = enableGroupZoneSyncJoining;
-            _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter[_uiShared.PlayerName] = enableGroupZoneSyncJoining;
-            _zoneSyncConfigService.Save();
+            if (ImGui.Checkbox("Enable ZoneSync", ref zoneSyncEnabled))
+            {
+                _zoneSyncManager.SetZoneSyncEnabled(zoneSyncEnabled, confirmWarning: true);
+            }
         }
         UiSharedService.AttachToolTip("Auto join zone-based Syncshells to see people automatically.");
         UiSharedService.ColorTextWrapped("Enabling ZoneSync will allow you to automatically see others around you in public spaces.", ImGuiColors.DalamudYellow);

@@ -2,6 +2,7 @@
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto.User;
+using MareSynchronos.Interop.Ipc.Enums;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Factories;
@@ -24,8 +25,9 @@ public class Pair
 
     private readonly SemaphoreSlim _creationSemaphore = new(1);
 
-    private OnlineUserIdentDto? _onlineUserIdentDto = null;
+    private volatile string? _ident;
     private bool? _hasProfile = null;
+    private long _djPlaybackUntil;
 
     public Pair(ILogger<Pair> logger, UserFullPairDto userPair, PairHandlerFactory cachedPlayerFactory, PairDataApplicationHandlerFactory pairDataApplicationHandlerFactory,
         MareMediator mediator, ServerConfigurationManager serverConfigurationManager, MareConfigService mareConfigService)
@@ -39,13 +41,14 @@ public class Pair
         _mediator = mediator;
     }
 
-    public bool HasCachedPlayer => CachedPlayer != null && !string.IsNullOrEmpty(CachedPlayer.PlayerName) && _onlineUserIdentDto != null;
+    public bool HasCachedPlayer => CachedPlayer != null && !string.IsNullOrEmpty(CachedPlayer.PlayerName) && IsOnline;
     public bool HasDataHandler => DataHandler != null;
     public bool HasCachedData => DataHandler?.HasCachedData ?? false;
     public IndividualPairStatus IndividualPairStatus => UserPair.IndividualPairStatus;
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
     public bool IsOneSidedPair => IndividualPairStatus == IndividualPairStatus.OneSided;
-    public bool IsOnline { get; set; } = false;
+    public bool IsOnline => _ident != null;
+    public bool HasRecentDjPlayback => Volatile.Read(ref _djPlaybackUntil) > Environment.TickCount64;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
     public bool IsPaired => IndividualPairStatus == IndividualPairStatus.Bidirectional || UserPair.Groups.Any();
     public bool IsZoneSyncOnlyPair => IndividualPairStatus != IndividualPairStatus.Bidirectional && UserPair.Groups.All(g => g.StartsWith(Constants.GroupZoneSyncPrefix));
@@ -56,22 +59,21 @@ public class Pair
     public AppearanceFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? AppearanceFilterReason.None;
     public bool CanForceLoadAppearance => IsAppearanceFiltered && IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
     public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
-    public bool ShouldFilterMods => _configService.Current.FilterMods && !BypassesModFiltering;
+    public PairFilterType IpcFilter => _serverConfigurationManager.CurrentNotesStorage().IpcPairFilters.GetValueOrDefault(UserData.UID);
+    public bool ShouldFilterMods => IpcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
+    public bool ShouldReapplyTeleportFilter => DataHandler?.HasFilterableTeleports == true && !BypassesModFiltering;
     public bool BypassesModFiltering
     {
         get
         {
             var config = _configService.Current;
-            var overrides = config.UIDsToOverrideFilter;
-            return (!config.DoFilteringBidirectionDirectPairs && IndividualPairStatus == IndividualPairStatus.Bidirectional)
-                || overrides.Contains(UserData.UID, StringComparer.OrdinalIgnoreCase)
-                || overrides.Contains(UserData.Alias, StringComparer.OrdinalIgnoreCase);
+            return (!config.DoFilteringBidirectionDirectPairs && IndividualPairStatus == IndividualPairStatus.Bidirectional) || PerformanceConfigurationManager.HasOverride(_serverConfigurationManager.CurrentNotesStorage().UIDsToOverrideFilter, UserData);
         }
     }
     internal long AdaptiveAppearanceBytes = -1;
     public bool IsVisible => CachedPlayer?.IsVisible ?? false;
-    public bool CanApplyModdedData => HasCachedPlayer && HasDataHandler && IsVisible && IsModelReady && !HasDataApplicationTaskRunning &&
-        DateTimeOffset.UtcNow - LastDataApplicationTime > TimeSpan.FromMilliseconds(250);
+    public bool CanApplyModdedData => HasCachedPlayer && IsVisible && IsModelReady && DataHandler is { HasDataApplicationTaskRunning: false, IsZoneSyncLoadDelayed: false }
+        && DateTimeOffset.UtcNow - LastDataApplicationTime > TimeSpan.FromMilliseconds(250);
     public string? PlayerName => CachedPlayer?.PlayerName ?? string.Empty;
     public string PairUIDName => $"{UserData.UID}:{(string.IsNullOrWhiteSpace(PlayerName) ? "NULLPLAYER" : PlayerName)}";
     public ConcurrentDictionary<string, string> ActiveCompressionRedirects => DataHandler?.ActiveCompressionRedirects ?? [];
@@ -86,7 +88,7 @@ public class Pair
     public int LastAppliedCompressedAlternates { get; set; } = -1;
     public DateTimeOffset? LastLoadedSoundSinceRedrawTime { get; set; } = null;
     public string LastLoadedSoundSinceRedraw { get; set; } = string.Empty;
-    public string HashedCID => _onlineUserIdentDto?.Ident ?? string.Empty;
+    public string HashedCID => _ident ?? string.Empty;
     public ulong ContendId => CachedPlayer?.ContentId ?? 0;
     public nint Address => CachedPlayer?.PlayerCharacter ?? nint.Zero;
     public UserData UserData => UserPair.User;
@@ -117,18 +119,38 @@ public class Pair
         return UserData.AliasOrUID + ":" + PlayerName + ":" + (IsVisible ? "HasChar" : "NoChar");
     }
 
+    public void SetDjPlaying(bool playing)
+    {
+        if (playing)
+        {
+            if (Interlocked.Exchange(ref _djPlaybackUntil, long.MaxValue) <= Environment.TickCount64)
+            {
+                _mediator.Publish(new RefreshUiMessage());
+                _mediator.Publish(new AdaptiveVisibilityChangedMessage());
+            }
+        }
+        else if (Volatile.Read(ref _djPlaybackUntil) == long.MaxValue)
+        {
+            _ = ExpireDjPlaybackAsync();
+        }
+    }
+
     public void UpdateVisibility(bool visible)
     {
         CachedPlayer?.UpdateVisibility(visible);
         DataHandler?.UpdateVisibility(visible);
     }
 
-    public async Task Initialize(string playerName, ulong contendId)
+    public async Task Initialize(string ident, string playerName, ulong contendId)
     {
         await _creationSemaphore.WaitAsync().ConfigureAwait(false);
-        bool hadErrors = false;
         try
         {
+            if (!string.Equals(HashedCID, ident, StringComparison.Ordinal) || HasCachedPlayer)
+            {
+                return;
+            }
+
             CreateCachedPlayer();
             CreateDataHandler();
             var cachedPlayer = CachedPlayer;
@@ -149,17 +171,7 @@ public class Pair
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to Initialize pair!");
-            hadErrors = true;
-            try
-            {
-                DataHandler?.Dispose();
-                CachedPlayer?.Dispose();
-            }
-            finally
-            {
-                DataHandler = null;
-                CachedPlayer = null;
-            }
+            DisposeHandlers();
 
             throw;
         }
@@ -167,11 +179,8 @@ public class Pair
         {
             _creationSemaphore.Release();
         }
-        if (!hadErrors)
-        {
-            _mediator.Publish(new EventMessage(new DataApplicationEvent(Guid.Empty, DataApplicationStatus.Waiting, PlayerName, UserData,
-                nameof(Initialize), EventSeverity.Informational, $"Initialized {PairUIDName}, waiting for data from pair...")));
-        }
+        _mediator.Publish(new EventMessage(new DataApplicationEvent(Guid.Empty, DataApplicationStatus.Waiting, PlayerName, UserData,
+            nameof(Initialize), EventSeverity.Informational, $"Initialized {PairUIDName}, waiting for data from pair...")));
     }
 
     public Dictionary<PlayerChanges, bool> GetPairPlayerChanges()
@@ -232,6 +241,30 @@ public class Pair
         }
     }
 
+    public bool SetIpcFilter(PairFilterType type)
+    {
+        var filters = _serverConfigurationManager.CurrentNotesStorage().IpcPairFilters;
+        var uid = UserData.UID;
+        bool changed;
+        if (type == PairFilterType.None)
+        {
+            changed = filters.TryRemove(uid, out _);
+        }
+        else
+        {
+            changed = filters.TryGetValue(uid, out var current) ? current != type && filters.TryUpdate(uid, type, current) : filters.TryAdd(uid, type);
+        }
+
+        if (!changed)
+        {
+            return false;
+        }
+
+        _serverConfigurationManager.SaveNotes();
+
+        return true;
+    }
+
     public void ForceLoadAppearance()
     {
         if (!CanForceLoadAppearance)
@@ -239,14 +272,8 @@ public class Pair
             return;
         }
 
-        var filters = AppearanceFilterReasons;
-        if (filters.HasFlag(AppearanceFilterReason.ModFiltering) && !_configService.Current.UIDsToOverrideFilter.Contains(UserData.UID, StringComparer.OrdinalIgnoreCase))
-        {
-            _configService.Current.UIDsToOverrideFilter = [.. _configService.Current.UIDsToOverrideFilter, UserData.UID];
-            _configService.Save();
-        }
-
-        DataHandler?.AddPerformanceFilterOverrides(filters);
+        SetIpcFilter(PairFilterType.None);
+        DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
         _mediator.Publish(new ReapplyCachedPairDataMessage(this, ForceLoadEvenIfFiltered: true));
     }
 
@@ -262,37 +289,9 @@ public class Pair
         return DataHandler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, forceLoad);
     }
 
-    public bool SetOnlinePlayerDto(OnlineUserIdentDto? dto = null)
+    public void MarkOnline(string ident)
     {
-        _creationSemaphore.Wait();
-
-        try
-        {
-            if (CachedPlayer != null)
-            {
-                return true;
-            }
-
-            if (dto == null && _onlineUserIdentDto == null)
-            {
-                CachedPlayer?.Dispose();
-                CachedPlayer = null;
-                DataHandler?.Dispose();
-                DataHandler = null;
-
-                return false;
-            }
-            if (dto != null)
-            {
-                _onlineUserIdentDto = dto;
-            }
-        }
-        finally
-        {
-            _creationSemaphore.Release();
-        }
-
-        return true;
+        _ident = ident;
     }
 
     public string? GetNote()
@@ -305,11 +304,6 @@ public class Pair
         return PauseReasonText.FromPauseReason(_serverConfigurationManager.GetPauseReasonForUid(UserData.UID));
     }
 
-    public string GetPlayerNameHash()
-    {
-        return CachedPlayer != null ? CachedPlayer.PlayerNameHash : HashedCID ?? string.Empty;
-    }
-
     public bool HasAnyConnection()
     {
         return UserPair.Groups.Any() || UserPair.IndividualPairStatus != IndividualPairStatus.None;
@@ -317,26 +311,48 @@ public class Pair
 
     public void MarkOffline(bool wait = true)
     {
+        _ident = null;
         if (wait)
+        {
             _creationSemaphore.Wait();
+        }
 
         try
         {
-            var dataHandler = DataHandler;
-            DataHandler = null;
-            dataHandler?.Dispose();
-
-            var player = CachedPlayer;
-            CachedPlayer = null;
-            player?.Dispose();
-
-            _onlineUserIdentDto = null;
-            IsOnline = false;
+            DisposeHandlers();
         }
         finally
         {
             if (wait)
+            {
                 _creationSemaphore.Release();
+            }
+        }
+    }
+
+    private void DisposeHandlers()
+    {
+        // data handler cleanup still needs the cached character for reverting, so do this one first
+        var dataHandler = DataHandler;
+        DataHandler = null;
+        try
+        {
+            dataHandler?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to dispose data handler for {uid}", UserData.UID);
+        }
+
+        var player = CachedPlayer;
+        CachedPlayer = null;
+        try
+        {
+            player?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to dispose cached player for {uid}", UserData.UID);
         }
     }
 
@@ -350,26 +366,39 @@ public class Pair
         DataHandler?.SetUploading();
     }
 
+    private async Task ExpireDjPlaybackAsync()
+    {
+        const int waitPeriodMs = 5000;
+        long until = Environment.TickCount64 + waitPeriodMs;
+        Volatile.Write(ref _djPlaybackUntil, until);
+        await Task.Delay(waitPeriodMs).ConfigureAwait(false);
+
+        // A new song may have started during the wait period
+        if (Interlocked.CompareExchange(ref _djPlaybackUntil, 0, until) == until)
+        {
+            _mediator.Publish(new RefreshUiMessage());
+            _mediator.Publish(new AdaptiveVisibilityChangedMessage());
+        }
+    }
+
     private void CreateCachedPlayer()
     {
-        if (CachedPlayer != null || _onlineUserIdentDto == null)
+        if (CachedPlayer != null || !IsOnline)
         {
             return;
         }
 
-        CachedPlayer?.Dispose();
         _logger.LogTrace("Creating cached player for {pair}", HashedCID);
         CachedPlayer = _cachedPlayerFactory.Create(this);
     }
 
     private void CreateDataHandler()
     {
-        if (DataHandler != null || _onlineUserIdentDto == null)
+        if (DataHandler != null || !IsOnline)
         {
             return;
         }
 
-        DataHandler?.Dispose();
         _logger.LogTrace("Creating data handler for {pair}", HashedCID);
         DataHandler = _pairDataApplicationHandlerFactory.Create(this);
     }

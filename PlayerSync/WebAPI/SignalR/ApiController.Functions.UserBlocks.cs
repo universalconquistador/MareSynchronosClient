@@ -9,7 +9,7 @@ namespace MareSynchronos.WebAPI;
 public sealed partial class ApiController
 {
     private readonly Lock _blockedPairsLock = new();
-    private List<UserBlockedPairDto>? _blockedPairs;
+    private volatile List<UserBlockedPairDto>? _blockedPairs;
     private bool _blockedPairsUnavailable;
     private Task<List<UserBlockedPairDto>?>? _blockedPairsListTask;
 
@@ -24,6 +24,9 @@ public sealed partial class ApiController
             }
         }
     }
+
+    // Used for IPC
+    public List<(string uid, string? reason)>? GetCachedBlocklistUids() => _blockedPairs?.Select(pair => (pair.User.UID, pair.Reason)).ToList();
 
     public async Task<bool> UserBlockPair(UserBlockPairDto dto)
     {
@@ -53,7 +56,7 @@ public sealed partial class ApiController
 
         if (dto.IsBlocked && IsConnected)
         {
-            ExecuteSafely(() => _pairManager.RemoveBlockedPair(dto.User));
+            await ExecutePairUpdateAsync(() => _pairManager.RemovePair(dto.User)).ConfigureAwait(false);
         }
 
         await RefreshBlockedPairsAsync(dto).ConfigureAwait(false);

@@ -2,10 +2,11 @@ using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility.Signatures;
 using MareSynchronos.MareConfiguration;
+using MareSynchronos.Utils;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace MareSynchronos.Interop;
+namespace PlayerSync.Interop.Mitigations;
 
 /// <summary>
 /// When an animation clip is evaluated while a character's skeleton is mid-rebuild during a
@@ -94,9 +95,13 @@ public sealed class AnimationBindGuard : IHostedService, IDisposable
         }
     }
 
+    public bool? IsEnabled => _hook?.IsEnabled;
+
+    public bool TrySetEnabled(bool enabled) => _hook.TrySetEnabled(enabled, _logger);
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _hook?.Enable();
+        TrySetEnabled(_configService.Current.EnableAnimationBindGuard);
         return Task.CompletedTask;
     }
 

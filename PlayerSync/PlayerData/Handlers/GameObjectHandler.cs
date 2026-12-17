@@ -57,6 +57,8 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
                     {
                         return;
                     }
+
+                    Logger.LogTrace("[REDRAW] sender cache trigger: transient kind: {kind}", ObjectKind);
                     Mediator.Publish(new CreateCacheForObjectMessage(this));
                 }
             });
@@ -98,6 +100,7 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
         {
             if (_dalamudUtil.IsOnFrameworkThread && msg.Address != nint.Zero && msg.Address == _getAddress())
             {
+                ++RedrawCount;
                 _gameObjectPresent = false;
                 ModelReady = false;
                 IsRedrawingViaIpcRequest = false;
@@ -117,6 +120,7 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
     public IntPtr Address { get; private set; } = IntPtr.Zero;
     public ulong ContentId { get; }
     public event Action<ushort>? DrawCompleted;
+    public int RedrawCount { get; private set; }
     public DrawCondition CurrentDrawCondition { get; set; } = DrawCondition.None;
     public bool ModelReady
     {
@@ -329,6 +333,8 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
         }
         if ((changedObject || equipDiff || customizeDiff || nameChange) && _isOwnedObject)
         {
+            Logger.LogTrace("[REDRAW] sender cache trigger: actor kind: {kind} actor: {actor:X} objectChanged: {objectChanged} gearChanged: {gearChanged}"
+                + " customizeChanged: {customizeChanged} nameChanged: {nameChanged}", ObjectKind, address, changedObject, equipDiff, customizeDiff, nameChange);
             Mediator.Publish(new CreateCacheForObjectMessage(this));
         }
 
