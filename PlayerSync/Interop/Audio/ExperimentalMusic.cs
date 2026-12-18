@@ -26,17 +26,14 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
         public readonly ulong ObjectId = actor.GameObjectId;
         public Dictionary<string, string> Paths = paths;
         public volatile HashSet<string>? Effects;
-        public Cue? Current
+        public Cue? Current;
+        public (Cue? Source, ushort Emote, int Slot, ushort Timeline) MutedPerformance;
+
+        public void ClearPlayback()
         {
-            get;
-            set
-            {
-                field = value;
-                if (value == null)
-                {
-                    Owner.SetDjPlaying(false);
-                }
-            }
+            Current = null;
+            MutedPerformance = default;
+            Owner.SetDjPlaying(false);
         }
     }
 
@@ -48,6 +45,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
         public bool Playing = true;
         public int Revision;
         public bool Pending;
+        public bool Suppressed;
     }
 
     // Include the emitter field offsets so the hook stays disabled if those offsets change
@@ -66,8 +64,9 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
     private readonly Hook<UpdateTimelineSound>? _updateTimelineSound;
 
     // Penumbra hooks this entry point as ScheduleClipUpdate to select the owning actor's collection
-    [Signature("40 53 55 56 57 48 81 EC ?? ?? ?? ?? 48 8B F9", Fallibility = Fallibility.Fallible)]
-    private readonly nint _playTimelineSound = 0;
+    private unsafe delegate void PlayTimelineSound(TimelineSound* clip);
+    [Signature("40 53 55 56 57 48 81 EC ?? ?? ?? ?? 48 8B F9", DetourName = nameof(OnPlayTimelineSound), Fallibility = Fallibility.Fallible)]
+    private readonly Hook<PlayTimelineSound>? _playTimelineSound = null;
 
     // Both Apricot render passes test the alpha at color + 0x3C before drawing
     private delegate void PrepareEffect(nint instance, byte pass);
@@ -199,11 +198,12 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
         }
 
         UpdateVisualSuppression();
-        if (_updateTimelineSound != null && _playTimelineSound != 0)
+        if (_updateTimelineSound != null && _playTimelineSound != null)
         {
             try
             {
                 _updateTimelineSound.Enable();
+                _playTimelineSound.TrySetEnabled(true, _logger);
                 _logger.LogTrace("[MUSIC] C063 sound routing ready");
             }
             catch (Exception ex)
@@ -222,6 +222,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
     {
         _prepareEffect?.Dispose();
         _drawEffect?.Dispose();
+        _playTimelineSound?.Dispose();
         _updateTimelineSound?.Dispose();
         _playCue?.Dispose();
         _destroyEmitter?.Dispose();
@@ -306,6 +307,22 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
         }
     }
 
+    // sound changes can leave the filtered Penumbra mappings identical
+    public void UpdateMutedPaths(Guid collection, Pair owner, Dictionary<string, string> paths)
+    {
+        lock (_gate)
+        {
+            if (_pairs.TryGetValue(collection, out var pair) && pair.Owner == owner)
+            {
+                pair.Paths = paths;
+                if (pair.Current is { } cue && !paths.ContainsKey(cue.Path))
+                {
+                    RemoveCue(cue);
+                }
+            }
+        }
+    }
+
     public void RemovePairOnFramework(Guid collection, bool resumeNativePlayback = false)
     {
         _dalamudUtil.EnsureIsOnFramework();
@@ -318,7 +335,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
 
             _pairsByActor.TryRemove(pair.Actor, out _);
             _pairsByIndex.Remove(pair.Index);
-            pair.Current = null;
+            pair.ClearPlayback();
             foreach (var cue in _emitters.Values)
             {
                 if (cue.Pair == pair)
@@ -393,7 +410,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
 
             foreach (var pair in _pairs.Values)
             {
-                pair.Current = null;
+                pair.ClearPlayback();
             }
 
             _localCues.Clear();
@@ -403,6 +420,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
             _emitters.Clear();
         }
 
+        _playTimelineSound.TrySetEnabled(false, _logger);
         _updateTimelineSound.TrySetEnabled(false, _logger);
         _prepareEffect.TrySetEnabled(false, _logger);
         _drawEffect.TrySetEnabled(false, _logger);
@@ -576,10 +594,13 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
 
             if (valid)
             {
-                // a new DJ's music can start before the mute takes effect
+                // Keep the emitter silent until the muted mappings are applied
                 if (Enabled && _configService.Current.MuteSyncDjAudio && cue is not TimelineCue)
                 {
+                    cue.Pending = false;
+                    cue.Suppressed = true;
                     cue.Playing = false;
+                    RememberPerformance(pair, cue);
                     pair.Owner.SetDjPlaying(true);
 
                     return;

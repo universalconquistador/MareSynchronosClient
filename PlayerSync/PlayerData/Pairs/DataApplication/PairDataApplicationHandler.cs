@@ -850,6 +850,11 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         linkedToken.ThrowIfCancellationRequested();
         bool adaptiveChanged = IsFilteredByAdaptiveVisibility != dataApplication.FilteredByAdaptiveVisibility;
         SetPairCharacterData(characterData, dataApplication);
+        if (dataApplication.FilteredDjAudio && dataApplication.PlayerSounds is { } sounds && !dataApplication.UpdateModdedPaths && !dataApplication.UpdateManip && _penumbraCollection is { } collection)
+        {
+            _music.UpdateMutedPaths(collection, Pair, sounds);
+        }
+
         _registrationUncommitted = false;
         _currentVersion = sequence;
         LastDataApplicationTime = DateTimeOffset.UtcNow;
@@ -943,11 +948,12 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             characterData = characterData.DeepClone();
             dataApplication.CharacterData = characterData;
             // Keep only the original game paths for DJ detection. No sound replacements go to Penumbra.
-            if (dataApplication.FilteredDjAudio && characterData.FileReplacements.TryGetValue(ObjectKind.Player, out var playerFiles))
+            if (dataApplication.FilteredDjAudio)
             {
-                foreach (var path in playerFiles.SelectMany(file => file.GamePaths).Where(IsSoundPath))
+                dataApplication.PlayerSounds = new(StringComparer.OrdinalIgnoreCase);
+                var playerFiles = characterData.FileReplacements.GetValueOrDefault(ObjectKind.Player);
+                foreach (var path in (playerFiles ?? []).SelectMany(file => file.GamePaths).Where(IsSoundPath))
                 {
-                    dataApplication.PlayerSounds ??= new(StringComparer.OrdinalIgnoreCase);
                     dataApplication.PlayerSounds[path] = path;
                 }
             }
