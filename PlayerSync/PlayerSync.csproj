@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows7.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
 	  <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Platforms>x64</Platforms>
     <Nullable>enable</Nullable>
@@ -47,9 +47,9 @@
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="10.0.15" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.12" />
-    <PackageReference Include="Glamourer.Api" Version="2.8.0" />
+    <PackageReference Include="Glamourer.Api" Version="2.8.2" />
     <PackageReference Include="NReco.Logging.File" Version="1.2.2" />
-    <PackageReference Include="Penumbra.Api" Version="5.15.1" />
+    <PackageReference Include="Penumbra.Api" Version="5.19.2" />
     <PackageReference Include="Penumbra.String" Version="1.0.8" />
     <PackageReference Include="Loci.Api" Version="0.1.0" />
     <PackageReference Include="SixLabors.ImageSharp" Version="3.2.1" />

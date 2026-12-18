@@ -83,6 +83,50 @@ public static class PenumbraMetadata
         }
     }
 
+    public static (byte? Variant, byte? Default) GetWeaponMaterials(string encoded, ushort set, ushort body, ushort variant)
+    {
+        const byte weapon = 13; // Penumbra.GameData.Enums.ObjectType.Weapon
+        byte? fallback = null;
+        try
+        {
+            // IMC is the first META0001 section. Read only its 8-byte identifiers and 6-byte entries.
+            using var compressed = new MemoryStream(Convert.FromBase64String(encoded));
+            using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
+            Span<byte> row = stackalloc byte[WireSections[0].Width];
+            gzip.ReadExactly(row[..(Header.Length + sizeof(int))]);
+            if (!row.StartsWith(Header))
+            {
+                return default;
+            }
+
+            int count = BinaryPrimitives.ReadInt32LittleEndian(row[Header.Length..]);
+            for (int i = 0; i < count; i++)
+            {
+                gzip.ReadExactly(row);
+                if (row[3] != weapon || BinaryPrimitives.ReadUInt16LittleEndian(row) != set || BinaryPrimitives.ReadUInt16LittleEndian(row[4..]) != body)
+                {
+                    continue;
+                }
+
+                if (row[2] == variant)
+                {
+                    return (row[8], fallback);
+                }
+
+                if (row[2] == 0)
+                {
+                    fallback = row[8];
+                }
+            }
+
+            return (null, fallback);
+        }
+        catch (Exception ex) when (ex is IOException or FormatException or InvalidDataException)
+        {
+            return default;
+        }
+    }
+
     public static string NormalizeEmpty(string encoded)
     {
         if (encoded.Length is 0 or > 128)

@@ -356,7 +356,7 @@ public class CompactUi : WindowMediatorSubscriberBase
         {
             if (_uiSharedService.IconButton(FontAwesomeIcon.Eye))
             {
-                Mediator.Publish(new UiToggleMessage(typeof(PairAnalysisViewerUI)));
+                Mediator.Publish(new UiOpenMessage(typeof(PairAnalysisViewerUI)));
             }
         }
         UiSharedService.AttachToolTip("Open Pair Analysis Viewer");

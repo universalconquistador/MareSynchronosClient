@@ -69,6 +69,8 @@ public partial class SettingsUi
         var showCompactStats = _configService.Current.ShowCompactStats;
         var mysterySetting = _configService.Current.MysterySetting;
         var showProfileIcon = _configService.Current.ShowProfileIconByNames;
+        var showVfxIcon = _configService.Current.ShowVfxIconInUiList;
+        var showSfxIcon = _configService.Current.ShowSfxIconInUiList;
         var targetOnPairHover = _configService.Current.TargetPairsOnHover;
         var onHoverTargetType = _configService.Current.OnHoverTargetType;
         var singleClickPairPause = _configService.Current.NoPauseSubmenuForPairsOnMainUi;
@@ -128,6 +130,18 @@ public partial class SettingsUi
                 _configService.Current.DirectPairNameColor = directPairColor;
                 _configService.Save();
             }
+        }
+
+        if (ImGui.Checkbox("Show VFX icon in UI list", ref showVfxIcon))
+        {
+            _configService.Current.ShowVfxIconInUiList = showVfxIcon;
+            _configService.Save();
+        }
+
+        if (ImGui.Checkbox("Show SFX icon in UI list", ref showSfxIcon))
+        {
+            _configService.Current.ShowSfxIconInUiList = showSfxIcon;
+            _configService.Save();
         }
 
         if (ImGui.Checkbox("Target players in game when moused over in the UI list", ref targetOnPairHover))

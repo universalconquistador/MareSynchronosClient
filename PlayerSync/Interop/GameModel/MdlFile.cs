@@ -1,5 +1,7 @@
 using Lumina.Data;
 using Lumina.Extensions;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using static Lumina.Data.Parsing.MdlStructs;
 
@@ -99,6 +101,20 @@ public class MdlFile
         Meshes = new MeshStruct[modelHeader.MeshCount];
         for (var i = 0; i < modelHeader.MeshCount; i++)
             Meshes[i] = MeshStruct.Read(r);
+    }
+
+    // Read material references without loading geometry or bone data.
+    public static ReadOnlySpan<int> GetMaterialNameOffsets(ReadOnlySpan<byte> data, out ReadOnlySpan<byte> strings)
+    {
+        var runtime = data.Slice(checked((int)FileHeaderSize + BitConverter.ToInt32(data[4..])), BitConverter.ToInt32(data[8..]));
+        strings = runtime.Slice(8, BitConverter.ToInt32(runtime[4..]));
+        var header = runtime[(8 + strings.Length)..];
+        var model = MemoryMarshal.Read<ModelHeader>(header);
+        int offset = Unsafe.SizeOf<ModelHeader>() + model.ElementIdCount * 32 + (model.Flags2.HasFlag(ModelFlags2.ExtraLodEnabled) ? 300 : 180)
+            + model.MeshCount * 36 + model.AttributeCount * 4 + model.TerrainShadowMeshCount * 20
+            + model.SubmeshCount * 16 + model.TerrainShadowSubmeshCount * 12;
+
+        return MemoryMarshal.Cast<byte, int>(header.Slice(offset, model.MaterialCount * sizeof(int)));
     }
 
     private ModelFileHeader LoadModelFileHeader(LuminaBinaryReader r)

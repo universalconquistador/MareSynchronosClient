@@ -17,11 +17,31 @@ public sealed partial class PairDataApplicationHandler
     private string _registeredMetadata = string.Empty;
     private bool _registrationUncommitted;
 
+    public bool HasSyncedVfx(string file)
+    {
+        if (!Path.IsPathFullyQualified(file) || _penumbraCollection is not { } collection
+            || !_dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out var index)
+            || address != Pair.Address || !_ipcManager.Penumbra.UsesCollectionOnFramework(index, collection))
+        {
+            return false;
+        }
+
+        return _registeredPaths.Any(entry => entry.Key.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase) && string.Equals(entry.Value.Replace('\\', '/'), file, StringComparison.OrdinalIgnoreCase));
+    }
+
     private AppearanceCheck? PrepareAppearanceCheck(DataApplication application, Dictionary<string, string> paths, string metadata, Guid collection)
     {
         if (!application.IncrementalPlayer || application.IsAppearanceFiltered || _charaHandler is not { } handler
             || !application.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var changes) || changes.Contains(PlayerChanges.ForcedRedraw))
         {
+            return null;
+        }
+
+        // The debug switch can change while the files are downloading
+        if (_configService.Current.DebugDisableExperimentalRedrawHooks)
+        {
+            changes.Add(PlayerChanges.ForcedRedraw);
+
             return null;
         }
 
@@ -196,6 +216,11 @@ public sealed partial class PairDataApplicationHandler
     private AppearanceVerification VerifyDrawnAppearance(DataApplication application, AppearanceCheck check, ushort index, nint address, bool mappingRepaired, bool retriedBindings, ref IEnumerator<PairDataApplicationManager.AppearanceBindings>? scan)
     {
         var app = application.ApplicationBase;
+        if (_configService.Current.DebugDisableExperimentalRedrawHooks)
+        {
+            return RedrawAppearance(check, app, address);
+        }
+
         var meta = check.Metadata;
         bool alreadyRedrawn = check.Handler.RedrawCount != check.RedrawCount;
         bool staleAttributes = !alreadyRedrawn && meta?.HasStaleAttributesOnFramework(address, Logger, app) == true;
@@ -249,6 +274,12 @@ public sealed partial class PairDataApplicationHandler
 
         Logger.LogTrace("[REDRAW] app: {app} recovery redraw fallback: {fallback} staleVisibility: {visibility} bindings: {bindings} staleImcSound: {sound} staleAttributes: {attributes}",
             app, fallback, visibility == false, bindings, staleSound, staleAttributes);
+
+        return RedrawAppearance(check, app, address);
+    }
+
+    private AppearanceVerification RedrawAppearance(AppearanceCheck check, Guid app, nint address)
+    {
         check.Handler.IsRedrawingViaIpcRequest = true;
         try
         {

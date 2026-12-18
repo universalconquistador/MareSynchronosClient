@@ -45,7 +45,7 @@ public sealed partial class ExperimentalMusic
                 var sound = (&clip->FirstSound)[clip->Index];
                 // C063 stores the path relative to the start of the cue payload
                 int offset = *(int*)(clip->Data + 0x0C);
-                if (sound != null && offset > 0 && UpdateTimelineCue(clip, sound, MemoryMarshal.CreateReadOnlySpanFromNullTerminated(clip->Data + offset)))
+                if (offset > 0 && (sound != null || _configService.Current.MuteSyncDjAudio) && UpdateTimelineCue(clip, sound, MemoryMarshal.CreateReadOnlySpanFromNullTerminated(clip->Data + offset)))
                 {
                     // Slot 31 replaces the sound handles using the original cue's path, sound number and position
                     // Only use the live callback argument here, never a stored scheduler address
@@ -65,7 +65,7 @@ public sealed partial class ExperimentalMusic
     {
         // This runs on every active sound update, so filter ordinary effects without allocating or taking the lock
         Span<char> buffer = stackalloc char[260];
-        if (!Encoding.UTF8.TryGetChars(gamePath, buffer, out int length) || !_performanceConfigurationManager.IsDjSound(buffer[..length]) || !sound->IsPlaying() || sound->SoundResourceHandle == null)
+        if (!Encoding.UTF8.TryGetChars(gamePath, buffer, out int length) || !_performanceConfigurationManager.IsDjSound(buffer[..length]))
         {
             return false;
         }
@@ -86,6 +86,13 @@ public sealed partial class ExperimentalMusic
                 return false;
             }
 
+            // a muted C063 still has a live timeline even when its scd has no native sound handle
+            bool playing = sound != null && sound->IsPlaying() && sound->SoundResourceHandle != null;
+            if (!playing && (index == 0 || !pair!.Owner.IsDjAudioFiltered))
+            {
+                return false;
+            }
+
             var current = index == 0 ? _localCues.GetValueOrDefault((nint)clip) : pair!.Current;
             // Leave an existing AVFX cue in control when the same animation also has a timeline sound
             if (current is not null and not TimelineCue || (current is TimelineCue { Live: true } other && other.Address != (nint)clip))
@@ -95,7 +102,7 @@ public sealed partial class ExperimentalMusic
 
             if (current is not TimelineCue { Live: true } cue || cue.Address != (nint)clip || !path.Equals(cue.Path, StringComparison.OrdinalIgnoreCase))
             {
-                cue = new TimelineCue(pair, (nint)clip, path.ToString(), TimelineFile(sound));
+                cue = new TimelineCue(pair, (nint)clip, path.ToString(), playing ? TimelineFile(sound) : string.Empty);
                 if (pair != null)
                 {
                     pair.Current = cue;
@@ -106,11 +113,11 @@ public sealed partial class ExperimentalMusic
                 }
 
                 _logger.LogTrace("[MUSIC] C063 captured index: {index} actor: {actor:X} path: {path} file: {file} sound: {sound} enabled: {enabled}",
-                    index, pair?.Actor, cue.Path, cue.File, sound->SoundNumber, Enabled);
+                    index, pair?.Actor, cue.Path, cue.File, playing ? sound->SoundNumber : 0, Enabled);
             }
 
             cue.LastSeen = Environment.TickCount64;
-            if (cue.Pending || cue.Target == null)
+            if (!playing || cue.Pending || cue.Target == null)
             {
                 return false;
             }

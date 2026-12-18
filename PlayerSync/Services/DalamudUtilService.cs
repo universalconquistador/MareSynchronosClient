@@ -320,6 +320,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     public bool IsSyncPausedByPvP => IsBoundByPvP && _configService.Current.DisableSyncDuringPvP;
     public bool IsInCombat { get; private set; } = false;
     public bool IsPerforming { get; private set; } = false;
+    public bool IsCraftingOrGathering => _condition[ConditionFlag.Crafting] || _condition[ConditionFlag.Gathering] || _condition[ConditionFlag.Fishing];
     public bool IsInCombatOrPerforming => IsInCombat || IsPerforming;
     public bool HasModifiedGameFiles => _gameData.HasModifiedGameDataFiles;
     public uint ClassJobId => _classJobId!.Value;

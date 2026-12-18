@@ -216,7 +216,7 @@ public sealed class CommandManagerService : IDisposable
         }
         else if (string.Equals(splitArgs[0], "pav", StringComparison.OrdinalIgnoreCase))
         {
-            _mediator.Publish(new UiToggleMessage(typeof(PairAnalysisViewerUI)));
+            _mediator.Publish(new UiOpenMessage(typeof(PairAnalysisViewerUI)));
         }
         else if (string.Equals(splitArgs[0], "gpose", StringComparison.OrdinalIgnoreCase))
         {

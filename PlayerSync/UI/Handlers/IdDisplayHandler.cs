@@ -91,23 +91,53 @@ public class IdDisplayHandler
         }
     }
 
-    public void DrawPairText(string id, Pair pair, float textPosX, Func<float> editBoxWidth, bool isDj)
+    public void DrawPairText(string id, Pair pair, float textPosX, float availableWidth, bool isDj)
     {
+        if (availableWidth <= 0)
+        {
+            return;
+        }
+
+        bool showProfileIcon = _mareConfigService.Current.ShowProfileIconByNames && pair.HasProfile && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused() && (!pair.IsOneSidedPair || pair.UserPair.Groups.Any());
+        if (showProfileIcon)
+        {
+            float profileWidth = _uiSharedService.GetIconSize(FontAwesomeIcon.Portrait).X + ImGui.GetStyle().ItemSpacing.X;
+            showProfileIcon = availableWidth > profileWidth;
+            if (showProfileIcon)
+            {
+                availableWidth -= profileWidth;
+            }
+        }
+
         ImGui.SameLine(textPosX);
-        (bool textIsUid, string playerText) = GetPlayerText(pair);
+        ImGui.AlignTextToFramePadding();
         if (!string.Equals(_editEntry, pair.UserData.UID, StringComparison.Ordinal))
         {
-            ImGui.AlignTextToFramePadding();
+            var (textIsUid, playerText) = GetPlayerText(pair);
 
             var filterReasons = pair.AppearanceFilterReasons;
             bool isAppearanceFiltered = filterReasons != AppearanceFilterReason.None;
-            var (usePairColor, pairColor) = isDj ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave()))
-                : isAppearanceFiltered ? (true, ImGui.GetColorU32(ImGuiCol.TextDisabled)) : _uiSharedService.GetPairNameColorForUiList(pair);
+            var (usePairColor, pairColor) = isDj ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave())) : _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
 
+            bool truncated;
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
             using (ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor))
             {
-                ImGui.TextUnformatted(playerText);
+                var textSize = ImGui.CalcTextSize(playerText);
+                truncated = textSize.X > availableWidth;
+                if (truncated)
+                {
+                    // hover and click to the same width as the shortened text
+                    ImGui.Dummy(new(availableWidth, ImGui.GetFrameHeight()));
+                    var start = ImGui.GetItemRectMin();
+                    start.Y += ImGui.GetStyle().FramePadding.Y;
+                    var end = ImGui.GetItemRectMax();
+                    ImGuiP.RenderTextEllipsis(ImGui.GetWindowDrawList(), start, end, end.X, end.X, playerText, textSize);
+                }
+                else
+                {
+                    ImGui.TextUnformatted(playerText);
+                }
             }
 
             if (ImGui.IsItemHovered())
@@ -120,11 +150,19 @@ public class IdDisplayHandler
                 _lastMouseOverUid = id;
 
                 bool showProfile = _mareConfigService.Current.ProfilesShow && _popupTime < DateTime.UtcNow;
-                if (isAppearanceFiltered || !showProfile)
+                if (isAppearanceFiltered)
                 {
-                    ImGui.SetTooltip(isAppearanceFiltered 
-                        ? $"Appearance is being filtered ({filterReasons})" 
-                        : "Left click to switch between UID display and nick" + Environment.NewLine + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine + "Middle Mouse Button to open their profile in a separate window");
+                    UiSharedService.AttachPairNameToolTip(filterReasons, truncated ? playerText : null);
+                }
+                else if (!showProfile)
+                {
+                    var actions = "Left click to switch between UID display and nick" + Environment.NewLine + "Right click to change nick for " + pair.UserData.AliasOrUID
+                        + Environment.NewLine + "Middle Mouse Button to open their profile in a separate window";
+                    UiSharedService.AttachToolTip(truncated ? playerText + UiSharedService.TooltipSeparator + actions : actions);
+                }
+                else if (truncated)
+                {
+                    UiSharedService.AttachToolTip(playerText);
                 }
 
                 if (showProfile && !_popupShown)
@@ -177,9 +215,7 @@ public class IdDisplayHandler
         }
         else
         {
-            ImGui.AlignTextToFramePadding();
-
-            ImGui.SetNextItemWidth(editBoxWidth.Invoke());
+            ImGui.SetNextItemWidth(availableWidth);
             if (ImGui.InputTextWithHint("##" + pair.UserData.UID, "Nick/Notes", ref _editComment, 255, ImGuiInputTextFlags.EnterReturnsTrue))
             {
                 _serverManager.SetNoteForUid(pair.UserData.UID, _editComment);
@@ -194,14 +230,11 @@ public class IdDisplayHandler
             }
             UiSharedService.AttachToolTip("Hit ENTER to save\nRight click to cancel");
         }
-    }
 
-    public void DrawProfileIcon(Pair pair)
-    {
-        if (!_mareConfigService.Current.ShowProfileIconByNames) return; // player doesn't want to show icon
-        if (!pair.HasProfile) return; // pair doesn't have a profile set yet, don't show icon
-        if (pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused()) return; // paused, don't show icon
-        if (!pair.UserPair.Groups.Any() && pair.IsOneSidedPair) return; // we don't share a syncshell and one-sided pair
+        if (!showProfileIcon)
+        {
+            return;
+        }
 
         ImGui.SameLine();
         ImGui.AlignTextToFramePadding();
