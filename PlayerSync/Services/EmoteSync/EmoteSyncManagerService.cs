@@ -27,7 +27,7 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
 
     private readonly object _stateLock = new();
 
-    EmoteTimeSyncService _timeSync = new();
+    private readonly EmoteTimeSyncService _timeSync = new();
     private CancellationTokenSource? _timeSyncCts;
     private Task? _timeSyncTask;
     private bool _timeSyncEnabled;
@@ -88,15 +88,17 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
     {
         _logger.LogDebug("EmoteSync manager started.");
         Mediator.Subscribe<EmoteSyncUpdateMessage>(this, (msg) => ApplyGroupUpdate(msg.Dto));
-        Mediator.Subscribe<EmoteSyncStartMessage>(this, (msg) => _ = HandleScheduledEmoteActionAsync(msg.Dto));
-        Mediator.Subscribe<ConnectedMessage>(this, (__) => _ = OnServerConnect());
+        Mediator.Subscribe<EmoteSyncStartMessage>(this, (msg) => _ = HandleScheduledEmoteActionAsync(msg.Dto, _dalamudUtilService.ApplicationStopping));
+        Mediator.Subscribe<ConnectedMessage>(this, (__) => _ = ResetConnectionAsync());
+        Mediator.Subscribe<DisconnectedMessage>(this, (__) => _ = ResetConnectionAsync());
         return Task.CompletedTask;
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _logger.LogDebug("EmoteSync manager stopping.");
-        await SetTimeSyncEnabledAsync(false).ConfigureAwait(false);
+        UnsubscribeAll();
+        await ResetConnectionAsync().ConfigureAwait(false);
         _logger.LogDebug("EmoteSync manager stopped.");
     }
 
@@ -104,6 +106,7 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
     {
         _timeSyncCts?.Cancel();
         _timeSyncCts?.Dispose();
+        _timeSync.Dispose();
     }
 
     public async Task<string?> GetCurrentLobbyHostAsync()
@@ -116,7 +119,10 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
 
     public async Task SetGameServerHostAsync(string? host)
     {
-        await _timeSync.SetGameServerHostAsync(host).ConfigureAwait(false);
+        if (!_dalamudUtilService.ApplicationStopping.IsCancellationRequested)
+        {
+            await _timeSync.SetGameServerHostAsync(host).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -129,14 +135,14 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
 
         lock (_stateLock)
         {
-            if (_timeSyncEnabled == isEnabled)
+            if (_timeSyncEnabled == isEnabled || (isEnabled && _dalamudUtilService.ApplicationStopping.IsCancellationRequested))
                 return;
 
             _timeSyncEnabled = isEnabled;
 
             if (isEnabled)
             {
-                _timeSyncCts = new CancellationTokenSource();
+                _timeSyncCts = CancellationTokenSource.CreateLinkedTokenSource(_dalamudUtilService.ApplicationStopping);
                 _timeSyncTask = RunTimeSyncLoopAsync(_timeSyncCts.Token);
             }
             else
@@ -180,13 +186,12 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
         _timeSync.Reset();
     }
 
-    public async Task RequestTimeSyncNowAsync()
+    private async Task RequestTimeSyncNowAsync(CancellationToken cancellationToken)
     {
         if (!_apiController.IsConnected)
         {
             _logger.LogDebug("Skipping time sync request, not connected.");
-            await SetTimeSyncEnabledAsync(false).ConfigureAwait(false);
-            await _timeSync.StopGameServerPingAsync().ConfigureAwait(false);
+            // The disconnect handler stops the loop. It cannot await its own task.
             return;
         }
 
@@ -200,7 +205,7 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
 
         try
         {
-            ServerTimeResponseDto response = await _apiController.GetServerTime(request).ConfigureAwait(false);
+            ServerTimeResponseDto response = await _apiController.GetServerTime(request, cancellationToken).ConfigureAwait(false);
             _logger.LogTrace("Response ticks: {t1}, {t2}", response.ClientSendUtcTicks.ToString(), response.ServerSendUtcTicks.ToString());
 
             long clientReceiveUtcTicks = DateTime.UtcNow.Ticks;
@@ -208,7 +213,7 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
 
             _timeSync.AcceptSample(response, clientReceiveUtcTicks, clientReceiveStopwatchTicks);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogDebug(ex, "Failed to synchronize emote server time.");
         }
@@ -416,14 +421,14 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
             await Task.Delay(100).ConfigureAwait(false);
         }
 
-        await SendEmoteSyncLeave().ConfigureAwait(false);
-        await SetTimeSyncEnabledAsync(false).ConfigureAwait(false);
-        await _timeSync.StopGameServerPingAsync().ConfigureAwait(false);
-        _timeSync.Reset();
-        ClearGroupState();
+        if (!_dalamudUtilService.ApplicationStopping.IsCancellationRequested)
+        {
+            await SendEmoteSyncLeave().ConfigureAwait(false);
+            await ResetConnectionAsync().ConfigureAwait(false);
+        }
     }
 
-    private async Task OnServerConnect()
+    private async Task ResetConnectionAsync()
     {
         await SetTimeSyncEnabledAsync(false).ConfigureAwait(false);
         await _timeSync.StopGameServerPingAsync().ConfigureAwait(false);
@@ -437,12 +442,12 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
 
         try
         {
-            await RequestTimeSyncNowAsync().ConfigureAwait(false);
+            await RequestTimeSyncNowAsync(cancellationToken).ConfigureAwait(false);
 
             while (!cancellationToken.IsCancellationRequested)
             {
                 await Task.Delay(TimeSyncInterval, cancellationToken).ConfigureAwait(false);
-                await RequestTimeSyncNowAsync().ConfigureAwait(false);
+                await RequestTimeSyncNowAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -461,12 +466,7 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
 
     private async Task ExecuteScheduledAsync()
     {
-        ExecuteEmote((uint)EmoteId);
-    }
-
-    private unsafe void ExecuteEmote(uint id)
-    {
-
+        var id = (uint)EmoteId;
         var emote = GetEmoteById(id);
 
         if (emote == null)
@@ -475,7 +475,7 @@ public sealed class EmoteSyncManagerService : MediatorSubscriberBase, IHostedSer
             return;
         }
 
-        _ = _dalamudUtilService.RunOnFrameworkThread(() => ExecuteEmoteById((ushort)id));
+        await _dalamudUtilService.RunOnFrameworkThread(() => ExecuteEmoteById((ushort)id), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
     }
 
     private static EmoteAction GetEmoteAction(Emote emote)

@@ -248,7 +248,9 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
             var result = _glamourerRevert.Invoke(idx, LockCode);
             logger.LogTrace("[REDRAW] Glamourer.RevertState app: {app} index: {index} actor: {actor:X} result: {result}", applicationId, idx, address, result);
 
-            return result is GlamourerApiEc.Success or GlamourerApiEc.NothingDone or GlamourerApiEc.InvalidKey or GlamourerApiEc.ActorNotHuman;
+            // A rejected revert should not block normal reapplication, but it is still outstanding at unload.
+            return result is GlamourerApiEc.Success or GlamourerApiEc.NothingDone
+                || (!_dalamudUtil.ApplicationStopping.IsCancellationRequested && result is GlamourerApiEc.InvalidKey or GlamourerApiEc.ActorNotHuman);
         }
         catch
         {

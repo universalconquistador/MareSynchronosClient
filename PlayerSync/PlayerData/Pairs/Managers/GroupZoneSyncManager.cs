@@ -127,7 +127,7 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
             return;
         }
 
-        var newCts = new CancellationTokenSource();
+        var newCts = CancellationTokenSource.CreateLinkedTokenSource(_dalamudUtilService.ApplicationStopping);
         CancellationTokenSource? oldCts;
 
         lock (_zoneSyncLock)
@@ -252,7 +252,7 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
             var location = _dalamudUtilService.GetMapData();
 
             return (location, _dalamudUtilService.GetZoneId(), _dalamudUtilService.GetZoneSyncArea(location.TerritoryId), _dalamudUtilService.IsBoundByDuty, _dalamudUtilService.IsPvPExcludingDen);
-        }).ConfigureAwait(false);
+        }, token).ConfigureAwait(false);
 
         token.ThrowIfCancellationRequested();
         if (!IsZoneAllowed(_zoneSyncConfigService.Current, ownLocation, area, isDuty, isPvp))

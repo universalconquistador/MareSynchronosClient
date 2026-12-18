@@ -45,6 +45,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     private readonly IGameConfig _gameConfig;
     private readonly BlockedCharacterHandler _blockedCharacterHandler;
     private readonly IFramework _framework;
+    private readonly IGameLifecycle _gameLifecycle;
     private readonly IGameGui _gameGui;
     private readonly ILogger<DalamudUtilService> _logger;
     private readonly IObjectTable _objectTable;
@@ -75,7 +76,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     private readonly unsafe delegate* unmanaged<Framework*, int, bool, byte*> _getExVersion;
 
     public DalamudUtilService(ILogger<DalamudUtilService> logger, IClientState clientState, IObjectTable objectTable, IFramework framework,
-        IGameGui gameGui, ICondition condition, IDataManager gameData, ITargetManager targetManager, IGameConfig gameConfig,
+        IGameLifecycle gameLifecycle, IHostApplicationLifetime lifetime, IGameGui gameGui, ICondition condition, IDataManager gameData, ITargetManager targetManager, IGameConfig gameConfig,
         IGameInteropProvider gameInteropProvider, BlockedCharacterHandler blockedCharacterHandler, MareMediator mediator, PerformanceCollectorService performanceCollector,
         MareConfigService configService)
     {
@@ -83,6 +84,8 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         _clientState = clientState;
         _objectTable = objectTable;
         _framework = framework;
+        _gameLifecycle = gameLifecycle;
+        ApplicationStopping = lifetime.ApplicationStopping;
         _gameGui = gameGui;
         _targetManager = targetManager;
         _condition = condition;
@@ -311,6 +314,9 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     public bool IsInGpose { get; private set; } = false;
     public bool IsLoggedIn { get; private set; }
     public bool IsOnFrameworkThread => _framework.IsInFrameworkUpdateThread;
+    public CancellationToken ApplicationStopping { get; }
+    public bool IsGameUnloading => _framework.IsFrameworkUnloading || _gameLifecycle.GameShuttingDownToken.IsCancellationRequested
+        || _gameLifecycle.DalamudUnloadingToken.IsCancellationRequested;
     public bool IsZoning => _condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51];
     public bool IsBoundByDuty { get; set; } = false;
     public bool IsBoundByPvP { get; set; } = false;
@@ -1000,27 +1006,80 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
     }
 
+    public CancellationTokenSource CreateCleanupTokenSource(CancellationToken cancellationToken = default)
+        => CancellationTokenSource.CreateLinkedTokenSource(_gameLifecycle.GameShuttingDownToken, _gameLifecycle.DalamudUnloadingToken, cancellationToken);
+
+    // normal cleanup needs a live framework. managed cleanup must also run if the game exits during a reload
+    public async Task RunCleanupAsync(System.Action cleanup, CancellationToken cancellationToken = default, [CallerMemberName] string caller = "")
+    {
+        if (!IsGameUnloading)
+        {
+            using var shutdown = CreateCleanupTokenSource(cancellationToken);
+            // limit queued work on unload, including a normal revert queued before stopping
+            // RunOnTick cancels work that has not started and awaits any callback already running
+            using var registration = ApplicationStopping.Register(() => shutdown.CancelAfter(TimeSpan.FromMilliseconds(250)));
+            bool started = false;
+            try
+            {
+                await RunOnFrameworkThread(() =>
+                {
+                    started = true;
+                    cleanup();
+                }, shutdown.Token).ConfigureAwait(false);
+
+                return;
+            }
+            catch (OperationCanceledException) when (!started && (shutdown.IsCancellationRequested || IsGameUnloading))
+            {
+                if (!IsGameUnloading)
+                {
+                    _logger.LogWarning("Framework cleanup for {caller} missed the unload deadline. Running managed cleanup only", caller);
+                }
+            }
+        }
+
+        cleanup();
+    }
+
     public Task<T> RunAfterFrameworkTicks<T>(Func<T> action, int ticks, CancellationToken token)
     {
         return _framework.RunOnTick(action, delayTicks: ticks, cancellationToken: token);
     }
 
-    public async Task RunOnFrameworkThread(System.Action act, [CallerMemberName] string callerMember = "", [CallerFilePath] string callerFilePath = "", [CallerLineNumber] int callerLineNumber = 0)
+    public async Task RunOnFrameworkThread(System.Action act, CancellationToken cancellationToken = default, [CallerMemberName] string callerMember = "", [CallerFilePath] string callerFilePath = "", [CallerLineNumber] int callerLineNumber = 0)
     {
+        if (!cancellationToken.CanBeCanceled)
+        {
+            cancellationToken = ApplicationStopping;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_framework.IsFrameworkUnloading)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
         var fileName = Path.GetFileNameWithoutExtension(callerFilePath);
         await _performanceCollector.LogPerformance(this, $"RunOnFramework:Act/{fileName}>{callerMember}:{callerLineNumber}", async () =>
         {
             if (_framework.IsInFrameworkUpdateThread)
             {
                 act();
+
                 return;
             }
-            await _framework.RunOnFrameworkThread(act).ConfigureAwait(false);
+            await _framework.RunOnTick(act, cancellationToken: cancellationToken).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 
-    public async Task<T> RunOnFrameworkThread<T>(Func<T> func, [CallerMemberName] string callerMember = "", [CallerFilePath] string callerFilePath = "", [CallerLineNumber] int callerLineNumber = 0)
+    public async Task<T> RunOnFrameworkThread<T>(Func<T> func, CancellationToken cancellationToken = default, [CallerMemberName] string callerMember = "", [CallerFilePath] string callerFilePath = "", [CallerLineNumber] int callerLineNumber = 0)
     {
+        if (!cancellationToken.CanBeCanceled) cancellationToken = ApplicationStopping;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_framework.IsFrameworkUnloading)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
         var fileName = Path.GetFileNameWithoutExtension(callerFilePath);
         return await _performanceCollector.LogPerformance(this, $"RunOnFramework:Func<{typeof(T)}>/{fileName}>{callerMember}:{callerLineNumber}", async () =>
         {
@@ -1028,7 +1087,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
             {
                 return func();
             }
-            return await _framework.RunOnFrameworkThread(func).ConfigureAwait(false);
+            return await _framework.RunOnTick(func, cancellationToken: cancellationToken).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 
@@ -1060,7 +1119,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var state = await RunOnFrameworkThread(() => handler.GetChareacterDrawStateFromFramework()).ConfigureAwait(false);
+            var state = await RunOnFrameworkThread(() => handler.GetChareacterDrawStateFromFramework(), cancellationToken: ct).ConfigureAwait(false);
             if (state.State == DrawState.Ready)
             {
                 return DrawWaitResult.Ready;
@@ -1100,7 +1159,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
                 _logger.LogTrace("[{guid}]- Draw state for {contentId}/{objectKind} is {state}", redrawId, contentId, objectKind, state);
 
                 return state;
-            }).ConfigureAwait(false);
+            }, cancellationToken: ct).ConfigureAwait(false);
 
             if (drawState.State == DrawState.Ready && charaHandler?.IsRedrawingViaIpcRequest != true)
             {

@@ -354,7 +354,8 @@ public sealed partial class PairDataApplicationManager
                 var (priority, distance) = GetAdaptivePriority(pair);
                 Logger.LogDebug("[ADAPTIVE] Filtering {pair}. Priority: {priority} Distance: {distance:F1}.", pair.PairUIDName, priority, distance);
                 // The normal pipeline checks the latest budget again before applying the cached appearance
-                _ = Task.Run(() => ApplyPairDataAsync(pair, queuedData: null, force: false, filterAppearance: false, loadMode: AppearanceLoadMode.Normal));
+                var token = PipelineToken;
+                _ = _pairManager.RunPairWorkAsync(() => Task.Run(() => ApplyPairDataAsync(pair, queuedData: null, force: false, filterAppearance: false, loadMode: AppearanceLoadMode.Normal, token)));
 
                 if (candidates.Count == 0)
                 {
@@ -393,7 +394,7 @@ public sealed partial class PairDataApplicationManager
         }
 
         var config = _performanceConfig.Current;
-        var cancellationToken = _dataApplicationPipelineTopLevelCts!.Token;
+        var cancellationToken = PipelineToken;
         long now = Environment.TickCount64;
         int interval = Math.Clamp(config.PairVisibilityUpdateFrequencySeconds, 15, 120);
         long lastScan = Volatile.Read(ref _lastAdaptiveScan);
@@ -421,7 +422,7 @@ public sealed partial class PairDataApplicationManager
         if (refreshNearby)
         {
             _nextAdaptiveCheck = now + 1000;
-            var nearby = await _dalamudUtilService.RunOnFrameworkThread(_dalamudUtilService.GetVisiblePairLoadingInfoOnFramework).WaitAsync(cancellationToken).ConfigureAwait(false);
+            var nearby = await _dalamudUtilService.RunOnFrameworkThread(_dalamudUtilService.GetVisiblePairLoadingInfoOnFramework, cancellationToken: cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
             lock (_applyDataLock)

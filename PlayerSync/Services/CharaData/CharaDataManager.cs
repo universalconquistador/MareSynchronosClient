@@ -150,7 +150,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
 
     public async Task ApplyCharaDataToGposeTarget(CharaDataMetaInfoDto dataMetaInfoDto)
     {
-        var charaName = await _dalamudUtilService.RunOnFrameworkThread(() => _dalamudUtilService.GetGposeTargetOnFramework()?.Name.ToString()).ConfigureAwait(false);
+        var charaName = await _dalamudUtilService.RunOnFrameworkThread(() => _dalamudUtilService.GetGposeTargetOnFramework()?.Name.ToString(), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
         if (charaName == null)
         {
             return;
@@ -172,7 +172,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
 
     public async Task ApplyOwnDataToGposeTarget(CharaDataFullExtendedDto dataDto)
     {
-        var charaName = await _dalamudUtilService.RunOnFrameworkThread(() => _dalamudUtilService.GetGposeTargetOnFramework()?.Name.ToString()).ConfigureAwait(false);
+        var charaName = await _dalamudUtilService.RunOnFrameworkThread(() => _dalamudUtilService.GetGposeTargetOnFramework()?.Name.ToString(), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
         if (charaName == null)
         {
             return;
@@ -220,7 +220,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                 {
                     _ipcManager.Brio.SetPose(actor, poseJson);
                 }
-            }).ConfigureAwait(false);
+            }, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
         });
     }
 
@@ -240,7 +240,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                 {
                     _ipcManager.Brio.SetPose(actor, poseJson);
                 }
-            }).ConfigureAwait(false);
+            }, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
         });
     }
 
@@ -257,7 +257,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
             {
                 _ipcManager.Brio.ApplyTransform(actor, pose.WorldData.Value);
             }
-        });
+        }, _dalamudUtilService.ApplicationStopping);
     }
 
     public Task ApplyWorldDataToGPoseTarget(PoseEntry pose)
@@ -269,7 +269,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
             {
                 _ipcManager.Brio.ApplyTransform(actor, worldData);
             }
-        });
+        }, _dalamudUtilService.ApplicationStopping);
     }
 
     public void AttachWorldData(PoseEntry pose, CharaDataExtendedUpdateDto updateDto)
@@ -295,7 +295,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                 }
 
                 return data;
-            }).ConfigureAwait(false);
+            }, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
             if (worldData == default)
             {
                 return;
@@ -313,7 +313,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
             var actor = _dalamudUtilService.GetGposeTargetOnFramework();
 
             return (_dalamudUtilService.IsInGpose && actor?.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Pc, actor?.Name.ToString() ?? "Invalid Target");
-        });
+        }, _dalamudUtilService.ApplicationStopping);
     }
 
     public void CancelDataApplication()
@@ -516,7 +516,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
             {
                 var target = await _dalamudUtilService.RunOnFrameworkThread(() =>
                     (Present: _dalamudUtilService.GetGposeCharacterFromObjectTableByName(charaName) != null,
-                        IsSelf: string.Equals(_dalamudUtilService.GetPlayerName(), charaName, StringComparison.Ordinal))).ConfigureAwait(false);
+                        IsSelf: string.Equals(_dalamudUtilService.GetPlayerName(), charaName, StringComparison.Ordinal)), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
                 if (!target.Present)
                 {
                     return;
@@ -532,6 +532,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                     extractedFiles[entry.Key] = entry.Value;
                 }
 
+                _dalamudUtilService.ApplicationStopping.ThrowIfCancellationRequested();
                 DataApplicationProgress = "Applying MCDF data";
 
                 var extended = await CharaDataMetaInfoExtendedDto.Create(new(charaFile.FilePath, new UserData(string.Empty)), _dalamudUtilService)
@@ -539,7 +540,11 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                 await ApplyDataAsync(applicationId, charaName, () => _dalamudUtilService.GetGposeCharacterFromObjectTableByName(charaName),
                     target.IsSelf, true, false, extended,
                     extractedFiles, charaFile.CharaFileData.ManipulationData, charaFile.CharaFileData.GlamourerData,
-                    charaFile.CharaFileData.CustomizePlusData, CancellationToken.None).ConfigureAwait(false);
+                    charaFile.CharaFileData.CustomizePlusData, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_dalamudUtilService.ApplicationStopping.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -593,12 +598,12 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
     {
         var task = Task.Run(async () =>
         {
-            var newActor = await _dalamudUtilService.RunOnFrameworkThread(() => _ipcManager.Brio.SpawnActor()?.Name.ToString()).ConfigureAwait(false);
+            var newActor = await _dalamudUtilService.RunOnFrameworkThread(() => _ipcManager.Brio.SpawnActor()?.Name.ToString(), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
             if (newActor == null)
             {
                 return null;
             }
-            await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(1), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
             await ApplyCharaData(charaDataDownloadDto, newActor).ConfigureAwait(false);
 
             return _characterHandler.HandledCharaData.FirstOrDefault(f => string.Equals(f.Name, newActor, StringComparison.Ordinal));
@@ -612,12 +617,12 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
     {
         var task = Task.Run(async () =>
         {
-            var newActor = await _dalamudUtilService.RunOnFrameworkThread(() => _ipcManager.Brio.SpawnActor()?.Name.ToString()).ConfigureAwait(false);
+            var newActor = await _dalamudUtilService.RunOnFrameworkThread(() => _ipcManager.Brio.SpawnActor()?.Name.ToString(), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
             if (newActor == null)
             {
                 return null;
             }
-            await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(1), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
             await ApplyCharaData(charaDataMetaInfoDto, newActor).ConfigureAwait(false);
 
             return _characterHandler.HandledCharaData.FirstOrDefault(f => string.Equals(f.Name, newActor, StringComparison.Ordinal));
@@ -764,7 +769,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
 
         UiBlockingComputation = DataApplicationTask = Task.Run(async () =>
         {
-            var chara = await _dalamudUtilService.GetPlayerNameAsync().ConfigureAwait(false);
+            var chara = await _dalamudUtilService.RunOnFrameworkThread(_dalamudUtilService.GetPlayerName, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
             await DownloadAndAplyDataAsync(chara, downloadDto, metaInfoDto, _gposeCompressedAlternateUsage).ConfigureAwait(false);
         });
     }
@@ -783,7 +788,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                 ICharacter? actor = _dalamudUtilService.IsInGpose ? _dalamudUtilService.GetGposeCharacterFromObjectTableByName(local.Name.ToString()) : local;
 
                 return actor == null ? null : _ipcManager.Brio.GetPose(actor);
-            }).ConfigureAwait(false);
+            }, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
             if (poseData == null)
             {
                 return;
@@ -811,12 +816,12 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                 }
 
                 return actor.Name.ToString();
-            }).ConfigureAwait(false);
+            }, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
             if (newActor == null)
             {
                 return;
             }
-            await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(1), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
             McdfApplyToTarget(newActor);
             if (McdfApplicationTask != null)
             {
@@ -864,7 +869,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                         _ipcManager.Brio.ApplyTransform(currentActor, worldData);
                     }
                 }
-            }).ConfigureAwait(false);
+            }, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
         });
     }
 
@@ -889,6 +894,25 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
         {
             _dalamudUtilService.GposeTarget = (FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)gposeActor.Address;
         }
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        UnsubscribeAll();
+        try
+        {
+            await Task.WhenAll(_uploadCts.CancelAsync(), DataApplicationTask ?? Task.CompletedTask, McdfApplicationTask ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_dalamudUtilService.ApplicationStopping.IsCancellationRequested)
+        {
+            // ehe active appearance application was cancelled
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Character data application did not finish cleanly during shutdown");
+        }
+
+        await _dalamudUtilService.RunCleanupAsync(_characterHandler.RevertAllOnShutdown, cancellationToken).ConfigureAwait(false);
     }
 
     protected override void Dispose(bool disposing)
@@ -924,12 +948,12 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
     private async Task ApplyDataAsync(Guid applicationId, string charaName, Func<ICharacter?> getActor, bool isSelf, bool isGpose, bool autoRevert,
         CharaDataMetaInfoExtendedDto metaInfo, Dictionary<string, string> modPaths, string? manipData, string? glamourerData, string? customizeData, CancellationToken token)
     {
-        Guid? cPlusId = null;
+        HandledCharaDataEntry? entry = null;
         Guid penumbraCollection = Guid.Empty;
-        bool startedApplying = false;
         bool succeeded = false;
         try
         {
+            token.ThrowIfCancellationRequested();
             DataApplicationProgress = "Reverting previous Application";
             Logger.LogTrace("[{appId}] Reverting chara {chara}", applicationId, charaName);
             bool reverted = await _characterHandler.RevertHandledChara(charaName, isGpose).ConfigureAwait(false);
@@ -955,13 +979,21 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                     {
                         throw new InvalidDataException($"Cannot create temporary collection for {charaName}.");
                     }
-                    startedApplying = true;
-                    _ipcManager.Penumbra.AssignTemporaryCollectionOnFramework(penumbraCollection, actor.ObjectIndex);
+                    if (!_ipcManager.Penumbra.AssignTemporaryCollectionOnFramework(penumbraCollection, actor.ObjectIndex))
+                        throw new InvalidDataException($"Cannot assign temporary collection for {charaName}.");
+
+                    entry = new(charaName, isSelf, null, metaInfo, isGpose)
+                    {
+                        Address = actor.Address,
+                        ObjectIndex = actor.ObjectIndex,
+                        GameObjectId = actor.GameObjectId
+                    };
+                    getActor = () => _characterHandler.ResolveActorOnFramework(entry);
                     _ipcManager.Penumbra.SetTemporaryModsOnFramework(Logger, applicationId, penumbraCollection, modPaths, metaInfo.Uploader.UID);
                     _ipcManager.Penumbra.SetManipulationDataOnFramework(Logger, applicationId, penumbraCollection, manipData ?? string.Empty);
 
                     return true;
-                }).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
                 if (!present)
                 {
                     return;
@@ -975,7 +1007,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                         var actor = getActor();
 
                         return actor == null ? DrawState.Missing : _dalamudUtilService.GetCharacterDrawStateFromFramework(actor.Address).State;
-                    }).ConfigureAwait(false);
+                    }, token).ConfigureAwait(false);
                     if (state == DrawState.Ready)
                     {
                         break;
@@ -997,10 +1029,10 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                         {
                             return false;
                         }
-                        _ipcManager.Glamourer.ApplyAllOnFramework(actor.ObjectIndex, glamourerData, applicationId);
+                        entry!.GlamourerApplied = _ipcManager.Glamourer.ApplyAllOnFramework(actor.ObjectIndex, glamourerData, applicationId);
 
                         return true;
-                    }).ConfigureAwait(false);
+                    }, token).ConfigureAwait(false);
                     if (!present)
                     {
                         return;
@@ -1015,7 +1047,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                             var actor = getActor();
 
                             return actor == null ? DrawState.Missing : _dalamudUtilService.GetCharacterDrawStateFromFramework(actor.Address).State;
-                        }).ConfigureAwait(false);
+                        }, token).ConfigureAwait(false);
                         if (state != DrawState.Loading)
                         {
                             break;
@@ -1034,7 +1066,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                     _ipcManager.Penumbra.RedrawOnFramework(Logger, applicationId, actor.Address);
 
                     return true;
-                }).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
                 if (!present)
                 {
                     return;
@@ -1050,7 +1082,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
 
                         return actor == null ? DrawState.Missing
                             : _dalamudUtilService.GetCharacterDrawStateFromFramework(actor.Address).State;
-                    }).ConfigureAwait(false);
+                    }, token).ConfigureAwait(false);
                     if (state != DrawState.Loading)
                     {
                         break;
@@ -1061,16 +1093,18 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                 present = await _dalamudUtilService.RunOnFrameworkThread(() =>
                 {
                     var actor = getActor();
-                    _ipcManager.Penumbra.RemoveTemporaryCollectionOnFramework(Logger, applicationId, penumbraCollection);
-                    penumbraCollection = Guid.Empty;
+                    if (_ipcManager.Penumbra.RemoveTemporaryCollectionOnFramework(Logger, applicationId, penumbraCollection))
+                        penumbraCollection = Guid.Empty;
                     if (actor == null)
                     {
                         return false;
                     }
-                    cPlusId = _ipcManager.CustomizePlus.SetBodyScaleOnFramework(actor.ObjectIndex, decodedScale);
+                    var profile = _ipcManager.CustomizePlus.SetBodyScaleOnFramework(actor.ObjectIndex, decodedScale);
+                    if (profile.HasValue && profile != Guid.Empty)
+                        entry = entry! with { CustomizePlus = profile };
 
                     return true;
-                }).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
                 if (!present)
                 {
                     return;
@@ -1080,8 +1114,12 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
             {
                 if (penumbraCollection != Guid.Empty)
                 {
-                    await _dalamudUtilService.RunOnFrameworkThread(() =>
-                        _ipcManager.Penumbra.RemoveTemporaryCollectionOnFramework(Logger, applicationId, penumbraCollection)).ConfigureAwait(false);
+                    await _dalamudUtilService.RunCleanupAsync(() =>
+                    {
+                        if (!_dalamudUtilService.IsGameUnloading && _dalamudUtilService.IsOnFrameworkThread
+                            && !_ipcManager.Penumbra.RemoveTemporaryCollectionOnFramework(Logger, applicationId, penumbraCollection))
+                            Logger.LogWarning("Could not remove temporary collection {collection} for {name}", penumbraCollection, charaName);
+                    }).ConfigureAwait(false);
                 }
             }
             if (autoRevert)
@@ -1098,7 +1136,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
             else
             {
                 Logger.LogTrace("[{appId}] Adding {name} to handled objects", applicationId, charaName);
-                _characterHandler.AddHandledChara(new HandledCharaDataEntry(charaName, isSelf, cPlusId, metaInfo, isGpose));
+                _characterHandler.AddHandledChara(entry!);
                 succeeded = true;
             }
         }
@@ -1112,9 +1150,9 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
             {
                 DataApplicationProgress = "Application finished. Reverting Character...";
             }
-            if (autoRevert || (startedApplying && !succeeded))
+            if (entry != null && !succeeded)
             {
-                await _characterHandler.RevertChara(charaName, cPlusId, isGpose).ConfigureAwait(false);
+                await _characterHandler.RevertCharaAsync(entry).ConfigureAwait(false);
             }
             if (!_dalamudUtilService.IsInGpose)
             {
@@ -1155,8 +1193,10 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
     private async Task DownloadAndAplyDataAsync(string charaName, CharaDataDownloadDto charaDataDownloadDto, CharaDataMetaInfoDto metaInfo,
         CompressedAlternateUsage compressedAlternateUsage, bool autoRevert = true, Func<ICharacter?>? getActor = null, bool gposeTarget = false)
     {
+        _dalamudUtilService.ApplicationStopping.ThrowIfCancellationRequested();
         _applicationCts = _applicationCts.CancelRecreate();
-        var token = _applicationCts.Token;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_applicationCts.Token, _dalamudUtilService.ApplicationStopping);
+        var token = linked.Token;
         bool isGpose = gposeTarget || _dalamudUtilService.IsInGpose;
         getActor ??= isGpose
             ? () => _dalamudUtilService.GetGposeCharacterFromObjectTableByName(charaName)
@@ -1166,7 +1206,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
             var actor = getActor();
 
             return actor == null ? (bool?)null : string.Equals(_dalamudUtilService.GetPlayerName(), actor.Name.ToString(), StringComparison.Ordinal);
-        }).ConfigureAwait(false);
+        }, token).ConfigureAwait(false);
         if (isSelf == null)
         {
             return;
@@ -1259,7 +1299,7 @@ public sealed partial class CharaDataManager : DisposableMediatorSubscriberBase
                 {
                     _ipcManager.Brio.DespawnActor(character);
                 }
-            }).ConfigureAwait(false);
+            }, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
         });
     }
 }

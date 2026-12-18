@@ -25,6 +25,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
     private long _currentFileProgress = 0;
     private CancellationTokenSource _scanCancellationTokenSource = new();
     private readonly CancellationTokenSource _periodicCalculationTokenSource = new();
+    private readonly CancellationToken _storageToken;
     public static readonly IImmutableList<string> AllowedFileExtensions =
         [".mdl", ".tex", ".mtrl", ".tmb", ".pap", ".avfx", ".atex", ".sklb", ".eid", ".phyb", ".pbd", ".scd", ".skp", ".shpk", ".json"];
     private static readonly HashSet<string> AllowedFileExtension = new(AllowedFileExtensions, StringComparer.OrdinalIgnoreCase);
@@ -33,6 +34,8 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
     private const int ScanBatchSize = 5000;
     private const int WatcherBufferSize = 64 * 1024;
     private int _disposed;
+    private readonly TaskCompletionSource _workersStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _workers = 1;
     private int _isScanRunning;
     private bool _haveNotifiedLowDiskSpace = false;
     private bool _hasFirstScanCompleted = false;
@@ -55,6 +58,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
         _performanceCollector = performanceCollector;
         _dalamudUtil = dalamudUtil;
         _fileCompactor = fileCompactor;
+        _storageToken = _periodicCalculationTokenSource.Token;
 
         if (_configService.Current.UseCompactor && OperatingSystem.IsWindows() && !_dalamudUtil.IsWine && Directory.Exists(_configService.Current.CacheFolder))
         {
@@ -107,7 +111,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
             InvokeScan();
         }
 
-        _ = RunPeriodicStorageCalculationAsync(_periodicCalculationTokenSource.Token);
+        _ = RunPeriodicStorageCalculationAsync(_storageToken);
     }
 
     public long CurrentFileProgress => Interlocked.Read(ref _currentFileProgress);
@@ -408,6 +412,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
             return;
         }
 
+        Interlocked.Increment(ref _workers);
         var delay = TimeSpan.FromSeconds(5);
         var debounceStartedAt = Stopwatch.GetTimestamp();
         try
@@ -505,6 +510,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
             {
                 if (Volatile.Read(ref _disposed) == 0 && _playerSyncChanges.Count > 0) _ = PlayerSyncWatcherExecution();
             }
+            WorkerFinished();
         }
     }
 
@@ -565,6 +571,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
             return;
         }
 
+        Interlocked.Increment(ref _workers);
         var delay = TimeSpan.FromSeconds(10);
         var debounceStartedAt = Stopwatch.GetTimestamp();
         try
@@ -665,6 +672,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
             {
                 if (Volatile.Read(ref _disposed) == 0 && _penumbraChanges.Count > 0) _ = PenumbraWatcherExecution();
             }
+            WorkerFinished();
         }
     }
 
@@ -863,18 +871,20 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
             _scanCancellationTokenSource = newCancellationTokenSource;
         }
 
-        _fileDbManager.RefreshFileStoreRoots();
         previousCancellationTokenSource.CancelDispose();
         _ = RunFullFileScanAsync(ct);
     }
 
     private async Task RunFullFileScanAsync(CancellationToken ct)
     {
+        Interlocked.Increment(ref _workers);
         Stopwatch stopwatch = new();
         var isAbleToRun = false;
 
         try
         {
+            ct.ThrowIfCancellationRequested();
+            _fileDbManager.RefreshFileStoreRoots();
             while (!_fileDbManager.DatabaseStatus.IsReady)
             {
                 await Task.Delay(1000, ct).ConfigureAwait(false);
@@ -955,11 +965,13 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
                 Volatile.Write(ref _isScanRunning, 0);
                 _fileScannerSemaphore.Release();
             }
+            WorkerFinished();
         }
     }
 
     private async Task RunPeriodicStorageCalculationAsync(CancellationToken ct)
     {
+        Interlocked.Increment(ref _workers);
         try
         {
             await Task.Delay(TimeSpan.FromMinutes(1), ct).ConfigureAwait(false);
@@ -980,7 +992,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
 
                     _fileDbManager.RefreshFileStoreRoots();
                     Logger.LogDebug("File storage scan starting...");
-                    await ThreadingUtils.RunOnLowestPriorityThread(() => RecalculateFileCacheSize(ct), ct).ConfigureAwait(false);
+                    await ThreadingUtils.RunOnLowestPriorityThread(() => CalculateStorage(ct), ct).ConfigureAwait(false);
                     Logger.LogDebug("File storage scan finished...");
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1003,10 +1015,30 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
         {
             Logger.LogError(ex, "Periodic storage calculation task stopped");
         }
+        finally
+        {
+            WorkerFinished();
+        }
     }
 
     public void RecalculateFileCacheSize(CancellationToken token)
     {
+        Interlocked.Increment(ref _workers);
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _storageToken);
+            CalculateStorage(linked.Token);
+        }
+        finally
+        {
+            WorkerFinished();
+        }
+    }
+
+    private void CalculateStorage(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         if (string.IsNullOrEmpty(_configService.Current.CacheFolder) || !Directory.Exists(_configService.Current.CacheFolder))
         {
             FileCacheSize = 0;
@@ -1184,6 +1216,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
 
         foreach (var fileCache in fileCaches)
         {
+            ct.ThrowIfCancellationRequested();
             if (fileCache.Store == FileCacheStore.Penumbra)
             {
                 penumbraFileCaches[fileCache.ResolvedFilepath] = fileCache;
@@ -1491,6 +1524,27 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
 
     #endregion SCANNING
 
+    private void WorkerFinished()
+    {
+        if (Interlocked.Decrement(ref _workers) == 0)
+        {
+            _workersStopped.TrySetResult();
+        }
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        Dispose();
+        try
+        {
+            await _workersStopped.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            Logger.LogWarning("File cache monitor still has {count} workers finishing during shutdown", Volatile.Read(ref _workers));
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -1519,6 +1573,7 @@ public sealed class CacheMonitor : DisposableMediatorSubscriberBase
             _playerSyncChanges.Clear();
         }
         _periodicCalculationTokenSource.CancelDispose();
+        WorkerFinished();
         base.Dispose(disposing);
     }
 

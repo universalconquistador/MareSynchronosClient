@@ -157,10 +157,13 @@ public partial class ApiController
         return await _mareHub!.InvokeAsync<int>(nameof(GroupPrune), group, days, execute).ConfigureAwait(false);
     }
 
-    public async Task<List<GroupFullInfoDto>> GroupsGetAll()
+    public Task<List<GroupFullInfoDto>> GroupsGetAll() => GroupsGetAll(_applicationStopping);
+
+    private async Task<List<GroupFullInfoDto>> GroupsGetAll(CancellationToken token)
     {
         CheckConnection();
-        return await _mareHub!.InvokeAsync<List<GroupFullInfoDto>>(nameof(GroupsGetAll)).ConfigureAwait(false);
+
+        return await _mareHub!.InvokeAsync<List<GroupFullInfoDto>>(nameof(GroupsGetAll), token).ConfigureAwait(false);
     }
 
     public async Task GroupUnbanUser(GroupPairDto groupPair)

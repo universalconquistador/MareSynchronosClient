@@ -17,7 +17,7 @@ namespace PlayerSync.FileCache
         Task<bool> StartAsync(CancellationToken cancellationToken, bool rebuildIfMissing = false);
 
         /// <summary>
-        /// Stops the database, will attempt to close all open connections
+        /// Clears the connection pool for this database.
         /// </summary>
         Task StopAsync(CancellationToken cancellationToken);
 
@@ -49,6 +49,7 @@ namespace PlayerSync.FileCache
         private readonly DbContextOptions<TContext> _databaseOptions;
         private readonly Func<DbContextOptions<TContext>, TContext> _contextFactory;
         private readonly string _databasePath;
+        private readonly string _connectionString;
 
         public DatabaseProvider(ILogger<DatabaseProvider<TContext>> logger, string databaseDirectory, string databaseName, Func<DbContextOptions<TContext>, TContext> contextFactory)
         {
@@ -62,7 +63,7 @@ namespace PlayerSync.FileCache
             var dbFolder = Path.Combine(Path.GetFullPath(databaseDirectory), databaseName);
             _databasePath = Path.Combine(dbFolder, $"{databaseName}.db");
 
-            var connectionString = new SqliteConnectionStringBuilder
+            _connectionString = new SqliteConnectionStringBuilder
             {
                 DataSource = _databasePath,
                 Mode = SqliteOpenMode.ReadWriteCreate,
@@ -71,8 +72,7 @@ namespace PlayerSync.FileCache
             }
             .ToString();
 
-            _databaseOptions = new DbContextOptionsBuilder<TContext>()
-                .UseSqlite(connectionString, sqliteOptions => sqliteOptions.MigrationsAssembly(typeof(TContext).Assembly.GetName().Name)).Options;
+            _databaseOptions = new DbContextOptionsBuilder<TContext>().UseSqlite(_connectionString, sqliteOptions => sqliteOptions.MigrationsAssembly(typeof(TContext).Assembly.GetName().Name)).Options;
         }
 
         public string DatabaseFullFilePath => _databasePath;
@@ -199,7 +199,8 @@ namespace PlayerSync.FileCache
 
         public Task StopAsync(CancellationToken cancellationToken)
         {
-            SqliteConnection.ClearAllPools();
+            using var connection = new SqliteConnection(_connectionString);
+            SqliteConnection.ClearPool(connection);
 
             return Task.CompletedTask;
         }
@@ -231,6 +232,7 @@ namespace PlayerSync.FileCache
 
             ValidateDatabase(tempPath, cancellationToken);
 
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(tempPath, GoodDatabasePath, overwrite: true);
             File.Delete(RebuildPendingPath);
 

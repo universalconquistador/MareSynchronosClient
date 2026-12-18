@@ -40,15 +40,16 @@ using PlayerSync.Interop.Dalamud;
 
 namespace MareSynchronos;
 
-public sealed class Plugin : IDalamudPlugin
+public sealed class Plugin : IAsyncDalamudPlugin
 {
     private readonly IHost _host;
+    private readonly Lazy<Task> _shutdown;
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commandManager, IDataManager gameData,
         IFramework framework, IObjectTable objectTable, IClientState clientState, IPlayerState playerState, ICondition condition, IChatGui chatGui,
         IGameGui gameGui, IDtrBar dtrBar, IPluginLog pluginLog, ITargetManager targetManager, INotificationManager notificationManager,
         ITextureProvider textureProvider, IContextMenu contextMenu, IAddonLifecycle addonLifecycle, IGameInteropProvider gameInteropProvider, IGameConfig gameConfig,
-        ISigScanner sigScanner, INamePlateGui namePlateGui, IDataManager dataManager)
+        ISigScanner sigScanner, INamePlateGui namePlateGui, IDataManager dataManager, IGameLifecycle gameLifecycle)
     {
         if (!Directory.Exists(pluginInterface.ConfigDirectory.FullName))
             Directory.CreateDirectory(pluginInterface.ConfigDirectory.FullName);
@@ -107,6 +108,7 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddSingleton(gameInteropProvider);
             collection.AddSingleton(sigScanner);
             collection.AddSingleton(framework);
+            collection.AddSingleton(gameLifecycle);
             collection.AddSingleton(clientState);
             collection.AddSingleton(playerState);
             collection.AddSingleton(dataManager);
@@ -160,8 +162,7 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddSingleton<CharaDataNearbyManager>();
             collection.AddSingleton<CharaDataGposeTogetherManager>();
 
-            collection.AddSingleton(s => new VfxSpawnManager(s.GetRequiredService<ILogger<VfxSpawnManager>>(),
-                gameInteropProvider, s.GetRequiredService<MareMediator>()));
+            collection.AddSingleton<VfxSpawnManager>();
             collection.AddSingleton((s) => new BlockedCharacterHandler(s.GetRequiredService<ILogger<BlockedCharacterHandler>>(), gameInteropProvider));
             collection.AddSingleton<AnimationBindGuard>();
             collection.AddSingleton<SkeletonMappingFix>();
@@ -181,11 +182,10 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddSingleton((s) => new EventAggregator(pluginInterface.ConfigDirectory.FullName,
                 s.GetRequiredService<ILogger<EventAggregator>>(), s.GetRequiredService<MareMediator>()));
             collection.AddSingleton((s) => new DalamudUtilService(s.GetRequiredService<ILogger<DalamudUtilService>>(),
-                clientState, objectTable, framework, gameGui, condition, gameData, targetManager, gameConfig, gameInteropProvider,
+                clientState, objectTable, framework, gameLifecycle, s.GetRequiredService<IHostApplicationLifetime>(), gameGui, condition, gameData, targetManager, gameConfig, gameInteropProvider,
                 s.GetRequiredService<BlockedCharacterHandler>(), s.GetRequiredService<MareMediator>(), s.GetRequiredService<PerformanceCollectorService>(),
                 s.GetRequiredService<MareConfigService>()));
-            collection.AddSingleton(s => new PairManager(s.GetRequiredService<ILogger<PairManager>>(), s.GetRequiredService<PairFactory>(), s.GetRequiredService<MareConfigService>(), 
-                s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<ServerConfigurationManager>(), s.GetRequiredService<MareMediator>()));
+            collection.AddSingleton<PairManager>();
             collection.AddSingleton(s => new Lazy<PairManager>(s.GetRequiredService<PairManager>));
             collection.AddSingleton<PairDataApplicationManager>();
             // The manager depends on the handler factory through PairManager
@@ -311,7 +311,7 @@ public sealed class Plugin : IDalamudPlugin
                 s.GetRequiredService<MareMediator>(), s.GetRequiredService<MareConfigService>(), s.GetRequiredService<GroupZoneSyncManager>(), s.GetRequiredService<PlayerPerformanceConfigService>(), chatGui, pluginLog));
             collection.AddScoped((s) => new UiSharedService(s.GetRequiredService<ILogger<UiSharedService>>(), s.GetRequiredService<IpcManager>(), s.GetRequiredService<ApiController>(),
                 s.GetRequiredService<CacheMonitor>(), s.GetRequiredService<FileDialogManager>(), s.GetRequiredService<MareConfigService>(), s.GetRequiredService<DalamudUtilService>(),
-                pluginInterface, textureProvider, s.GetRequiredService<Dalamud.Localization>(), s.GetRequiredService<ServerConfigurationManager>(), s.GetRequiredService<TokenProvider>(),
+                pluginInterface, textureProvider, s.GetRequiredService<Dalamud.Localization>(), s.GetRequiredService<ServerConfigurationManager>(),
                 s.GetRequiredService<MareMediator>(), dataManager));
             collection.AddHostedService(p => p.GetRequiredService<ConfigurationSaveService>());
             collection.AddHostedService(p => p.GetRequiredService<MareMediator>());
@@ -340,12 +340,47 @@ public sealed class Plugin : IDalamudPlugin
         })
         .Build();
 
-        _ = _host.StartAsync();
+        _shutdown = new(ShutdownAsync);
     }
 
-    public void Dispose()
+    public async Task LoadAsync(CancellationToken cancellationToken)
     {
-        _host.StopAsync().GetAwaiter().GetResult();
-        _host.Dispose();
+        try
+        {
+            await _host.StartAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception startupError)
+        {
+            try
+            {
+                await DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception shutdownError)
+            {
+                throw new AggregateException(startupError, shutdownError);
+            }
+            throw;
+        }
+    }
+
+    public ValueTask DisposeAsync() => new(_shutdown.Value);
+
+    private async Task ShutdownAsync()
+    {
+        try
+        {
+            await _host.StopAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            if (_host is IAsyncDisposable asyncHost)
+            {
+                await asyncHost.DisposeAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                _host.Dispose();
+            }
+        }
     }
 }

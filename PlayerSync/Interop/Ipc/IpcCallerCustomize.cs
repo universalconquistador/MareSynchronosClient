@@ -58,14 +58,15 @@ public sealed class IpcCallerCustomize : IIpcCaller
 
         return _customizePlusSetBodyScaleToCharacter.InvokeFunc(index, decodedScale).Item2;
     }
-    public void RevertByIdFromFramework(Guid? profileId)
+    public bool RevertByIdFromFramework(Guid? profileId)
     {
         if (!APIAvailable || profileId == null)
         {
-            return;
+            return false;
         }
 
-        _customizePlusDeleteByUniqueId.InvokeFunc(profileId.Value);
+        // CustomizePlus returns 0 on success and 3 if the profile is already gone
+        return _customizePlusDeleteByUniqueId.InvokeFunc(profileId.Value) is 0 or 3;
     }
 
     // This must be called from within a Framework thread

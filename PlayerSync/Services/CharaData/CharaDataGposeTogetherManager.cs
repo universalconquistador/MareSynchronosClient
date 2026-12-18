@@ -27,7 +27,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
     private PoseData? _lastDeltaPoseData;
     private PoseData? _lastFullPoseData;
     private WorldData? _lastWorldData;
-    private CancellationTokenSource _lobbyCts = new();
+    private CancellationTokenSource _lobbyCts;
     private int _poseGenerationExecutions = 0;
 
     public CharaDataGposeTogetherManager(ILogger<CharaDataGposeTogetherManager> logger, MareMediator mediator,
@@ -89,6 +89,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
         _apiController = apiController;
         _brio = brio;
         _dalamudUtil = dalamudUtil;
+        _lobbyCts = CancellationTokenSource.CreateLinkedTokenSource(_dalamudUtil.ApplicationStopping);
         _vfxSpawnManager = vfxSpawnManager;
         _charaDataFileHandler = charaDataFileHandler;
         _charaDataManager = charaDataManager;
@@ -144,7 +145,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
         {
             ClearLobby();
             CurrentGPoseLobbyId = await _apiController.GposeLobbyCreate().ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(CurrentGPoseLobbyId))
+            if (!_dalamudUtil.ApplicationStopping.IsCancellationRequested && !string.IsNullOrEmpty(CurrentGPoseLobbyId))
             {
                 _ = GposeWorldPositionBackgroundTask(_lobbyCts.Token);
                 _ = GposePoseDataBackgroundTask(_lobbyCts.Token);
@@ -157,6 +158,10 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
         _ = Task.Run(async () =>
         {
             var otherUsers = await _apiController.GposeLobbyJoin(joinLobbyId).ConfigureAwait(false);
+            if (_dalamudUtil.ApplicationStopping.IsCancellationRequested)
+            {
+                return;
+            }
             ClearLobby();
             if (otherUsers.Any())
             {
@@ -181,6 +186,10 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
 
     internal void LeaveGPoseLobby()
     {
+        if (_dalamudUtil.ApplicationStopping.IsCancellationRequested)
+        {
+            return;
+        }
         _ = Task.Run(async () =>
         {
             var left = await _apiController.GposeLobbyLeave().ConfigureAwait(false);
@@ -201,20 +210,29 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
         base.Dispose(disposing);
         if (disposing)
         {
-            ClearLobby(revertCharas: true);
+            // character and VFX owners handle all remaining entries during plugin unload
+            _lobbyCts.Cancel();
+            _lobbyCts.Dispose();
+            _usersInLobby.Clear();
         }
     }
 
     private void ClearLobby(bool revertCharas = false)
     {
+        if (_dalamudUtil.ApplicationStopping.IsCancellationRequested)
+        {
+            return;
+        }
         _lobbyCts.Cancel();
         _lobbyCts.Dispose();
-        _lobbyCts = new();
+        _lobbyCts = CancellationTokenSource.CreateLinkedTokenSource(_dalamudUtil.ApplicationStopping);
         CurrentGPoseLobbyId = string.Empty;
         foreach (var user in _usersInLobby.ToArray())
         {
             if (revertCharas)
+            {
                 _charaDataManager.RevertChara(user.Value.HandledChara);
+            }
             OnUserLeaveLobby(user.Value.UserData);
         }
         _usersInLobby.Clear();
@@ -375,7 +393,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
                     var actor = local == null ? null : _dalamudUtil.GetGposeCharacterFromObjectTableByName(local.Name.ToString());
 
                     return actor == null ? null : _brio.GetPose(actor);
-                }).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 if (string.IsNullOrEmpty(poseJson)) continue;
 
                 var lastFullData = _poseGenerationExecutions++ >= 12 ? null : _lastFullPoseData;
@@ -402,6 +420,10 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
 
                 if (poseData.IsDelta)
                     _lastDeltaPoseData = poseData;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
             }
             catch (Exception ex)
             {
@@ -463,7 +485,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
                     data.LocationInfo = _dalamudUtil.GetMapData();
 
                     return data;
-                }).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 if (playerData == null)
                 {
                     continue;
@@ -493,7 +515,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
                             // spawn if it doesn't exist yet
                             entry.Value.LastWorldPosition = new Vector3(entryWorldData.PositionX, entryWorldData.PositionY, entryWorldData.PositionZ);
                             entry.Value.SpawnedVfxId = await _dalamudUtil.RunOnFrameworkThread(() => _vfxSpawnManager.SpawnObject(entry.Value.LastWorldPosition.Value,
-                                Quaternion.Identity, Vector3.One, 0.5f, 0.1f, 0.5f, 0.9f)).ConfigureAwait(false);
+                                Quaternion.Identity, Vector3.One, 0.5f, 0.1f, 0.5f, 0.9f), ct).ConfigureAwait(false);
                         }
                         else
                         {
@@ -508,10 +530,14 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
                     }
                     else
                     {
-                        await _dalamudUtil.RunOnFrameworkThread(() => _vfxSpawnManager.DespawnObject(entry.Value.SpawnedVfxId)).ConfigureAwait(false);
+                        await _dalamudUtil.RunOnFrameworkThread(() => _vfxSpawnManager.DespawnObject(entry.Value.SpawnedVfxId), ct).ConfigureAwait(false);
                         entry.Value.SpawnedVfxId = null;
                     }
                 }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
             }
             catch (Exception ex)
             {
@@ -522,6 +548,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
 
     private void OnCutsceneFrameworkUpdate()
     {
+        if (_dalamudUtil.ApplicationStopping.IsCancellationRequested) return;
         foreach (var kvp in _usersInLobby)
         {
             var user = kvp.Value;
@@ -564,7 +591,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
         ResetOwnData();
         foreach (var data in _usersInLobby.Values)
         {
-            _ = _dalamudUtil.RunOnFrameworkThread(() => _vfxSpawnManager.DespawnObject(data.SpawnedVfxId));
+            _ = _dalamudUtil.RunOnFrameworkThread(() => _vfxSpawnManager.DespawnObject(data.SpawnedVfxId), _dalamudUtil.ApplicationStopping);
             data.Reset();
         }
     }
@@ -597,6 +624,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
 
     private void OnFrameworkUpdate()
     {
+        if (_dalamudUtil.ApplicationStopping.IsCancellationRequested) return;
         var frameworkTime = DateTime.UtcNow;
         foreach (var kvp in _usersInLobby)
         {
@@ -722,7 +750,7 @@ public class CharaDataGposeTogetherManager : DisposableMediatorSubscriberBase
         _usersInLobby.TryRemove(msg.UID, out var existingData);
         if (existingData != default)
         {
-            _ = _dalamudUtil.RunOnFrameworkThread(() => _vfxSpawnManager.DespawnObject(existingData.SpawnedVfxId));
+            _ = _dalamudUtil.RunOnFrameworkThread(() => _vfxSpawnManager.DespawnObject(existingData.SpawnedVfxId), _dalamudUtil.ApplicationStopping);
         }
     }
 }

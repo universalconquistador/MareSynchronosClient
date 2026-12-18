@@ -132,13 +132,13 @@ public sealed class EmoteTimeSyncService : IDisposable
         if (string.IsNullOrWhiteSpace(host))
             return;
 
-        var newCts = new CancellationTokenSource();
-        Task newTask = RunGamePingLoopAsync(host, newCts.Token);
-
         lock (_gameLatencyLock)
         {
-            _gamePingCts = newCts;
-            _gamePingTask = newTask;
+            if (_gamePingCts != null || !string.Equals(_gameServerHost, host, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _gamePingCts = new CancellationTokenSource();
+            _gamePingTask = RunGamePingLoopAsync(host, _gamePingCts.Token);
         }
     }
 
@@ -255,39 +255,13 @@ public sealed class EmoteTimeSyncService : IDisposable
 
     public void Dispose()
     {
-        CancellationTokenSource? cts;
-        Task? task;
-
         lock (_gameLatencyLock)
         {
-            cts = _gamePingCts;
-            task = _gamePingTask;
+            _gameServerHost = null;
+            _gamePingCts?.Cancel();
+            _gamePingCts?.Dispose();
             _gamePingCts = null;
             _gamePingTask = null;
-        }
-
-        if (cts != null)
-        {
-            try
-            {
-                cts.Cancel();
-            }
-            finally
-            {
-                cts.Dispose();
-            }
-        }
-
-        if (task != null)
-        {
-            try
-            {
-                task.GetAwaiter().GetResult();
-            }
-            catch (OperationCanceledException)
-            {
-                // swallow
-            }
         }
 
         _ping.Dispose();
@@ -302,7 +276,7 @@ public sealed class EmoteTimeSyncService : IDisposable
             try
             {
                 PingReply reply = await _ping
-                    .SendPingAsync(host, (int)GamePingTimeout.TotalMilliseconds)
+                    .SendPingAsync(host, GamePingTimeout, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
 
                 if (reply.Status == IPStatus.Success)

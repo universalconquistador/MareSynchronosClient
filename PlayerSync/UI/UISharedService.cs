@@ -23,7 +23,7 @@ using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI;
-using MareSynchronos.WebAPI.SignalR;
+
 using Microsoft.Extensions.Logging;
 using System.IdentityModel.Tokens.Jwt;
 using System.Numerics;
@@ -54,7 +54,6 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
     private readonly Dictionary<string, object?> _selectedComboItems = new(StringComparer.Ordinal);
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly ITextureProvider _textureProvider;
-    private readonly TokenProvider _tokenProvider;
     private readonly IDataManager _dataManager;
     private bool _brioExists = false;
     private bool _cacheDirectoryHasOtherFilesThanCache = false;
@@ -87,7 +86,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         MareConfigService configService, DalamudUtilService dalamudUtil, IDalamudPluginInterface pluginInterface,
         ITextureProvider textureProvider,
         Dalamud.Localization localization,
-        ServerConfigurationManager serverManager, TokenProvider tokenProvider, MareMediator mediator, IDataManager dataManager) : base(logger, mediator)
+        ServerConfigurationManager serverManager, MareMediator mediator, IDataManager dataManager) : base(logger, mediator)
     {
         _ipcManager = ipcManager;
         _apiController = apiController;
@@ -99,7 +98,6 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         _textureProvider = textureProvider;
         _localization = localization;
         _serverConfigurationManager = serverManager;
-        _tokenProvider = tokenProvider;
         _dataManager = dataManager;
         _localization.SetupWithLangCode("en");
 
@@ -1027,8 +1025,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
                 {
                     if (IconTextButton(FontAwesomeIcon.Exclamation, "Renew OAuth2 token manually") && CtrlPressed())
                     {
-                        _ = _tokenProvider.TryUpdateOAuth2LoginTokenAsync(selectedServer, forced: true)
-                            .ContinueWith((_) => _apiController.CreateConnectionsAsync());
+                        _ = _apiController.RenewOAuthAsync(selectedServer);
                     }
                 }
                 DrawHelpText("Hold CTRL to manually refresh your OAuth2 token. Normally you do not need to do this.");

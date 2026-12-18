@@ -8,13 +8,12 @@ using System.Text;
 
 namespace MareSynchronos.Services;
 
-public sealed class PerformanceCollectorService : IHostedService
+public sealed class PerformanceCollectorService : BackgroundService
 {
     private const string _counterSplit = "=>";
     private readonly ILogger<PerformanceCollectorService> _logger;
     private readonly MareConfigService _mareConfigService;
     public ConcurrentDictionary<string, RollingList<(TimeOnly, long)>> PerformanceCounters { get; } = new(StringComparer.Ordinal);
-    private readonly CancellationTokenSource _periodicLogPruneTaskCts = new();
 
     public PerformanceCollectorService(ILogger<PerformanceCollectorService> logger, MareConfigService mareConfigService)
     {
@@ -74,21 +73,6 @@ public sealed class PerformanceCollectorService : IHostedService
 #endif
             list.Add(new(TimeOnly.FromDateTime(DateTime.Now), elapsed));
         }
-    }
-
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        _logger.LogInformation("Starting PerformanceCollectorService");
-        _ = Task.Run(PeriodicLogPrune, _periodicLogPruneTaskCts.Token);
-        _logger.LogInformation("Started PerformanceCollectorService");
-        return Task.CompletedTask;
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken)
-    {
-        _periodicLogPruneTaskCts.Cancel();
-        _periodicLogPruneTaskCts.Dispose();
-        return Task.CompletedTask;
     }
 
     internal void PrintPerformanceStats(int limitBySeconds = 0)
@@ -173,11 +157,12 @@ public sealed class PerformanceCollectorService : IHostedService
         sb.AppendLine();
     }
 
-    private async Task PeriodicLogPrune()
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (!_periodicLogPruneTaskCts.Token.IsCancellationRequested)
+        _logger.LogInformation("Starting PerformanceCollectorService");
+        while (!stoppingToken.IsCancellationRequested)
         {
-            await Task.Delay(TimeSpan.FromMinutes(10), _periodicLogPruneTaskCts.Token).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromMinutes(10), stoppingToken).ConfigureAwait(false);
 
             foreach (var entries in PerformanceCounters.ToList())
             {
