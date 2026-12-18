@@ -27,9 +27,9 @@ public class GameObjectHandlerFactory
         return await _dalamudUtilService.RunOnFrameworkThread(() => new GameObjectHandler(_loggerFactory.CreateLogger<GameObjectHandler>(),
             _performanceCollectorService, _mareMediator, _dalamudUtilService, objectKind, getAddressFunc, isOwnObject)).ConfigureAwait(false);
     }
-    public async Task<GameObjectHandler> Create(ObjectKind objectKind, Func<nint> getAddressFunc, ulong contentId, bool isOwnObject = false)
+    public async Task<GameObjectHandler> Create(ObjectKind objectKind, Func<nint> getAddressFunc, ulong contentId, CancellationToken cancellationToken)
     {
         return await _dalamudUtilService.RunOnFrameworkThread(() => new GameObjectHandler(_loggerFactory.CreateLogger<GameObjectHandler>(),
-            _performanceCollectorService, _mareMediator, _dalamudUtilService, objectKind, getAddressFunc, false, true, contentId)).ConfigureAwait(false);
+            _performanceCollectorService, _mareMediator, _dalamudUtilService, objectKind, getAddressFunc, false, true, contentId), cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 }

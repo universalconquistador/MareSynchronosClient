@@ -248,8 +248,9 @@ public sealed class TransientResourceManager : DisposableMediatorSubscriberBase
     {
         base.Dispose(disposing);
 
+        _sendTransientCts.CancelDispose();
         TransientResources.Clear();
-        SemiTransientResources.Clear();
+        _semiTransientResources?.Clear();
     }
 
     private void DalamudUtil_FrameworkUpdate()
@@ -397,26 +398,20 @@ public sealed class TransientResourceManager : DisposableMediatorSubscriberBase
 
     private void SendTransients(ObjectKind objectKind)
     {
+        if (_dalamudUtil.ApplicationStopping.IsCancellationRequested) return;
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_dalamudUtil.ApplicationStopping);
+        var token = cts.Token;
+        Interlocked.Exchange(ref _sendTransientCts, cts).CancelDispose();
         _ = Task.Run(async () =>
         {
-            try
+            await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+            if (TransientResources.TryGetValue(objectKind, out var values) && values.Any())
             {
-                _sendTransientCts?.Cancel();
-                _sendTransientCts?.Dispose();
-                _sendTransientCts = new();
-                var token = _sendTransientCts.Token;
-                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
-                if (TransientResources.TryGetValue(objectKind, out var values) && values.Any())
-                {
-                    Logger.LogTrace("Sending Transients for {kind}", objectKind);
-                    Mediator.Publish(new TransientResourceChangedMessage(objectKind));
-                }
+                Logger.LogTrace("Sending Transients for {kind}", objectKind);
+                Mediator.Publish(new TransientResourceChangedMessage(objectKind));
             }
-            catch (ObjectDisposedException ex)
-            {
-                Logger.LogWarning(ex, "Cancellation token was disposed! We're not entirely sure why this happens...");
-            }
-        });
+        }, token);
     }
 
     public void StartRecording(CancellationToken token)

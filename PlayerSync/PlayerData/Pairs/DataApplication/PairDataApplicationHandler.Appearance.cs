@@ -234,6 +234,7 @@ public sealed partial class PairDataApplicationHandler
             check.EquipmentApplied = _ipcManager.Glamourer.ReapplyOnFramework(index, app) || (application.CharacterData.GlamourerData.TryGetValue(ObjectKind.Player, out var glam) && _ipcManager.Glamourer.ApplyAllOnFramework(index, glam, app));
             if (check.EquipmentApplied)
             {
+                _appliedChanges.Add((ObjectKind.Player, PlayerChanges.Glamourer));
                 return AppearanceVerification.Reapplied;
             }
 
@@ -294,6 +295,7 @@ public sealed partial class PairDataApplicationHandler
             throw;
         }
 
+        _appliedChanges.Remove((ObjectKind.Player, PlayerChanges.ForcedRedraw));
         Pair.LastLoadedSoundSinceRedrawTime = null;
         Pair.LastLoadedVFXSinceRedrawTime = null;
 

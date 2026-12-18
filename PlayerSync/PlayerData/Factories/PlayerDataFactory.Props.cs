@@ -105,10 +105,10 @@ public partial class PlayerDataFactory
             return;
         }
 
-        _ = CaptureProp(cache, prop, material);
+        _ = CaptureProp(cache, prop, material, _dalamudUtil.ApplicationStopping);
     }
 
-    private async Task CaptureProp(PropCache cache, Prop prop, byte material, string? manipulations = null)
+    private async Task CaptureProp(PropCache cache, Prop prop, byte material, CancellationToken token, string? manipulations = null)
     {
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         _logger.LogInformation("[PROP] Automatically detected temporary prop w{set:D4}b{body:D4} (variant {variant})", prop.Set, prop.Body, prop.Variant);
@@ -116,9 +116,11 @@ public partial class PlayerDataFactory
         const int maxAttempts = 3;
         for (int attempt = 1; attempt <= maxAttempts && ReferenceEquals(cache, _props); attempt++)
         {
+            token.ThrowIfCancellationRequested();
             try
             {
                 var paths = prop.ResolvePaths(_dataManager, path => _ipcManager.Penumbra.ResolveCollectionPath(cache.Collection, path), material, manipulations);
+                token.ThrowIfCancellationRequested();
                 cache.Paths[prop] = paths;
                 if (manipulations == null && paths.Length != 0 && ReferenceEquals(cache, _props))
                 {
@@ -127,7 +129,7 @@ public partial class PlayerDataFactory
 
                 return;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!token.IsCancellationRequested)
             {
                 if (attempt == maxAttempts)
                 {
@@ -137,7 +139,7 @@ public partial class PlayerDataFactory
                     return;
                 }
 
-                await Task.Delay(250 * attempt).ConfigureAwait(false);
+                await Task.Delay(250 * attempt, token).ConfigureAwait(false);
             }
         }
     }

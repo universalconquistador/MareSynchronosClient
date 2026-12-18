@@ -381,16 +381,18 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         return true;
     }
 
-    public void RemoveTemporaryCollectionOnFramework(ILogger logger, Guid applicationId, Guid collId)
+    public bool RemoveTemporaryCollectionOnFramework(ILogger logger, Guid applicationId, Guid collId)
     {
         _dalamudUtil.EnsureIsOnFramework();
         if (!APIAvailable || collId == Guid.Empty)
         {
-            return;
+            return false;
         }
 
         var result = _penumbraRemoveTemporaryCollection.Invoke(collId);
         logger.LogTrace("[{applicationId}] RemoveTemporaryCollection: {result}", applicationId, result);
+
+        return result is PenumbraApiEc.Success or PenumbraApiEc.CollectionMissing;
     }
 
     public bool SetPairAppearanceOnFramework(Guid app, Guid collection, string uid, Dictionary<string, string> paths, string metadata, bool clearingMetadata)

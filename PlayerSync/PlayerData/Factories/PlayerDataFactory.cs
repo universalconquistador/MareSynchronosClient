@@ -77,6 +77,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
 
     public async Task<CharacterDataFragment?> BuildLocalCharacterData(CancellationToken token)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _dalamudUtil.ApplicationStopping);
         return await BuildCharacterData(null, () =>
         {
             var localPlayer = _dalamudUtil.GetPlayerCharacter();
@@ -86,11 +87,12 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
             }
 
             return _dalamudUtil.IsInGpose ? _dalamudUtil.GetGposeCharacterFromObjectTableByName(localPlayer.Name.ToString()) : localPlayer;
-        }, token).ConfigureAwait(false);
+        }, linked.Token).ConfigureAwait(false);
     }
 
     private async Task<CharacterDataFragment?> BuildCharacterData(GameObjectHandler? playerRelatedObject, Func<ICharacter?>? characterFunc, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (!_ipcManager.Initialized)
         {
             throw new InvalidOperationException("Penumbra or Glamourer is not connected");
@@ -137,7 +139,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
                     {
                         _ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, pet);
                     }
-                }).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
 
                 var start = Stopwatch.GetTimestamp();
                 try
@@ -220,7 +222,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
                     var actor = characterFunc();
 
                     return actor == null ? DrawState.Missing : _dalamudUtil.GetCharacterDrawStateFromFramework(actor.Address).State;
-                }).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 if (state != DrawState.Loading || timer.ElapsedMilliseconds >= 30000)
                 {
                     waitResult = state == DrawState.Ready ? DrawWaitResult.Ready : state == DrawState.Missing ? DrawWaitResult.Missing : DrawWaitResult.TimedOut;
@@ -266,7 +268,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
             }
 
             return (Bones: bones, Paths: bindings);
-        }).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
         if (characterFunc == null && _dalamudUtil.IsOnFrameworkThread)
         {
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
@@ -345,7 +347,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
                 playerFragment.MoodlesData = _ipcManager.Moodles.GetStatusOnFramework(address) ?? string.Empty;
                 playerFragment.PetNamesData = _ipcManager.PetNames.GetLocalNamesOnFramework();
             }
-        }).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
 
@@ -361,6 +363,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
         }
 
         // Resolve pending props and remaining transient paths off the framework thread, C043, C198 stuff, etc.
+        ct.ThrowIfCancellationRequested();
         var transientPaths = ManageSemiTransientData(objectKind);
         HashSet<string>? fallbackPaths = null;
         if (props != null && playerFragment != null && props.Job == _dalamudUtil.ClassJobId)
@@ -369,7 +372,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
             {
                 if (paths == null)
                 {
-                    await CaptureProp(props, prop, 0, playerFragment.ManipulationString).ConfigureAwait(false);
+                    await CaptureProp(props, prop, 0, ct, playerFragment.ManipulationString).ConfigureAwait(false);
                 }
             }
 
@@ -379,8 +382,10 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
             transientPaths.UnionWith(fallbackPaths);
         }
 
-        var resolvedTransientPaths = await GetFileReplacementsFromPaths(transientPaths, new HashSet<string>(StringComparer.Ordinal)).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        var resolvedTransientPaths = await GetFileReplacementsFromPaths(transientPaths, new HashSet<string>(StringComparer.Ordinal), ct).ConfigureAwait(false);
 
+        ct.ThrowIfCancellationRequested();
         _logger.LogDebug("== Transient Replacements ==");
         foreach (var replacement in resolvedTransientPaths.Select(c => new FileReplacement([.. c.Value], c.Key)).OrderBy(f => f.ResolvedPath, StringComparer.Ordinal))
         {
@@ -519,12 +524,12 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
         }
     }
 
-    private async Task<IReadOnlyDictionary<string, string[]>> GetFileReplacementsFromPaths(HashSet<string> forwardResolve, HashSet<string> reverseResolve)
+    private async Task<IReadOnlyDictionary<string, string[]>> GetFileReplacementsFromPaths(HashSet<string> forwardResolve, HashSet<string> reverseResolve, CancellationToken ct)
     {
         var forwardPaths = forwardResolve.ToArray();
         var reversePaths = reverseResolve.ToArray();
         Dictionary<string, List<string>> resolvedPaths = new(StringComparer.Ordinal);
-        var (forward, reverse) = await _ipcManager.Penumbra.ResolvePathsAsync(forwardPaths, reversePaths).ConfigureAwait(false);
+        var (forward, reverse) = await _ipcManager.Penumbra.ResolvePathsAsync(forwardPaths, reversePaths).WaitAsync(ct).ConfigureAwait(false);
         for (int i = 0; i < forwardPaths.Length; i++)
         {
             var filePath = forward[i].ToLowerInvariant();
@@ -567,7 +572,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
         return pathsToResolve;
     }
 
-    public async Task<string> GetAddonPluginPlayerData(PlayerChanges playerChanges)
+    public async Task<string> GetAddonPluginPlayerData(PlayerChanges playerChanges, CancellationToken token)
     {
         string data = await _dalamudUtil.RunOnFrameworkThread(() =>
         {
@@ -594,7 +599,7 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
                 default:
                     return string.Empty;
             }
-        }).ConfigureAwait(false);
+        }, token).ConfigureAwait(false);
 
         return playerChanges == PlayerChanges.Honorific && !string.IsNullOrEmpty(data) ? Convert.ToBase64String(Encoding.UTF8.GetBytes(data)) : data;
     }

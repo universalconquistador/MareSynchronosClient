@@ -99,11 +99,11 @@ public sealed class IpcCallerPetNames : IIpcCaller
         return string.Empty;
     }
 
-    public void SetPlayerDataOnFramework(ushort index, string playerData)
+    public bool SetPlayerDataOnFramework(ushort index, string playerData)
     {
         if (!APIAvailable)
         {
-            return;
+            return false;
         }
 
         try
@@ -116,21 +116,25 @@ public sealed class IpcCallerPetNames : IIpcCaller
             {
                 _setPlayerData.InvokeAction(playerData);
             }
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not apply Pet Nicknames data");
+
+            return false;
         }
     }
 
-    public unsafe void ClearPlayerDataOnFramework(nint address)
+    public unsafe bool ClearPlayerDataOnFramework(nint address)
     {
         if (!APIAvailable)
         {
-            return;
+            return false;
         }
 
         _clearPlayerData.InvokeAction(((BattleChara*)address)->ObjectIndex);
+        return true;
     }
 
     private void OnLocalPetNicknamesDataChange(string data)

@@ -215,7 +215,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        return _framework.RunOnFrameworkThread(Stop);
+        return _dalamudUtil.RunCleanupAsync(Stop, cancellationToken);
     }
 
     public void Dispose()
@@ -400,7 +400,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
         {
             _ready = false;
             // During game shutdown Dalamud can run the callback on the caller's thread
-            if (_framework.IsInFrameworkUpdateThread)
+            if (!_dalamudUtil.IsGameUnloading && _framework.IsInFrameworkUpdateThread)
             {
                 foreach (var cue in _emitters.Values.Concat(_localCues.Values))
                 {
@@ -444,7 +444,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
             Enabled, _configService.Current.AutoPlaySongOnTrackSelection, _glamourer.AutoReloadGearEnabled, autoplay);
         if (autoplay)
         {
-            _ = _framework.RunOnTick(RefreshLocalSongs, delayTicks: 1);
+            _ = _framework.RunOnTick(RefreshLocalSongs, delayTicks: 1, cancellationToken: _dalamudUtil.ApplicationStopping);
         }
     }
 
@@ -536,7 +536,7 @@ public sealed partial class ExperimentalMusic : IHostedService, IMediatorSubscri
         }
 
         int revision = ++cue.Revision;
-        _ = _framework.RunOnTick(() => ResumeCueOnFramework(cue, revision), delayTicks: 3);
+        _ = _framework.RunOnTick(() => ResumeCueOnFramework(cue, revision), delayTicks: 3, cancellationToken: _dalamudUtil.ApplicationStopping);
     }
 
     private bool IsCueCurrent(Cue cue, int revision)

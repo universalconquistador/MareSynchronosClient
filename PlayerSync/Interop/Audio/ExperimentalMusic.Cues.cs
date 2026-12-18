@@ -299,7 +299,7 @@ public sealed partial class ExperimentalMusic
                         ScheduleCuePlayback(cue);
                     }
                 }
-            }, delayTicks: 1);
+            }, delayTicks: 1, cancellationToken: _dalamudUtil.ApplicationStopping);
         }
     }
 

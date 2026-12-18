@@ -65,20 +65,24 @@ public sealed class IpcCallerMoodles : IIpcCaller
         _mareMediator.Publish(new MoodlesRemoteMessage(characterPtr, data));
     }
 
-    public void SetStatusOnFramework(nint address, string status)
+    public bool SetStatusOnFramework(nint address, string status)
     {
         if (!APIAvailable || address == nint.Zero)
         {
-            return;
+            return false;
         }
 
         try
         {
             _moodlesSetStatus.InvokeAction(address, status);
+
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not Set Moodles Status");
+
+            return false;
         }
     }
 
@@ -141,20 +145,24 @@ public sealed class IpcCallerMoodles : IIpcCaller
         }
     }
 
-    public void RevertStatusOnFramework(nint address)
+    public bool RevertStatusOnFramework(nint address)
     {
         if (!APIAvailable || address == nint.Zero)
         {
-            return;
+            return false;
         }
 
         try
         {
             _moodlesRevertStatus.InvokeAction(address);
+
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not Revert Moodles Status");
+
+            return false;
         }
     }
 

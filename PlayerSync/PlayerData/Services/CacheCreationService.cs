@@ -21,6 +21,7 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
     private int _debouncedCacheKinds;
     private long _cacheDueAt;
     private Task _cacheCreationTask = Task.CompletedTask;
+    // Workers can still release this managed semaphore after the runtime scope closes.
     private readonly SemaphoreSlim _playerChangesLock = new(1);
     private readonly HashSet<ObjectKind> _cachesToCreate = [];
     private readonly HashSet<ObjectKind> _currentlyCreating = [];
@@ -28,7 +29,7 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
     private readonly HashSet<PlayerChanges> _queuedPlayerChanges = [];
     private readonly HashSet<PlayerChanges> _currentlyProcessingPlayerChanges = [];
     private readonly Dictionary<ObjectKind, GameObjectHandler> _playerRelatedObjects = [];
-    private readonly CancellationTokenSource _runtimeCts = new();
+    private readonly CancellationTokenSource _runtimeCts;
     private readonly Queue<PlayerChanges> _playerChangesToUpdate = [];
 
     private CancellationTokenSource _creationCts = new();
@@ -40,6 +41,7 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
     public CacheCreationService(ILogger<CacheCreationService> logger, MareMediator mediator, GameObjectHandlerFactory gameObjectHandlerFactory,
         PlayerDataFactory characterDataFactory, DalamudUtilService dalamudUtil, MareConfigService configService) : base(logger, mediator)
     {
+        _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(dalamudUtil.ApplicationStopping);
         _characterDataFactory = characterDataFactory;
         _configService = configService;
         _playerRelatedObjects[ObjectKind.Player] = gameObjectHandlerFactory.Create(ObjectKind.Player, dalamudUtil.GetPlayerPtr, isOwnObject: true)
@@ -205,6 +207,7 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
 
         Mediator.Subscribe<FrameworkUpdateMessage>(this, (msg) =>
         {
+            if (_runtimeCts.IsCancellationRequested) return;
             ProcessCacheCreation();
             ProcessAddonPluginChanges();
         });
@@ -214,8 +217,8 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
     {
         base.Dispose(disposing);
 
-        _playerRelatedObjects.Values.ToList().ForEach(p => p.Dispose());
         _runtimeCts.Cancel();
+        _playerRelatedObjects.Values.ToList().ForEach(p => p.Dispose());
         _runtimeCts.Dispose();
         _creationCts.Cancel();
         _creationCts.Dispose();
@@ -224,7 +227,6 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
         _playerChangesCts.Dispose();
         _playerChangesDebounceCts.Cancel();
         _playerChangesDebounceCts.Dispose();
-        _playerChangesLock.Dispose();
     }
 
     private void AddCacheToCreate(ObjectKind kind = ObjectKind.Player)
@@ -337,9 +339,13 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
 
     private void AddPlayerAddonPluginChangesToUpdate(PlayerChanges playerChanges)
     {
+        if (_runtimeCts.IsCancellationRequested)
+        {
+            return;
+        }
         _playerChangesDebounceCts.Cancel();
         _playerChangesDebounceCts.Dispose();
-        _playerChangesDebounceCts = new();
+        _playerChangesDebounceCts = CancellationTokenSource.CreateLinkedTokenSource(_runtimeCts.Token);
 
         var token = _playerChangesDebounceCts.Token;
 
@@ -445,9 +451,10 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
             return;
         }
 
+        var runtimeToken = _runtimeCts.Token;
         _ = Task.Run(async () =>
         {
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(processingToken, _runtimeCts.Token);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(processingToken, runtimeToken);
 
             try
             {
@@ -462,7 +469,8 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
                 {
                     linkedCts.Token.ThrowIfCancellationRequested();
 
-                    var data = await _characterDataFactory.GetAddonPluginPlayerData(change).ConfigureAwait(false);
+                    var data = await _characterDataFactory.GetAddonPluginPlayerData(change, linkedCts.Token).ConfigureAwait(false);
+                    linkedCts.Token.ThrowIfCancellationRequested();
 
                     _playerData.SetAddonPluginPlayerData(change, data); // update our own local data for each type so we can detect future changes
 

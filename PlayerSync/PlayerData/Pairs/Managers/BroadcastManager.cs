@@ -205,20 +205,26 @@ namespace MareSynchronos.PlayerData.Pairs
             }
         }
 
-        private async Task StartListeningInternal()
+    private async Task StartListeningInternal()
+    {
+        try
         {
-            //var ident = await _dalamudUtilService.GetPlayerNameHashedAsync().ConfigureAwait(false);
-            string ident = await _dalamudUtilService.RunOnFrameworkThread(() => _dalamudUtilService.GetHashedCIDFromPlayerPointer()).ConfigureAwait(false);
-            try
-            {
-                await _apiController.BroadcastStartListening(ident).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError(ex, "Exception attempting to start listening for broadcasts!");
-            }
+            var ident = await _dalamudUtilService.RunOnFrameworkThread(() => _dalamudUtilService.GetHashedCIDFromPlayerPointer()).ConfigureAwait(false);
+            await _apiController.BroadcastStartListening(ident).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_dalamudUtilService.ApplicationStopping.IsCancellationRequested)
+        {
+            // normal shutdown
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Exception attempting to start listening for broadcasts!");
+        }
+        finally
+        {
             _startingListening = 0;
         }
+    }
 
         public void StopListening()
         {
@@ -378,6 +384,10 @@ namespace MareSynchronos.PlayerData.Pairs
 
                     _nextPeriodicPoll = DateTimeOffset.UtcNow + _pollInterval;
                 }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_dalamudUtilService.ApplicationStopping.IsCancellationRequested)
+            {
+                // normal shutdown
             }
             catch (Exception ex)
             {
