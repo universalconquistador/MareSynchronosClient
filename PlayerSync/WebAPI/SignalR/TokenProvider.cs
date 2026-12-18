@@ -6,6 +6,7 @@ using MareSynchronos.Services.Configuration;
 using MareSynchronos.Utils;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Reflection;
@@ -62,64 +63,69 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
 
     public async Task<string> GetNewToken(bool isRenewal, JwtIdentifier identifier, CancellationToken ct)
     {
-        Uri tokenUri;
-        string response = string.Empty;
-        HttpResponseMessage result;
+        ct.ThrowIfCancellationRequested();
+        var cachedToken = isRenewal ? _tokenCache[identifier] : default;
+        var authUri = new Uri(_serverManager.CurrentAuthServiceUri);
+        using var request = new HttpRequestMessage();
+        if (isRenewal)
+        {
+            _hasNotifiedOfRefresh = false;
+            request.Method = HttpMethod.Get;
+            request.RequestUri = MareAuth.RenewTokenFullPath(authUri);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cachedToken.Value);
+        }
+        else if (_serverManager.CurrentServer.UseOAuth2)
+        {
+            request.Method = HttpMethod.Post;
+            request.RequestUri = MareAuth.AuthWithOauthFullPath(authUri);
+            request.Content = new FormUrlEncodedContent([
+                new KeyValuePair<string, string>("uid", identifier.UID),
+                new KeyValuePair<string, string>("charaIdent", identifier.CharaHash)
+            ]);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", identifier.SecretKeyOrOAuth);
+        }
+        else
+        {
+            request.Method = HttpMethod.Post;
+            request.RequestUri = MareAuth.AuthFullPath(authUri);
+            request.Content = new FormUrlEncodedContent([
+                new KeyValuePair<string, string>("auth", identifier.SecretKeyOrOAuth.GetHash256()),
+                new KeyValuePair<string, string>("charaIdent", identifier.CharaHash)
+            ]);
+        }
 
+        string response = string.Empty;
+        var endpoint = request.RequestUri.AbsolutePath;
+        _logger.LogInformation("Sending authentication request to {endpoint}", endpoint);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var timer = Stopwatch.StartNew();
         try
         {
-            if (!isRenewal)
-            {
-                _logger.LogDebug("GetNewToken: Requesting");
-                _logger.LogDebug("Server Auth at: {auth}", _serverManager.CurrentAuthServiceUri);
-
-                if (!_serverManager.CurrentServer.UseOAuth2)
-                {
-                    tokenUri = MareAuth.AuthFullPath(new Uri(_serverManager.CurrentAuthServiceUri));
-                    var auth = identifier.SecretKeyOrOAuth.GetHash256();
-                    _logger.LogInformation("Sending SecretKey Request to server with auth {auth}", string.Join("", identifier.SecretKeyOrOAuth.Take(10)));
-                    var httpClient = _httpClientProvider.GetHttpClient();
-                    result = await httpClient.PostAsync(tokenUri, new FormUrlEncodedContent(
-                    [
-                            new KeyValuePair<string, string>("auth", auth),
-                        new KeyValuePair<string, string>("charaIdent", identifier.CharaHash),
-                    ]), ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    tokenUri = MareAuth.AuthWithOauthFullPath(new Uri(_serverManager.CurrentAuthServiceUri));
-                    HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, tokenUri.ToString());
-                    request.Content = new FormUrlEncodedContent([
-                        new KeyValuePair<string, string>("uid", identifier.UID),
-                        new KeyValuePair<string, string>("charaIdent", identifier.CharaHash)
-                        ]);
-                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", identifier.SecretKeyOrOAuth);
-                    _logger.LogInformation("Sending OAuth Request to server with auth {auth}", string.Join("", identifier.SecretKeyOrOAuth.Take(10)));
-                    var httpClient = _httpClientProvider.GetHttpClient();
-                    result = await httpClient.SendAsync(request, ct).ConfigureAwait(false);
-                }
-            }
-            else
-            {
-                _logger.LogDebug("GetNewToken: Renewal");
-                _hasNotifiedOfRefresh = false;
-                
-                tokenUri = MareAuth.RenewTokenFullPath(new Uri(_serverManager.CurrentAuthServiceUri));
-                HttpRequestMessage request = new(HttpMethod.Get, tokenUri.ToString());
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokenCache[identifier].Value);
-                var httpClient = _httpClientProvider.GetHttpClient();
-                result = await httpClient.SendAsync(request, ct).ConfigureAwait(false);
-            }
-
-            response = await result.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            _logger.LogTrace(response);
+            var httpClient = _httpClientProvider.GetHttpClient();
+            using var result = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            response = await result.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            timeout.Token.ThrowIfCancellationRequested();
             result.EnsureSuccessStatusCode();
+            _logger.LogInformation("Authentication request to {endpoint} completed in {elapsedMs} ms", endpoint, timer.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            if (isRenewal)
+            {
+                _tokenCache.TryRemove(new(identifier, cachedToken));
+            }
+            _logger.LogWarning("Authentication request to {endpoint} timed out after {elapsedMs} ms", endpoint, timer.ElapsedMilliseconds);
+            throw new HttpRequestException("Authentication request timed out", ex);
         }
         catch (HttpRequestException ex) when (!ct.IsCancellationRequested)
         {
-            _tokenCache.TryRemove(identifier, out _);
+            if (isRenewal)
+            {
+                _tokenCache.TryRemove(new(identifier, cachedToken));
+            }
 
-            _logger.LogError(ex, "GetNewToken: Failure to get token");
+            _logger.LogError(ex, "Authentication request to {Endpoint} failed after {ElapsedMs} ms", endpoint, timer.ElapsedMilliseconds);
 
             if (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
             {
@@ -139,7 +145,6 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
         var handler = new JwtSecurityTokenHandler();
         var jwtToken = handler.ReadJwtToken(response);
         var validUntil = jwtToken.ValidTo;
-        _logger.LogTrace("GetNewToken: JWT {token}", response);
         _logger.LogDebug("GetNewToken: Valid until {date}, ValidClaim until {date}", jwtToken.ValidTo,
                 new DateTime(long.Parse(jwtToken.Claims.Single(c => string.Equals(c.Type, "expiration_date", StringComparison.Ordinal)).Value), DateTimeKind.Utc));
         var dateTimeMinus10 = DateTime.UtcNow.Subtract(TimeSpan.FromMinutes(10));
@@ -147,7 +152,10 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
         var tokenTime = validUntil.Subtract(TimeSpan.FromHours(6));
         if (tokenTime <= dateTimeMinus10 || tokenTime >= dateTimePlus10)
         {
-            _tokenCache.TryRemove(identifier, out _);
+            if (isRenewal)
+            {
+                _tokenCache.TryRemove(new(identifier, cachedToken));
+            }
             Mediator.Publish(new NotificationMessage("Invalid system clock", "The clock of your computer is invalid. " +
                 "PlayerSync will not function properly if the time zone is not set correctly. " +
                 "Please set your computers time zone correctly and keep your clock synchronized with the internet.",
