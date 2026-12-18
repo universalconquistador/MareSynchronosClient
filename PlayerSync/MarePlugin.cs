@@ -88,6 +88,7 @@ public class MarePlugin : MediatorSubscriberBase, IHostedService
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private IServiceScope? _runtimeServiceScope;
+    private CacheMonitor? _cacheMonitor;
     private readonly ApiController _apiController;
     private readonly PairDataApplicationManager _pairApplications;
     private readonly CharaDataManager _charaData;
@@ -143,7 +144,8 @@ public class MarePlugin : MediatorSubscriberBase, IHostedService
 
         try
         {
-            await Task.WhenAll(launch, _apiController.StopAsync(cancellationToken), _pairApplications.StopAsync(cancellationToken), _charaData.StopAsync(cancellationToken)).ConfigureAwait(false);
+            await Task.WhenAll(StopCacheMonitorAsync(launch, cancellationToken), _apiController.StopAsync(cancellationToken), 
+                _pairApplications.StopAsync(cancellationToken), _charaData.StopAsync(cancellationToken)).ConfigureAwait(false);
         }
         finally
         {
@@ -151,6 +153,15 @@ public class MarePlugin : MediatorSubscriberBase, IHostedService
         }
 
         Logger.LogDebug("Halting PlayerSync Plugin");
+    }
+
+    private async Task StopCacheMonitorAsync(Task launch, CancellationToken cancellationToken)
+    {
+        await launch.ConfigureAwait(false);
+        if (_cacheMonitor != null)
+        {
+            await _cacheMonitor.StopAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private void DalamudUtilOnLogIn()
@@ -191,6 +202,7 @@ public class MarePlugin : MediatorSubscriberBase, IHostedService
 
             _runtimeServiceScope?.Dispose();
             _runtimeServiceScope = _serviceScopeFactory.CreateScope();
+            _cacheMonitor = _runtimeServiceScope.ServiceProvider.GetRequiredService<CacheMonitor>();
             _runtimeServiceScope.ServiceProvider.GetRequiredService<UiService>();
             _runtimeServiceScope.ServiceProvider.GetRequiredService<CommandManagerService>();
             if (!_mareConfigService.Current.HasValidSetup() || !_serverConfigurationManager.HasValidConfig())
