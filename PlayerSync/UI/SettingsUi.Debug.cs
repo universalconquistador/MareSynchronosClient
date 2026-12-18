@@ -20,13 +20,15 @@ public partial class SettingsUi
         new(DebugTabs.Debug, "Debug", DrawDebug),
         new(DebugTabs.Data, "Data", DrawDebugData),
         new(DebugTabs.Mitigations, "Mitigations", DrawMitigations),
+        new(DebugTabs.Experimental, "Experimental", DrawExperimental),
     ];
 
     private enum DebugTabs
     {
         Debug,
         Data,
-        Mitigations
+        Mitigations,
+        Experimental
     }
 
     private void DrawDebugSettings()
@@ -188,6 +190,36 @@ public partial class SettingsUi
         //_uiShared.DrawHelpText("Prevents the deferral of pair data once the idle time is reached.");
     }
 
+    private void DrawExperimental()
+    {
+        _lastTab = "Debug";
+
+        _uiShared.BigText("Experimental");
+        ImGuiHelpers.ScaledDummy(2);
+        UiSharedService.TextWrapped("Disabling hooks also turns off the features that rely on them.");
+
+        var config = _configService.Current;
+        bool audio = config.DebugDisableExperimentalAudioHooks;
+        bool redraw = config.DebugDisableExperimentalRedrawHooks;
+
+        ImGuiHelpers.ScaledDummy(5);
+        ImGui.Checkbox("Disable hooks for Experimental Audio", ref audio);
+        _uiShared.DrawHelpText("Stops DJ detection, live playback, audio muting and visual suppression.");
+
+        ImGuiHelpers.ScaledDummy(5);
+        ImGui.Checkbox("Disable hooks for Experimental Redraw", ref redraw);
+        _uiShared.DrawHelpText("Uses normal redraws and disables the audio hooks that depend on experimental redraws.");
+
+        if (audio != config.DebugDisableExperimentalAudioHooks || redraw != config.DebugDisableExperimentalRedrawHooks)
+        {
+            config.DebugDisableExperimentalAudioHooks = audio;
+            config.DebugDisableExperimentalRedrawHooks = redraw;
+            _configService.Save();
+            _ = _dalamudUtilService.RunOnFrameworkThread(_music.UpdateHooks);
+            _pairManager.RefreshDjPriority();
+        }
+    }
+
     private void DrawMitigations()
     {
         _lastTab = "Debug";
@@ -222,6 +254,21 @@ public partial class SettingsUi
             _configService.Save();
         }
         _uiShared.DrawHelpText("Skips a draw when the pixel shader is missing a required constant buffer. Part of a character's appearance may be hidden until the buffer is available.");
+
+        ImGuiHelpers.ScaledDummy(5);
+        if (DrawMitigationCheckbox("VFX pool guard", _mitigationsManager.VfxPoolGuard.IsEnabled, out var vfx)
+            && _mitigationsManager.VfxPoolGuard.TrySetEnabled(vfx))
+        {
+            _configService.Current.EnableVfxPoolGuard = vfx;
+            _configService.Save();
+        }
+        _uiShared.DrawHelpText("Checks the VFX pool every 10 seconds. At 95% or higher this will cycle pauses the offending pair.");
+
+        if (_mitigationsManager.VfxPoolGuard.PoolUsageText is { } usage)
+        {
+            ImGui.SameLine();
+            ImGui.TextUnformatted(usage);
+        }
     }
 
     private static bool DrawMitigationCheckbox(string label, bool? current, out bool enabled)

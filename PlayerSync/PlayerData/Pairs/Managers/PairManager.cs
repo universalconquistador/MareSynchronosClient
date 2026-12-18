@@ -98,7 +98,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
     public Pair? ActiveDj => CanUpdateSyncDj ? _activeDj : null;
 
-    public bool CanUpdateSyncDj => _configurationService.Current.UseExperimentalAudio && _configurationService.Current.UseExperimentalRedrawHandler;
+    public bool CanUpdateSyncDj => _configurationService.Current.ExperimentalAudioEnabled;
 
     public bool IsDj(Pair pair) => (_activeDj == pair || pair.HasRecentDjPlayback) && CanUpdateSyncDj;
 

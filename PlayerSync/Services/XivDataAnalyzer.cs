@@ -260,13 +260,15 @@ public sealed class XivDataAnalyzer
     }
 
 
+    public bool TryGetCachedTriangles(string hash, out long triangles) => _configService.Current.TriangleDictionary.TryGetValue(hash, out triangles) && triangles > 0;
+
     public async Task<long> GetTrianglesByHash(string hash)
     {
         if (_dalamudUtil.IsOnFrameworkThread)
         {
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         }
-        if (_configService.Current.TriangleDictionary.TryGetValue(hash, out var cachedTris) && cachedTris > 0)
+        if (TryGetCachedTriangles(hash, out var cachedTris))
             return cachedTris;
 
         if (_failedCalculatedTris.ContainsKey(hash))

@@ -26,6 +26,7 @@ public class Pair
     private readonly SemaphoreSlim _creationSemaphore = new(1);
 
     private volatile string? _ident;
+    private volatile bool _manualThresholdFilter;
     private bool? _hasProfile = null;
     private long _djPlaybackUntil;
 
@@ -48,6 +49,7 @@ public class Pair
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
     public bool IsOneSidedPair => IndividualPairStatus == IndividualPairStatus.OneSided;
     public bool IsOnline => _ident != null;
+    public bool IsDjAudioFiltered => DataHandler?.IsDjAudioFiltered == true;
     public bool HasRecentDjPlayback => Volatile.Read(ref _djPlaybackUntil) > Environment.TickCount64;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
     public bool IsPaired => IndividualPairStatus == IndividualPairStatus.Bidirectional || UserPair.Groups.Any();
@@ -57,7 +59,10 @@ public class Pair
     public bool IsFilteredByAdaptiveVisibility => DataHandler?.IsFilteredByAdaptiveVisibility ?? false;
     public bool IsAppearanceFiltered => AppearanceFilterReasons != AppearanceFilterReason.None;
     public AppearanceFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? AppearanceFilterReason.None;
-    public bool CanForceLoadAppearance => IsAppearanceFiltered && IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
+    private bool CanChangeAppearance => IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
+    public bool IsManuallyFiltered => _manualThresholdFilter;
+    public bool CanFilterAppearance => HasAppliedUnfilteredAppearance && !IsAppearanceFiltered && !IsManuallyFiltered && CanChangeAppearance;
+    public bool CanForceLoadAppearance => IsAppearanceFiltered && CanChangeAppearance;
     public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
     public PairFilterType IpcFilter => _serverConfigurationManager.CurrentNotesStorage().IpcPairFilters.GetValueOrDefault(UserData.UID);
     public bool ShouldFilterMods => IpcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
@@ -71,6 +76,7 @@ public class Pair
         }
     }
     internal long AdaptiveAppearanceBytes = -1;
+    internal long AdaptiveTriangleCount = -1;
     public bool IsVisible => CachedPlayer?.IsVisible ?? false;
     public bool CanApplyModdedData => HasCachedPlayer && IsVisible && IsModelReady && DataHandler is { HasDataApplicationTaskRunning: false, IsZoneSyncLoadDelayed: false }
         && DateTimeOffset.UtcNow - LastDataApplicationTime > TimeSpan.FromMilliseconds(250);
@@ -183,6 +189,11 @@ public class Pair
             nameof(Initialize), EventSeverity.Informational, $"Initialized {PairUIDName}, waiting for data from pair...")));
     }
 
+    public bool CanCycleForVfx(string file)
+    {
+        return CanChangeAppearance && !IsAppearanceFiltered && DataHandler?.HasSyncedVfx(file) == true;
+    }
+
     public Dictionary<PlayerChanges, bool> GetPairPlayerChanges()
     {
         return DataHandler?.GetPairPlayerChanges() ?? [];
@@ -221,7 +232,8 @@ public class Pair
         _ = DataHandler.HandleOptionalPluginDataAsync(data.AddonPlugin!.Value, data.CharaData);
     }
 
-    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false, AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, bool forceLoad = false)
+    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false,
+        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         if (CachedPlayer == null || DataHandler == null)
         {
@@ -230,7 +242,7 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, $"Cannot apply data for {PairUIDName}, no cached player exists!");
         }
 
-        return DataHandler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, appearanceFilter, forceLoad);
+        return DataHandler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, appearanceFilter, loadMode);
     }
 
     public void ReapplyCachedData(bool forced = false, bool doAppearanceChecking = false)
@@ -265,19 +277,36 @@ public class Pair
         return true;
     }
 
-    public void ForceLoadAppearance()
+    public void FilterAppearance()
+    {
+        if (!CanFilterAppearance)
+        {
+            return;
+        }
+
+        _manualThresholdFilter = true;
+        _mediator.Publish(new ReapplyCachedPairDataMessage(this, DoAppearanceChecking: true));
+    }
+
+    public void ForceLoadAppearance(bool addOverrides = true)
     {
         if (!CanForceLoadAppearance)
         {
             return;
         }
 
+        _manualThresholdFilter = false;
         SetIpcFilter(PairFilterType.None);
-        DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
-        _mediator.Publish(new ReapplyCachedPairDataMessage(this, ForceLoadEvenIfFiltered: true));
+        if (addOverrides)
+        {
+            DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
+        }
+
+        _mediator.Publish(new ReapplyCachedPairDataMessage(this, LoadMode: addOverrides ? AppearanceLoadMode.WithOverrides : AppearanceLoadMode.Once));
     }
 
-    public Task ApplyCachedDataAync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false, AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, bool forceLoad = false)
+    public Task ApplyCachedDataAync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false,
+        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         if (CachedPlayer == null || DataHandler == null)
         {
@@ -286,7 +315,7 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Pair was in an invalid state during cached data application");
         }
 
-        return DataHandler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, forceLoad);
+        return DataHandler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, loadMode);
     }
 
     public void MarkOnline(string ident)
@@ -335,6 +364,7 @@ public class Pair
         // data handler cleanup still needs the cached character for reverting, so do this one first
         var dataHandler = DataHandler;
         DataHandler = null;
+        _manualThresholdFilter = false;
         try
         {
             dataHandler?.Dispose();

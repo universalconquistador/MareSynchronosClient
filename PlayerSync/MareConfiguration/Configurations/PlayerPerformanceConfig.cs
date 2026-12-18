@@ -42,6 +42,7 @@ public class PlayerPerformanceConfig : IMareConfiguration
     public CompressedAlternateUsage? TextureCompressionMode { get; set; } = null;
     public bool EnableAdaptivePairVisibility { get; set; } = false;
     public bool ApplyAdaptiveFilteringToDirectPairs { get; set; } = false;
+    public bool IncludeTriangleCountInAdaptiveVisibility { get; set; } = true;
     public bool EnableAdaptivePairVisibilityDuringInstancedContent { get; set; } = true;
     public string[] AdditionalDjSoundFiles { get; set; } = ["dam.scd", "lolo.scd"];
     public int MaxLoadedPairs { get; set; }

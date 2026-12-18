@@ -34,7 +34,7 @@ public sealed partial class PairDataApplicationManager
         Interlocked.Exchange(ref _lastAdaptiveScan, 0);
     }
 
-    public bool CanApplyAdaptiveFiltering(Pair pair) => IsAdaptiveVisibilityEnabled && pair.IpcFilter == PairFilterType.None && !BypassAdaptiveFiltering(pair);
+    public bool CanApplyAdaptiveFiltering(Pair pair) => IsAdaptiveVisibilityEnabled && !pair.IsManuallyFiltered && pair.IpcFilter == PairFilterType.None && !BypassAdaptiveFiltering(pair);
 
     private void ResetAdaptiveVisibility()
     {
@@ -60,6 +60,38 @@ public sealed partial class PairDataApplicationManager
         return (HasTopLoadingPriority(pair) ? -2 : _performanceConfigurationManager.HasOverride(PairOverrideList.PairVisibility, pair.UserData) ? -1 : priority, distance);
     }
 
+    private IEnumerable<Pair> OrderAdaptivePairs(IEnumerable<Pair> pairs)
+    {
+        var ordered = pairs.Select(pair => (Pair: pair, Key: GetAdaptivePriority(pair), Triangles: Volatile.Read(ref pair.AdaptiveTriangleCount)))
+            .OrderBy(entry => entry.Key).ThenByDescending(entry => _loadedPairs.ContainsKey(entry.Pair));
+        if (!_performanceConfig.Current.IncludeTriangleCountInAdaptiveVisibility)
+        {
+            return ordered.Select(entry => entry.Pair);
+        }
+
+        // A three yalm comparison isn't transitive, we start at the far end and only move heavier pairs past eligible ones
+        var rankedPairs = ordered.ToArray();
+        for (int i = rankedPairs.Length - 2; i >= 0; i--)
+        {
+            var closerPair = rankedPairs[i];
+            int insertionIndex = i;
+            while (insertionIndex + 1 < rankedPairs.Length)
+            {
+                var fartherPair = rankedPairs[insertionIndex + 1];
+                if (closerPair.Key.Priority != fartherPair.Key.Priority || !float.IsFinite(fartherPair.Key.Distance) || fartherPair.Key.Distance - closerPair.Key.Distance > 3f
+                    || fartherPair.Triangles < 0 || closerPair.Triangles <= fartherPair.Triangles)
+                {
+                    break;
+                }
+
+                rankedPairs[insertionIndex++] = fartherPair;
+            }
+            rankedPairs[insertionIndex] = closerPair;
+        }
+
+        return rankedPairs.Select(entry => entry.Pair);
+    }
+
     // we need to subtract exempt pairs so we have a proper cap to how many pairs we can load
     // if the limit is set to 10 and we have 10+ exempt direct pairs, 0 other pairs get to load, etc.
     private int GetAdaptivePairLimit()
@@ -70,7 +102,8 @@ public sealed partial class PairDataApplicationManager
             return int.MaxValue;
         }
 
-        int exempt = _nearbyPairs.Keys.Count(pair => pair.IsOnline && pair.IsPaired && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused() && BypassAdaptiveFiltering(pair));
+        int exempt = _nearbyPairs.Keys.Count(pair => pair.IsOnline && pair.IsPaired && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused()
+            && !pair.IsFilteredByThreshold && BypassAdaptiveFiltering(pair));
 
         return Math.Max(0, limit - exempt);
     }
@@ -109,9 +142,18 @@ public sealed partial class PairDataApplicationManager
         int pairsLoaded = selectedPairs.Count;
         long? available = availableBytes - _loadedPairs.Values.Sum() + loadedPairs.Skip(pairsLoaded).Sum(GetAdaptiveReclaimableBytes);
 
+        int higherRankedLoaded = 0;
         foreach (var pair in pairOrder)
         {
-            if (_loadedPairs.ContainsKey(pair) || !pair.IsModelReady || pair.IsFilteredByThreshold || _deferredPairDataApplications.ContainsKey(pair))
+            // loadedPairs is a subsequence of pairOrder. Only replace entries we haven't passed yet.
+            if (_loadedPairs.ContainsKey(pair))
+            {
+                higherRankedLoaded++;
+
+                continue;
+            }
+
+            if (!pair.IsModelReady || pair.IsFilteredByThreshold || _deferredPairDataApplications.ContainsKey(pair))
             {
                 continue;
             }
@@ -122,7 +164,7 @@ public sealed partial class PairDataApplicationManager
             int remainingLoaded = pairsLoaded;
             int remainingCount = selectedPairs.Count;
             // get memory from lowest ranked to be replaced
-            while ((remainingCount >= limit || (bytes > 0 && bytes > replacementBytesAvailable)) && remainingLoaded > 0 && GetAdaptivePriority(loadedPairs[remainingLoaded - 1]).CompareTo(priority) > 0)
+            while ((remainingCount >= limit || (bytes > 0 && bytes > replacementBytesAvailable)) && remainingLoaded > higherRankedLoaded)
             {
                 replacementBytesAvailable += GetAdaptiveReclaimableBytes(loadedPairs[--remainingLoaded]);
                 remainingCount--;
@@ -312,7 +354,7 @@ public sealed partial class PairDataApplicationManager
                 var (priority, distance) = GetAdaptivePriority(pair);
                 Logger.LogDebug("[ADAPTIVE] Filtering {pair}. Priority: {priority} Distance: {distance:F1}.", pair.PairUIDName, priority, distance);
                 // The normal pipeline checks the latest budget again before applying the cached appearance
-                _ = Task.Run(() => ApplyPairDataAsync(pair, queuedData: null, force: false, filterAppearance: false, forceLoad: false));
+                _ = Task.Run(() => ApplyPairDataAsync(pair, queuedData: null, force: false, filterAppearance: false, loadMode: AppearanceLoadMode.Normal));
 
                 if (candidates.Count == 0)
                 {
@@ -387,8 +429,8 @@ public sealed partial class PairDataApplicationManager
                 _nearbyPairs = [];
                 foreach (var player in nearby)
                 {
-                    // IPC filters do not participate in automatic loading, pairs remain filtered regardless
-                    if (_pairManager.TryGetPairByIdent(player.Ident, out var pair) && pair != null && pair.IpcFilter == PairFilterType.None)
+                    // manual and IPC filters stay out of automatic loading and the pair limit
+                    if (_pairManager.TryGetPairByIdent(player.Ident, out var pair) && pair != null && !pair.IsManuallyFiltered && pair.IpcFilter == PairFilterType.None)
                     {
                         _nearbyPairs[pair] = (player.Priority, player.Distance);
                     }
@@ -423,9 +465,9 @@ public sealed partial class PairDataApplicationManager
             Interlocked.Exchange(ref _lastAdaptiveScan, now);
             var lastKnownMemory = vramData ?? AdaptiveMemory;
             (bool OverLimit, long? AvailableBytes) replacementBytesAvailable = lastKnownMemory == null ? (false, null) : _playerPerformanceService.GetAdaptiveMemoryAllottedValues(lastKnownMemory);
-            var pairs = _nearbyPairs.Keys.Where(pair => pair.IsOnline && pair.IsVisible && pair.IsPaired && pair.HasCachedData && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused())
-                .OrderBy(GetAdaptivePriority).ToArray();
-            var pairsToCheck = pairs.Where(pair => !BypassAdaptiveFiltering(pair) && !pair.ShouldFilterMods).ToArray();
+            var pairs = _nearbyPairs.Keys.Where(pair => pair.IsOnline && pair.IsVisible && pair.IsPaired && pair.HasCachedData && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused()).ToArray();
+            var pairsToCheck = OrderAdaptivePairs(pairs.Where(pair => !BypassAdaptiveFiltering(pair) && !pair.ShouldFilterMods && !pair.IsFilteredByThreshold
+                && (!replacementBytesAvailable.OverLimit || pair.HasAppliedUnfilteredAppearance))).ToArray();
             // an exemption can change before the next periodic check updates the loaded pairs
             foreach (var pair in pairsToCheck.Where(pair => pair.HasAppliedUnfilteredAppearance))
             {
@@ -447,7 +489,7 @@ public sealed partial class PairDataApplicationManager
                 }
                 else if (_pendingAppearanceReapplies.TryGetValue(pair, out var pending) && pending.Filter)
                 {
-                    _pendingAppearanceReapplies[pair] = (pending.Force, false, pending.ForceLoad);
+                    _pendingAppearanceReapplies[pair] = (pending.Force, false, pending.LoadMode);
                 }
             }
             foreach (var pair in pairs.Where(pair => (pairsToLoad.Contains(pair) && !_loadedPairs.ContainsKey(pair)) || (pair.IsFilteredByAdaptiveVisibility && BypassAdaptiveFiltering(pair))))

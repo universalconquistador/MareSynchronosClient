@@ -107,6 +107,15 @@ public partial class SettingsUi
             }
             _uiShared.DrawHelpText("If enabled, APV will also filter direct pairs to limit system resources.");
 
+            bool includeTriangleCount = config.IncludeTriangleCountInAdaptiveVisibility;
+            if (ImGui.Checkbox("Include triangle count", ref includeTriangleCount))
+            {
+                config.IncludeTriangleCountInAdaptiveVisibility = includeTriangleCount;
+                _dataManager.RefreshAdaptiveVisibility();
+                changed = true;
+            }
+            _uiShared.DrawHelpText("This doesn't affect VRAM, but triangles affect overall FPS. Checks pairs within 3 yalms or less of each other, APV filters the higher triangle count first.");
+
             bool enableDuringInstancedContent = config.EnableAdaptivePairVisibilityDuringInstancedContent;
             if (ImGui.Checkbox("Enable during instanced content", ref enableDuringInstancedContent))
             {

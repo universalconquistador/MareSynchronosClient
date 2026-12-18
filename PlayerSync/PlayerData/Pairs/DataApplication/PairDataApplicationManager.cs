@@ -34,7 +34,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     private readonly object _deferredApplicationLock = new();
     private readonly ConcurrentDictionary<Pair, CharacterDataApplication> _deferredPairDataApplications = [];
     private readonly HashSet<Pair> _runningApplyDataTasks = [];
-    private readonly Dictionary<Pair, (bool Force, bool Filter, bool ForceLoad)> _pendingAppearanceReapplies = [];
+    private readonly Dictionary<Pair, (bool Force, bool Filter, AppearanceLoadMode LoadMode)> _pendingAppearanceReapplies = [];
 
     private CancellationTokenSource? _deferredApplicationCts;
     private CancellationTokenSource? _dataApplicationManagerCts;
@@ -68,9 +68,9 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         Mediator.Subscribe<AdaptiveVisibilityChangedMessage>(this, _ => RefreshAdaptiveVisibility());
         Mediator.Subscribe<ReapplyCachedPairDataMessage>(this, (msg) =>
         {
-            if (msg.ForceLoadEvenIfFiltered || msg.DoAppearanceChecking || IsAdaptiveVisibilityEnabled)
+            if (msg.LoadMode != AppearanceLoadMode.Normal || msg.DoAppearanceChecking || IsAdaptiveVisibilityEnabled)
             {
-                QueueAppearanceReapply(msg.Pair, msg.ForceApplyMods, forceLoad: msg.ForceLoadEvenIfFiltered);
+                QueueAppearanceReapply(msg.Pair, msg.ForceApplyMods, loadMode: msg.LoadMode);
             }
             else
             {
@@ -326,23 +326,29 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         }
     }
 
-    private void QueueAppearanceReapply(Pair pair, bool force = false, bool filterAppearance = false, bool forceLoad = false)
+    private void QueueAppearanceReapply(Pair pair, bool force = false, bool filterAppearance = false, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         lock (_applyDataLock)
         {
-            if (_isConnected && pair.IsOnline && (pair.HasCachedData || forceLoad))
+            if (_isConnected && pair.IsOnline && (pair.HasCachedData || loadMode != AppearanceLoadMode.Normal))
             {
                 var pending = _pendingAppearanceReapplies.GetValueOrDefault(pair);
-                _pendingAppearanceReapplies[pair] = (force || forceLoad || pending.Force, filterAppearance || pending.Filter, forceLoad || pending.ForceLoad);
+                if (loadMode == AppearanceLoadMode.Normal)
+                {
+                    loadMode = pending.LoadMode;
+                }
+
+                _pendingAppearanceReapplies[pair] = (force || pending.Force || loadMode != AppearanceLoadMode.Normal, filterAppearance || pending.Filter, loadMode);
             }
         }
     }
 
-    private void QueueOrRequeueDeferredData(Pair pair, CharacterDataApplication? incomingQueuedData, bool force = false, bool filterAppearance = false, bool forceLoad = false)
+    private void QueueOrRequeueDeferredData(Pair pair, CharacterDataApplication? incomingQueuedData, bool force = false, bool filterAppearance = false,
+        AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
-        if (incomingQueuedData == null || filterAppearance || forceLoad)
+        if (incomingQueuedData == null || filterAppearance || loadMode != AppearanceLoadMode.Normal)
         {
-            QueueAppearanceReapply(pair, force, filterAppearance, forceLoad);
+            QueueAppearanceReapply(pair, force, filterAppearance, loadMode);
         }
         if (incomingQueuedData == null)
         {
@@ -440,6 +446,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     // enqueues a pair and dto, or updates the dto if the data application hasn't run yet for the pair
     private void AddApplyDataToQueue(Pair pair, CharacterDataApplication queuedData)
     {
+        // we only use triangles for models we are aware of
+        var triangles = IsAdaptiveVisibilityEnabled && _performanceConfig.Current.IncludeTriangleCountInAdaptiveVisibility ? _playerPerformanceService.GetCachedTriangleCount(queuedData.Dto.CharaData) : -1;
         lock (_applyDataLock)
         {
             if (!_applyQueuedDataQueue.TryGetValue(pair, out var existingQueuedData))
@@ -451,6 +459,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 return;
             }
 
+            Volatile.Write(ref pair.AdaptiveTriangleCount, triangles);
             _applyQueuedDataQueue[pair] = queuedData;
         }
         Mediator.Publish(new EventMessage(new DataApplicationEvent(Guid.Empty, DataApplicationStatus.Queued, pair.PlayerName, pair.UserData,
@@ -485,9 +494,9 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                         continue;
                     }
 
-                    foreach (var (pair, queuedData, force, filter, forceLoad) in GetAvailableAndReadyDataApplications())
+                    foreach (var (pair, queuedData, force, filter, loadMode) in GetAvailableAndReadyDataApplications())
                     {
-                        _ = ApplyPairDataAsync(pair, queuedData, force, filter, forceLoad);
+                        _ = ApplyPairDataAsync(pair, queuedData, force, filter, loadMode);
                     }
                 }
             }
@@ -498,14 +507,15 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         }
     }
 
-    private List<(Pair Pair, CharacterDataApplication? Data, bool Force, bool Filter, bool ForceLoad)> GetAvailableAndReadyDataApplications()
+    private List<(Pair Pair, CharacterDataApplication? Data, bool Force, bool Filter, AppearanceLoadMode LoadMode)> GetAvailableAndReadyDataApplications()
     {
-        List<(Pair, CharacterDataApplication?, bool, bool, bool)> applications = [];
+        List<(Pair, CharacterDataApplication?, bool, bool, AppearanceLoadMode)> applications = [];
         lock (_applyDataLock)
         {
             bool adaptive = IsAdaptiveVisibilityEnabled;
             bool deferring = DeferringDataApplications || _dalamudUtilService.IsSyncPausedByDuty || _dalamudUtilService.IsSyncPausedByPvP;
-            foreach (var pair in _pendingAppearanceReapplies.Where(entry => !entry.Key.IsOnline || (!entry.Key.HasCachedData && !entry.Value.ForceLoad)).Select(entry => entry.Key).ToArray())
+            foreach (var pair in _pendingAppearanceReapplies.Where(entry => !entry.Key.IsOnline || (!entry.Key.HasCachedData && entry.Value.LoadMode == AppearanceLoadMode.Normal))
+                .Select(entry => entry.Key).ToArray())
             {
                 _pendingAppearanceReapplies.Remove(pair);
             }
@@ -523,8 +533,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 && !_deferredPairDataApplications.ContainsKey(pair))));
             if (adaptive)
             {
-                ready = ready.OrderByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).ForceLoad)
-                    .ThenByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).Filter).ThenBy(GetAdaptivePriority);
+                ready = OrderAdaptivePairs(ready).OrderByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).LoadMode != AppearanceLoadMode.Normal)
+                    .ThenByDescending(pair => _pendingAppearanceReapplies.GetValueOrDefault(pair).Filter);
             }
             else
             {
@@ -540,7 +550,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 }
 
                 bool hasDto = _applyQueuedDataQueue.TryGetValue(pair, out var data);
-                var (force, filter, forceLoad) = _pendingAppearanceReapplies.GetValueOrDefault(pair);
+                var (force, filter, loadMode) = _pendingAppearanceReapplies.GetValueOrDefault(pair);
                 if (!hasDto && !pair.HasCachedData)
                 {
                     continue;
@@ -554,7 +564,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 _applyDataQueue.Remove(pair);
                 _pendingAppearanceReapplies.Remove(pair);
                 _runningApplyDataTasks.Add(pair);
-                applications.Add((pair, data, force, filter, forceLoad));
+                applications.Add((pair, data, force, filter, loadMode));
             }
         }
 
@@ -562,11 +572,12 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     }
 
     // This handles running and awaiting the data application pipeline
-    private async Task ApplyPairDataAsync(Pair pair, CharacterDataApplication? queuedData, bool force, bool filterAppearance, bool forceLoad)
+    private async Task ApplyPairDataAsync(Pair pair, CharacterDataApplication? queuedData, bool force, bool filterAppearance, AppearanceLoadMode loadMode)
     {
         Stopwatch? stopwatch = null;
         bool hadErrors = false;
         bool hasStarted = false;
+        bool forceLoad = loadMode != AppearanceLoadMode.Normal;
         Guid applicationBase = Guid.NewGuid();
 
         try
@@ -581,7 +592,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
 
             if (!pair.CanApplyModdedData || DeferringDataApplications || ((queuedData == null || forceLoad) && (_isZoning || pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused())))
             {
-                QueueOrRequeueDeferredData(pair, queuedData, force, filterAppearance, forceLoad);
+                QueueOrRequeueDeferredData(pair, queuedData, force, filterAppearance, loadMode);
 
                 return;
             }
@@ -595,14 +606,15 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             stopwatch = Stopwatch.StartNew();
             hasStarted = true;
 
-            Logger.LogDebug("[REDRAW] receiver start app: {app} uid: {uid} source: {source} sequence: {sequence} force: {force} forceLoad: {forceLoad}", applicationBase, pair.UserData.UID,
-                queuedData == null ? "cached" : "dto", queuedData?.DataApplicationSequence, force, forceLoad);
+            Logger.LogDebug("[REDRAW] receiver start app: {app} uid: {uid} source: {source} sequence: {sequence} force: {force} loadMode: {loadMode}", applicationBase, pair.UserData.UID,
+                queuedData == null ? "cached" : "dto", queuedData?.DataApplicationSequence, force, loadMode);
             // The entire pipeline chains a Task so we know when it's finished (or fails)
             // If a pair is no longer valid by the time it gets through the queue, the pipeline will throw and requeue the data application
-            bool filterMods = pair.ShouldFilterMods;
-            bool filtered = !filterMods && await FilterAdaptiveAppearanceAsync(pair, queuedData?.Dto.CharaData, force, filterAppearance, cancellationToken).ConfigureAwait(false);
+            bool loadOnce = loadMode == AppearanceLoadMode.Once;
+            bool filterMods = !loadOnce && pair.ShouldFilterMods;
+            bool filtered = !loadOnce && !filterMods && await FilterAdaptiveAppearanceAsync(pair, queuedData?.Dto.CharaData, force, filterAppearance, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (forceLoad && filtered)
+            if (loadMode == AppearanceLoadMode.WithOverrides && filtered)
             {
                 if (_isConnected && !_isZoning && pair.IsVisible && _performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, pair.UserData, add: true))
                 {
@@ -619,11 +631,11 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
 
             if (queuedData == null)
             {
-                await pair.ApplyCachedDataAync(applicationBase, cancellationToken, force, appearanceFilter, forceLoad).ConfigureAwait(false);
+                await pair.ApplyCachedDataAync(applicationBase, cancellationToken, force, appearanceFilter, loadMode).ConfigureAwait(false);
             }
             else
             {
-                await pair.ApplyDataAsync(applicationBase, queuedData.Dto, queuedData.DataApplicationSequence, cancellationToken, force, appearanceFilter, forceLoad).ConfigureAwait(false);
+                await pair.ApplyDataAsync(applicationBase, queuedData.Dto, queuedData.DataApplicationSequence, cancellationToken, force, appearanceFilter, loadMode).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -631,7 +643,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             hadErrors = true;
             if ((queuedData == null || forceLoad) && _isConnected)
             {
-                QueueAppearanceReapply(pair, force, filterAppearance, forceLoad);
+                QueueAppearanceReapply(pair, force, filterAppearance, loadMode);
             }
 
             Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Cancelled, pair.PlayerName,
@@ -654,7 +666,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                     pair.UserData, nameof(ApplyPairDataAsync), EventSeverity.Error, $"Requeueing failed data application for {pair.PairUIDName}, {ex.Reason}")));
 
                 Logger.LogDebug("[REDRAW] [BASE-{appBase}] Requeueing failed data application for {pair} due to {reason}", applicationBase, pair.PairUIDName, ex.Reason);
-                QueueOrRequeueDeferredData(pair, queuedData, force, filterAppearance, forceLoad);
+                QueueOrRequeueDeferredData(pair, queuedData, force, filterAppearance, loadMode);
             }
         }
         catch (Exception ex)

@@ -3,6 +3,7 @@ using MareSynchronos.UI;
 using Microsoft.Extensions.Logging;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.Services.Models;
+using System.Text.Json.Serialization;
 
 namespace MareSynchronos.MareConfiguration.Configurations;
 
@@ -16,8 +17,17 @@ public class MareConfig : IMareConfiguration
     public bool DisableCharacterSelectNameNotifications { get; set; } = false;
     public bool UseExperimentalRedrawHandler { get; set; } = true;
     public bool UseExperimentalAudio { get; set; } = true;
+    public bool DebugDisableExperimentalAudioHooks { get; set; } = false;
+    public bool DebugDisableExperimentalRedrawHooks { get; set; } = false;
+    [JsonIgnore]
+    public bool ExperimentalRedrawEnabled => UseExperimentalRedrawHandler && !DebugDisableExperimentalRedrawHooks;
+    [JsonIgnore]
+    public bool ExperimentalAudioEnabled => UseExperimentalAudio && ExperimentalRedrawEnabled && !DebugDisableExperimentalAudioHooks;
+    [JsonIgnore]
+    public bool ExperimentalAudioHooksDisabled => DebugDisableExperimentalAudioHooks || DebugDisableExperimentalRedrawHooks;
     public bool AutoPlaySongOnTrackSelection { get; set; } = false;
     public bool DisableDjVisualEffects { get; set; } = false;
+    public bool MuteSyncDjAudio { get; set; } = false;
     public bool ShowPairingRequestNotification { get; set; } = true;
     public bool ShowAvailableBroadcastsNotification { get; set; } = true;
     public bool EnableDtrEntry { get; set; } = false;
@@ -72,6 +82,7 @@ public class MareConfig : IMareConfiguration
     public bool EnableSkeletonMappingFix { get; set; } = true;
     public bool EnableAnimationBindGuard { get; set; } = true;
     public bool EnableShaderBufferGuard { get; set; } = true;
+    public bool EnableVfxPoolGuard { get; set; } = true;
     public bool DebugStopWhining { get; set; } = false;
     public bool DebugThrottleUploads { get; set; } = false;
     public bool AutoPopulateEmptyNotesFromCharaName { get; set; } = false;
@@ -124,6 +135,8 @@ public class MareConfig : IMareConfiguration
     };
     public bool[] SPriority { get; set; } = new bool[5];
     public bool ShowProfileIconByNames { get; set; } = true;
+    public bool ShowVfxIconInUiList { get; set; } = true;
+    public bool ShowSfxIconInUiList { get; set; } = true;
     public bool TargetPairsOnHover { get; set; } = true;
     public TargetType OnHoverTargetType { get; set; } = TargetType.FocusTarget;
     public bool EnableValidationChecks { get; set; } = true;

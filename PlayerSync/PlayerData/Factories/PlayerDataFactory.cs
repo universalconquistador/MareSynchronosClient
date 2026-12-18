@@ -1,4 +1,5 @@
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Plugin.Services;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.FileCache;
 using MareSynchronos.Interop;
@@ -18,11 +19,12 @@ using System.Text;
 
 namespace MareSynchronos.PlayerData.Factories;
 
-public class PlayerDataFactory : DisposableMediatorSubscriberBase
+public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
 {
     private static readonly TimeSpan ReportErrorIntervalMinutes = TimeSpan.FromMinutes(5);
 
     private readonly DalamudUtilService _dalamudUtil;
+    private readonly IDataManager _dataManager;
     private readonly FileCacheManager _fileCacheManager;
     private readonly IpcManager _ipcManager;
     private readonly MareConfigService _configService;
@@ -37,10 +39,11 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
     public PlayerDataFactory(ILogger<PlayerDataFactory> logger, DalamudUtilService dalamudUtil, IpcManager ipcManager,
         TransientResourceManager transientResourceManager, FileCacheManager fileReplacementFactory,
         PerformanceCollectorService performanceCollector, XivDataAnalyzer modelAnalyzer, MareMediator mareMediator,
-        MareConfigService configService) : base(logger, mareMediator)
+        MareConfigService configService, IDataManager dataManager) : base(logger, mareMediator)
     {
         _logger = logger;
         _dalamudUtil = dalamudUtil;
+        _dataManager = dataManager;
         _ipcManager = ipcManager;
         _configService = configService;
         _transientResourceManager = transientResourceManager;
@@ -49,8 +52,22 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
         _modelAnalyzer = modelAnalyzer;
         _logger.LogTrace("Creating {this}", nameof(PlayerDataFactory));
 
+        Mediator.Subscribe<PriorityFrameworkUpdateMessage>(this, _ => ObserveProps());
+        Mediator.Subscribe<DelayedFrameworkUpdateMessage>(this, _ => CheckPropCollection());
+        Mediator.Subscribe<PenumbraDisposedMessage>(this, _ => ResetProps());
+        Mediator.Subscribe<PenumbraCollectionChangedMessage>(this, msg =>
+        {
+            if (_props?.Collection == msg.Collection)
+            {
+                ResetProps();
+            }
+        });
         Mediator.Subscribe<DisconnectedMessage>(this, (_) => _isFirstTimeLoading = true);
-        Mediator.Subscribe<DalamudLogoutMessage>(this, (_) => _isFirstTimeLoading = true);
+        Mediator.Subscribe<DalamudLogoutMessage>(this, _ =>
+        {
+            _isFirstTimeLoading = true;
+            _props = null;
+        });
     }
 
     public Task<CharacterDataFragment?> BuildCharacterData(GameObjectHandler playerRelatedObject, CancellationToken token)
@@ -229,6 +246,7 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
         Dictionary<string, List<ushort>>? boneIndices;
         Dictionary<string, HashSet<string>>? resolvedPaths;
         DateTime start = DateTime.UtcNow;
+        var props = characterFunc == null && objectKind == ObjectKind.Player ? _props : null;
         var captured = await _dalamudUtil.RunOnFrameworkThread(() =>
         {
             var actor = characterFunc == null ? playerRelatedObject!.GetGameObject() as ICharacter : characterFunc();
@@ -241,7 +259,8 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
             var bones = objectKind == ObjectKind.Player ? _modelAnalyzer.GetSkeletonBoneIndices(actor.Address) : null;
             var penumbra = _ipcManager.Penumbra;
             var bindings = penumbra.GetCharacterDataOnFramework(actor.ObjectIndex);
-            if (characterFunc == null && objectKind == ObjectKind.Player && bindings != null && _configService.Current.UseExperimentalRedrawHandler)
+
+            if (characterFunc == null && objectKind == ObjectKind.Player && bindings != null && _configService.Current.ExperimentalRedrawEnabled)
             {
                 PairMetadataRedraw.CaptureMissingEquipmentMaterials(penumbra, _logger, actor.ObjectIndex, actor.Address, bindings);
             }
@@ -300,25 +319,6 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
         // remove all potentially gathered paths from the transient resource manager that are resolved through static resolving
         _transientResourceManager.ClearTransientPaths(objectKind, fragment.FileReplacements.SelectMany(c => c.GamePaths).ToList());
 
-        // get all remaining paths and resolve them
-        var transientPaths = ManageSemiTransientData(objectKind);
-        var resolvedTransientPaths = await GetFileReplacementsFromPaths(transientPaths, new HashSet<string>(StringComparer.Ordinal)).ConfigureAwait(false);
-
-        _logger.LogDebug("== Transient Replacements ==");
-        foreach (var replacement in resolvedTransientPaths.Select(c => new FileReplacement([.. c.Value], c.Key)).OrderBy(f => f.ResolvedPath, StringComparer.Ordinal))
-        {
-            _logger.LogDebug("=> {repl}", replacement);
-            fragment.FileReplacements.Add(replacement);
-        }
-
-        // clean up all semi transient resources that don't have any file replacement (aka null resolve)
-        _transientResourceManager.CleanUpSemiTransientResources(objectKind, [.. fragment.FileReplacements]);
-
-        ct.ThrowIfCancellationRequested();
-
-        // make sure we only return data that actually has file replacements
-        fragment.FileReplacements = new HashSet<FileReplacement>(fragment.FileReplacements.Where(v => v.HasFileReplacement).OrderBy(v => v.ResolvedPath, StringComparer.Ordinal), FileReplacementComparer.Instance);
-
         // gather up data from ipc
         var playerFragment = fragment as CharacterDataFragmentPlayer;
 
@@ -360,6 +360,42 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
             playerFragment.HonorificData = string.IsNullOrEmpty(playerFragment.HonorificData) ? string.Empty : Convert.ToBase64String(Encoding.UTF8.GetBytes(playerFragment.HonorificData));
         }
 
+        // Resolve pending props and remaining transient paths off the framework thread, C043, C198 stuff, etc.
+        var transientPaths = ManageSemiTransientData(objectKind);
+        HashSet<string>? fallbackPaths = null;
+        if (props != null && playerFragment != null && props.Job == _dalamudUtil.ClassJobId)
+        {
+            foreach (var (prop, paths) in props.Paths)
+            {
+                if (paths == null)
+                {
+                    await CaptureProp(props, prop, 0, playerFragment.ManipulationString).ConfigureAwait(false);
+                }
+            }
+
+            var observedPaths = props.Paths.Values.SelectMany(paths => paths ?? []);
+            var knownPaths = fragment.FileReplacements.SelectMany(file => file.GamePaths).Concat(transientPaths);
+            fallbackPaths = observedPaths.Except(knownPaths, StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            transientPaths.UnionWith(fallbackPaths);
+        }
+
+        var resolvedTransientPaths = await GetFileReplacementsFromPaths(transientPaths, new HashSet<string>(StringComparer.Ordinal)).ConfigureAwait(false);
+
+        _logger.LogDebug("== Transient Replacements ==");
+        foreach (var replacement in resolvedTransientPaths.Select(c => new FileReplacement([.. c.Value], c.Key)).OrderBy(f => f.ResolvedPath, StringComparer.Ordinal))
+        {
+            _logger.LogDebug("=> {repl}", replacement);
+            fragment.FileReplacements.Add(replacement);
+        }
+
+        // clean up all semi transient resources that don't have any file replacement (aka null resolve)
+        _transientResourceManager.CleanUpSemiTransientResources(objectKind, [.. fragment.FileReplacements]);
+
+        ct.ThrowIfCancellationRequested();
+
+        // make sure we only return data that actually has file replacements
+        fragment.FileReplacements = new HashSet<FileReplacement>(fragment.FileReplacements.Where(v => v.HasFileReplacement).OrderBy(v => v.ResolvedPath, StringComparer.Ordinal), FileReplacementComparer.Instance);
+
         // remove missing mods files
 
         var toCompute = fragment.FileReplacements.Where(f => !f.IsFileSwap).ToArray();
@@ -397,6 +433,21 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
             catch (Exception e)
             {
                 _logger.LogWarning(e, "Failed to verify player animations, continuing without further verification");
+            }
+        }
+
+        // ResetProps has already queued a rebuild, don't send paths from the previous collection
+        if (props != null && !ReferenceEquals(props, _props))
+        {
+            throw new OperationCanceledException("Prop collection changed during character data creation");
+        }
+
+        if (fallbackPaths is { Count: > 0 })
+        {
+            fallbackPaths.IntersectWith(fragment.FileReplacements.SelectMany(file => file.GamePaths));
+            if (fallbackPaths.Count > 0)
+            {
+                _logger.LogInformation("[PROP] Fallback added {count} resources missing from Penumbra's resource tree: {paths}", fallbackPaths.Count, string.Join(", ", fallbackPaths));
             }
         }
 

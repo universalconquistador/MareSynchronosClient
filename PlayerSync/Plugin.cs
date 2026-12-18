@@ -47,7 +47,7 @@ public sealed class Plugin : IDalamudPlugin
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commandManager, IDataManager gameData,
         IFramework framework, IObjectTable objectTable, IClientState clientState, IPlayerState playerState, ICondition condition, IChatGui chatGui,
         IGameGui gameGui, IDtrBar dtrBar, IPluginLog pluginLog, ITargetManager targetManager, INotificationManager notificationManager,
-        ITextureProvider textureProvider, IContextMenu contextMenu, IGameInteropProvider gameInteropProvider, IGameConfig gameConfig,
+        ITextureProvider textureProvider, IContextMenu contextMenu, IAddonLifecycle addonLifecycle, IGameInteropProvider gameInteropProvider, IGameConfig gameConfig,
         ISigScanner sigScanner, INamePlateGui namePlateGui, IDataManager dataManager)
     {
         if (!Directory.Exists(pluginInterface.ConfigDirectory.FullName))
@@ -132,6 +132,7 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddSingleton<MarePlugin>();
             collection.AddSingleton<MareProfileManager>();
             collection.AddSingleton<GameObjectHandlerFactory>();
+            collection.AddSingleton<PlayerDataFactory>();
             collection.AddSingleton<FileDownloadManagerFactory>();
             collection.AddSingleton<PairHandlerFactory>();
             collection.AddSingleton<PairDataApplicationHandlerFactory>();
@@ -165,6 +166,7 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddSingleton<AnimationBindGuard>();
             collection.AddSingleton<SkeletonMappingFix>();
             collection.AddSingleton<ShaderBufferGuard>();
+            collection.AddSingleton<VfxPoolGuard>();
             collection.AddSingleton<MitigationsManager>();
             collection.AddSingleton((s) => new IpcProvider(s.GetRequiredService<ILogger<IpcProvider>>(),
                 pluginInterface,
@@ -204,7 +206,7 @@ public sealed class Plugin : IDalamudPlugin
                 s.GetRequiredService<MareConfigService>()));
             collection.AddSingleton((s) => new PairContextMenuHandler(s.GetRequiredService<ILogger<PairContextMenuHandler>>(), s.GetRequiredService<MareMediator>(), contextMenu, s.GetRequiredService<MareConfigService>(),
                 s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<PairManager>(), s.GetRequiredService<ApiController>(),
-                s.GetRequiredService<PairInviteManager>(), s.GetRequiredService<PerformanceConfigurationManager>(), s.GetRequiredService<IpcManager>()));
+                s.GetRequiredService<PairInviteManager>(), s.GetRequiredService<PerformanceConfigurationManager>(), s.GetRequiredService<IpcManager>(), addonLifecycle));
             collection.AddSingleton((s) => new DtrEntry(s.GetRequiredService<ILogger<DtrEntry>>(), dtrBar, s.GetRequiredService<MareConfigService>(),
                 s.GetRequiredService<MareMediator>(), s.GetRequiredService<PairManager>(), s.GetRequiredService<IBroadcastManager>(), s.GetRequiredService<ApiController>()));
             collection.AddSingleton(s => new ExperimentalMusic(s.GetRequiredService<IpcCallerPenumbra>(), s.GetRequiredService<ILogger<ExperimentalMusic>>(), framework, s.GetRequiredService<DalamudUtilService>(),
@@ -299,7 +301,6 @@ public sealed class Plugin : IDalamudPlugin
             collection.AddScoped<IPopupHandler, BlockUserPopupHandler>();
             collection.AddScoped<IPopupHandler, PauseUserPopupHandler>();
             collection.AddScoped<CacheCreationService>();
-            collection.AddScoped<PlayerDataFactory>();
             collection.AddScoped<VisibleUserDataDistributorService>();
             collection.AddScoped((s) => new UiService(s.GetRequiredService<ILogger<UiService>>(), pluginInterface.UiBuilder, s.GetRequiredService<MareConfigService>(),
                 s.GetRequiredService<StageConfigService>(), s.GetRequiredService<WindowSystem>(), s.GetServices<WindowMediatorSubscriberBase>(),
@@ -334,6 +335,7 @@ public sealed class Plugin : IDalamudPlugin
             //collection.AddHostedService(p => p.GetRequiredService<PlayerIdleStatusService>());
             collection.AddHostedService(p => p.GetRequiredService<SkeletonMappingFix>());
             collection.AddHostedService(p => p.GetRequiredService<ShaderBufferGuard>());
+            collection.AddHostedService(p => p.GetRequiredService<VfxPoolGuard>());
             collection.AddHostedService(p => p.GetRequiredService<ExperimentalMusic>());
         })
         .Build();

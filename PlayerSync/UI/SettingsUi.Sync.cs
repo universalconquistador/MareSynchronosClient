@@ -277,12 +277,19 @@ public partial class SettingsUi
 
         ImGuiHelpers.ScaledDummy(5f);
         _uiShared.HeaderText("Experimental");
-        bool redraw = config.UseExperimentalRedrawHandler;
-        if (ImGui.Checkbox("Use experimental redraw handler to reduce redraws", ref redraw))
+        bool redraw = config.ExperimentalRedrawEnabled;
+        using (ImRaii.Disabled(config.DebugDisableExperimentalRedrawHooks))
         {
-            config.UseExperimentalRedrawHandler = redraw;
-            _configService.Save();
-            _pairManager.RefreshDjPriority();
+            if (ImGui.Checkbox("Use experimental redraw handler to reduce redraws", ref redraw))
+            {
+                config.UseExperimentalRedrawHandler = redraw;
+                _configService.Save();
+                _pairManager.RefreshDjPriority();
+            }
+        }
+        if (config.DebugDisableExperimentalRedrawHooks)
+        {
+            UiSharedService.AttachToolTip("Disabled in Settings > Debug > Experimental.");
         }
         _uiShared.DrawHelpText("This option limits the redraws required when a pair changes mod settings/their appearance.");
     }
@@ -317,16 +324,16 @@ public partial class SettingsUi
     private void DrawAudioHandler()
     {
         var config = _configService.Current;
-        bool redraw = config.UseExperimentalRedrawHandler;
+        bool redraw = config.ExperimentalRedrawEnabled;
         using (ImRaii.Group())
-        using (ImRaii.Disabled(!redraw))
+        using (ImRaii.Disabled(!redraw || config.DebugDisableExperimentalAudioHooks))
         {
             _uiShared.BigText("Audio Handler");
             ImGuiHelpers.ScaledDummy(2);
             UiSharedService.ColorTextWrapped("These settings are experimental as this system is a WIP and subject to change.", ImGuiColors.DalamudRed);
             ImGui.Dummy(new Vector2(10));
-            bool audio = config.UseExperimentalAudio;
-            if (ImGui.Checkbox("Use experimental audio hanler for sync DJs", ref audio))
+            bool audio = config.ExperimentalAudioEnabled;
+            if (ImGui.Checkbox("Use experimental audio handler for sync DJs", ref audio))
             {
                 config.UseExperimentalAudio = audio;
                 _configService.Save();
@@ -344,7 +351,7 @@ public partial class SettingsUi
                     config.AutoPlaySongOnTrackSelection = autoPlay;
                     _configService.Save();
                 }
-                if (redraw)
+                if (redraw && !config.DebugDisableExperimentalAudioHooks)
                 {
                     UiSharedService.AttachToolTip(audio
                         ? "DJ Live Playback Mode requires Auto-Reload Gear in Glamourer."
@@ -368,13 +375,26 @@ public partial class SettingsUi
                 }
 
                 _uiShared.DrawHelpText("Hide VFX from users marked as a sync DJ.");
+
+                bool muteAudio = config.MuteSyncDjAudio;
+                if (ImGui.Checkbox("Mute Sync DJ Audio", ref muteAudio))
+                {
+                    config.MuteSyncDjAudio = muteAudio;
+                    _configService.Save();
+                }
+
+                _uiShared.DrawHelpText("Filter out modded sounds from all pairs detected as sync DJs.");
                 ImGuiHelpers.ScaledDummy(5f);
                 _uiShared.DrawClearSyncDjButton(_pairManager);
                 DrawDjSoundFiles();
             }
         }
 
-        if (!redraw)
+        if (config.ExperimentalAudioHooksDisabled)
+        {
+            UiSharedService.AttachToolTip("Disabled in Settings > Debug > Experimental.");
+        }
+        else if (!redraw)
         {
             UiSharedService.AttachToolTip("Enable \"Use experimental redraw handler to reduce redraws\" under Sync Settings > Pair Loading to use the audio handler.");
         }
