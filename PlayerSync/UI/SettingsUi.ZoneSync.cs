@@ -1,5 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
+using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.UI.ModernUi;
@@ -55,7 +56,7 @@ public partial class SettingsUi
                 return enabled;
             }
 
-            using (ImRaii.PushColor(ImGuiCol.Text, _theme.Info, condition: parent))
+            using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.InfoForeground, condition: parent))
             {
                 changed |= ImGui.Checkbox(label, ref enabled);
             }
@@ -181,7 +182,7 @@ public partial class SettingsUi
                 return;
             }
 
-            using var color = ImRaii.PushColor(ImGuiCol.Text, _theme.Info);
+            using var color = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.InfoForeground);
             bool enabled = !config.DisabledDataCenterIds.Contains(id);
             if (ImGui.Checkbox(name, ref enabled))
             {
