@@ -17,6 +17,18 @@ public sealed partial class PairDataApplicationHandler
     private string _registeredMetadata = string.Empty;
     private bool _registrationUncommitted;
 
+    public bool HasSyncedVfx(string file)
+    {
+        if (!Path.IsPathFullyQualified(file) || _penumbraCollection is not { } collection
+            || !_dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(Pair.ContendId, out var address, out var index)
+            || address != Pair.Address || !_ipcManager.Penumbra.UsesCollectionOnFramework(index, collection))
+        {
+            return false;
+        }
+
+        return _registeredPaths.Any(entry => entry.Key.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase) && string.Equals(entry.Value.Replace('\\', '/'), file, StringComparison.OrdinalIgnoreCase));
+    }
+
     private AppearanceCheck? PrepareAppearanceCheck(DataApplication application, Dictionary<string, string> paths, string metadata, Guid collection)
     {
         if (!application.IncrementalPlayer || application.IsAppearanceFiltered || _charaHandler is not { } handler

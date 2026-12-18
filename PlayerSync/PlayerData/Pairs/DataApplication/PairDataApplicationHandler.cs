@@ -1534,6 +1534,10 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         }
 
         Logger.LogDebug("[{applicationId}] Application finished", applicationId);
+
+        Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Completed, Pair.PlayerName,
+                Pair.UserData, nameof(ApplyDataApplicationAsync), EventSeverity.Informational,
+                $"Data application finished for {Pair.PairUIDName}")));
     }
 
     private async Task<bool> ApplyCustomizationDataAsync(DataApplication dataApplication, ObjectKind objectKind, Dictionary<string, string> moddedPathsData, string metadata, bool penumbraApplied, CancellationToken cancellationToken)

@@ -189,6 +189,11 @@ public class Pair
             nameof(Initialize), EventSeverity.Informational, $"Initialized {PairUIDName}, waiting for data from pair...")));
     }
 
+    public bool CanCycleForVfx(string file)
+    {
+        return CanChangeAppearance && !IsAppearanceFiltered && DataHandler?.HasSyncedVfx(file) == true;
+    }
+
     public Dictionary<PlayerChanges, bool> GetPairPlayerChanges()
     {
         return DataHandler?.GetPairPlayerChanges() ?? [];
