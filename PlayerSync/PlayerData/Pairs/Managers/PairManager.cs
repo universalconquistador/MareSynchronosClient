@@ -9,7 +9,7 @@ using MareSynchronos.PlayerData.Factories;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Configuration;
-using MareSynchronos.Utils;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
@@ -17,13 +17,16 @@ using static MareSynchronos.Services.DalamudUtilService;
 
 namespace MareSynchronos.PlayerData.Pairs;
 
-public sealed class PairManager : DisposableMediatorSubscriberBase
+public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDisposable
 {
     private readonly TimeSpan PausedPairCheckInterval = TimeSpan.FromMinutes(1);
 
     private readonly MareConfigService _configurationService;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly PairFactory _pairFactory;
+    private readonly CancellationToken _applicationStopping;
+    private readonly TaskCompletionSource _pairWorkFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _pendingPairWork = 1;
     private readonly DalamudUtilService _dalamudUtilService;
 
     private readonly ConcurrentDictionary<UserData, Pair> _allClientPairs = new(UserDataComparer.Instance);
@@ -37,9 +40,8 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
     private Lazy<List<Pair>> _directPairsInternal;
     private Lazy<Dictionary<GroupFullInfoDto, List<Pair>>> _groupPairsInternal;
     private Lazy<Dictionary<Pair, List<GroupFullInfoDto>>> _pairsWithGroupsInternal;
-    private readonly CancellationTokenSource? _unpausePairCts;
-
-    private Task? _unpausePairTask;
+    private readonly CancellationTokenSource _unpausePairCts;
+    private readonly Task _unpausePairTask;
     private readonly ConcurrentDictionary<string, byte> _initializingPairs = new(StringComparer.Ordinal);
     private bool _isConnected = false;
     private bool _isZoning = false;
@@ -47,10 +49,12 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
     private volatile Pair? _activeDj;
 
     public PairManager(ILogger<PairManager> logger, PairFactory pairFactory, MareConfigService configurationService, DalamudUtilService dalamudUtilService,
-        ServerConfigurationManager serverConfigurationManager, MareMediator mediator)
+        ServerConfigurationManager serverConfigurationManager, MareMediator mediator, IHostApplicationLifetime lifetime)
         : base(logger, mediator)
     {
         _pairFactory = pairFactory;
+        _applicationStopping = lifetime.ApplicationStopping;
+        _applicationStopping.Register(CompletePairWork);
         _configurationService = configurationService;
         _serverConfigurationManager = serverConfigurationManager;
         _dalamudUtilService = dalamudUtilService;
@@ -59,7 +63,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
         Mediator.Subscribe<ConnectedMessage>(this, (__) =>
         {
-            if (_isConnected)
+            if (_isConnected || _applicationStopping.IsCancellationRequested)
             {
                 return;
             }
@@ -77,7 +81,10 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         Mediator.Subscribe<DisconnectedMessage>(this, (__) =>
         {
             _isConnected = false;
-            _ = RunPairUpdateAsync(ClearPairs, defer: false);
+            if (!_applicationStopping.IsCancellationRequested)
+            {
+                _ = RunPairUpdateAsync(ClearPairs, defer: false);
+            }
         });
 
         Mediator.Subscribe<ZoneSwitchStartMessage>(this, (_) => _isZoning = true);
@@ -89,8 +96,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         _groupPairsInternal = GroupPairsLazy();
         _pairsWithGroupsInternal = PairsWithGroupsLazy();
 
-        _unpausePairCts?.Dispose();
-        _unpausePairCts = new CancellationTokenSource();
+        _unpausePairCts = CancellationTokenSource.CreateLinkedTokenSource(_applicationStopping);
         _unpausePairTask = PausedPairExpiredTimerCheckTask(_unpausePairCts.Token);
 
         Logger.LogTrace("{class} created.", nameof(PairManager));
@@ -133,12 +139,53 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
     public Pair? LastAddedUser { get; internal set; }
     public Dictionary<Pair, List<GroupFullInfoDto>> PairsWithGroups => _pairsWithGroupsInternal.Value;
 
+    // count work before checking the stop token so shutdown cannot miss a worker that is starting
+    public async Task RunPairWorkAsync(Func<Task> work)
+    {
+        Interlocked.Increment(ref _pendingPairWork);
+        try
+        {
+            if (!_applicationStopping.IsCancellationRequested)
+            {
+                await work().ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException ex) when (_applicationStopping.IsCancellationRequested || ex.CancellationToken.IsCancellationRequested)
+        {
+            // 
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Pair background work failed");
+        }
+        finally
+        {
+            CompletePairWork();
+        }
+    }
+
+    private void CompletePairWork()
+    {
+        if (Interlocked.Decrement(ref _pendingPairWork) == 0)
+        {
+            _pairWorkFinished.TrySetResult();
+        }
+    }
+
+    public Task PendingPairWork => _pairWorkFinished.Task;
+
     // this must be kept async because we wind up hitting the framework thread
     public async Task RunPairUpdateAsync(Action update, bool defer = true, bool isOnlineStatusUpdate = false)
     {
         await _pairUpdateSemaphore.WaitAsync().ConfigureAwait(false);
         try
         {
+            // the final clear is the only pair update allowed after shutdown begins
+            if (_applicationStopping.IsCancellationRequested && update != ClearPairs)
+            {
+                return;
+            }                
+
             if (defer && _pendingPairUpdates != null)
             {
                 // only queue online status changes once we request the online pair list
@@ -414,7 +461,18 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         _pendingPairUpdates = null;
         _pendingOnline.Clear();
 
-        Parallel.ForEach(_allClientPairs, item => SetOffline(item.Value, wait: false));
+        if (_applicationStopping.IsCancellationRequested || _dalamudUtilService.IsOnFrameworkThread)
+        {
+            foreach (var pair in _allClientPairs.Values)
+            {
+                SetOffline(pair, wait: false);
+            }
+        }
+        else
+        {
+            Parallel.ForEach(_allClientPairs, item => SetOffline(item.Value, wait: false));
+        }
+
         _allClientPairs.Clear();
         _allGroups.Clear();
         _identToUserPairs.Clear();
@@ -689,10 +747,16 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
         base.Dispose(disposing);
 
-        _unpausePairCts?.CancelDispose();
-
+        _unpausePairCts.Cancel();
+        _unpausePairCts.Dispose();
         _isConnected = false;
-        _ = RunPairUpdateAsync(ClearPairs, defer: false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Dispose();
+        await _unpausePairTask.ConfigureAwait(false);
+        await RunPairUpdateAsync(ClearPairs, defer: false).ConfigureAwait(false);
     }
 
     private void OnFrameworkCharactersChanged(IReadOnlyList<ObjectTablePlayersFrameworkUpdate> changes)
@@ -791,7 +855,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
             Mediator.Publish(new UnPauseMessage(userData, false));
 
-            await Task.Delay(250).ConfigureAwait(false);
+            await Task.Delay(250, _applicationStopping).ConfigureAwait(false);
         }
     }
 
@@ -825,7 +889,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
     private void UpdatePairVisibility(ObjectTablePlayersFrameworkUpdate change)
     {
-        if (!_identToUserPairs.TryGetValue(change.Ident, out var pair))
+        if (_applicationStopping.IsCancellationRequested || !_identToUserPairs.TryGetValue(change.Ident, out var pair))
         {
             return;
         }
@@ -843,33 +907,33 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
 
     private void InitializePair(string ident, string name, ulong contentId, Pair pair)
     {
-        if (_isZoning || !_isConnected || pair.HasCachedPlayer || !_initializingPairs.TryAdd(ident, 0))
+        if (_applicationStopping.IsCancellationRequested || _isZoning || !_isConnected || pair.HasCachedPlayer || !_initializingPairs.TryAdd(ident, 0))
         {
             return;
         }
 
         // push this off onto another thread since this originated from a SameThreadMessage
         // especially since this calls RunOnFrameworkThread and we can't await that from an awaited Framework Task
-        _ = Task.Run(async () =>
+        _ = RunPairWorkAsync(() => Task.Run(async () =>
         {
             try
             {
-                if (_isZoning || !_isConnected || !_identToUserPairs.TryGetValue(ident, out var current) || current != pair || pair.HasCachedPlayer)
+                if (_applicationStopping.IsCancellationRequested || _isZoning || !_isConnected || !_identToUserPairs.TryGetValue(ident, out var current) || current != pair || pair.HasCachedPlayer)
                 {
                     return;
                 }
 
                 Logger.LogDebug("One-Time Initializing {uid}:{name}", pair.UserData.UID, name);
-                await pair.Initialize(ident, name, contentId).ConfigureAwait(false);
+                await pair.Initialize(ident, name, contentId, _applicationStopping).ConfigureAwait(false);
 
                 bool visible = await _dalamudUtilService.RunOnFrameworkThread(() =>
                 {
                     var currentVisibility = _dalamudUtilService.GetFrameworkCharacterVisibilityByContentId(contentId);
 
                     return currentVisibility?.Visible == true;
-                }).ConfigureAwait(false);
+                }, cancellationToken: _applicationStopping).ConfigureAwait(false);
 
-                if (!_identToUserPairs.TryGetValue(ident, out var active) || active != pair)
+                if (_applicationStopping.IsCancellationRequested || !_identToUserPairs.TryGetValue(ident, out var active) || active != pair)
                 {
                     return;
                 }
@@ -877,7 +941,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                 pair.UpdateVisibility(visible);
                 Logger.LogDebug("One-Time Initialized {uid}:{name}", pair.UserData.UID, name);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Logger.LogWarning(ex, "Failed to initialize {ident}", ident);
             }
@@ -885,12 +949,12 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
             {
                 _initializingPairs.TryRemove(ident, out _);
             }
-        });
+        }));
     }
 
-    private async Task UpdateVisiblePairs(string? ident = null)
+    private Task UpdateVisiblePairs(string? ident = null)
     {
-        try
+        return RunPairWorkAsync(async () =>
         {
             var changes = await _dalamudUtilService.RunOnFrameworkThread(() =>
             {
@@ -906,17 +970,13 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                 }
 
                 return visible;
-            }).ConfigureAwait(false);
+            }, cancellationToken: _applicationStopping).ConfigureAwait(false);
 
             foreach (var change in changes)
             {
                 UpdatePairVisibility(change);
             }
-        }
-        catch (Exception ex)
-        {
-            Logger.LogWarning(ex, "Failed to update visible pairs");
-        }
+        });
     }
 
     private async Task PausedPairExpiredTimerCheckTask(CancellationToken ct)
@@ -960,7 +1020,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
                         {
                             Logger.LogDebug("Automatically removing paused status for UID: {uid}", uidToUnpause);
                             Mediator.Publish(new UnPauseMessage(new(uidToUnpause), true));
-                            await Task.Delay(250).ConfigureAwait(false);
+                            await Task.Delay(250, ct).ConfigureAwait(false);
                         }
                     }
 
@@ -983,10 +1043,6 @@ public sealed class PairManager : DisposableMediatorSubscriberBase
         catch (Exception ex)
         {
             Logger.LogCritical(ex, "Error while checking for paused pairs. This background task will now stop.");
-        }
-        finally
-        {
-            _unpausePairTask = null;
         }
     }
 }

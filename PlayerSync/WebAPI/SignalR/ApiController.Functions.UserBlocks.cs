@@ -59,19 +59,21 @@ public sealed partial class ApiController
             await ExecutePairUpdateAsync(() => _pairManager.RemovePair(dto.User)).ConfigureAwait(false);
         }
 
-        await RefreshBlockedPairsAsync(dto).ConfigureAwait(false);
+        await RefreshBlockedPairsAsync(dto, _applicationStopping).ConfigureAwait(false);
 
         return true;
     }
 
-    public Task<List<UserBlockedPairDto>> UserGetBlockedPairs()
+    public Task<List<UserBlockedPairDto>> UserGetBlockedPairs() => UserGetBlockedPairs(_applicationStopping);
+
+    private Task<List<UserBlockedPairDto>> UserGetBlockedPairs(CancellationToken token)
     {
         CheckConnection();
 
-        return _mareHub!.InvokeAsync<List<UserBlockedPairDto>>(nameof(UserGetBlockedPairs));
+        return _mareHub!.InvokeAsync<List<UserBlockedPairDto>>(nameof(UserGetBlockedPairs), token);
     }
 
-    private async Task RefreshBlockedPairsAsync(UserBlockPairDto? changedPair = null)
+    private async Task RefreshBlockedPairsAsync(UserBlockPairDto? changedPair = null, CancellationToken token = default)
     {
         Task<List<UserBlockedPairDto>?> blockPairsListTask;
         lock (_blockedPairsLock)
@@ -98,7 +100,7 @@ public sealed partial class ApiController
             }
 
             _blockedPairsUnavailable = false;
-            blockPairsListTask = TryGetBlockedPairsAsync();
+            blockPairsListTask = TryGetBlockedPairsAsync(token);
             _blockedPairsListTask = blockPairsListTask;
         }
 
@@ -132,11 +134,11 @@ public sealed partial class ApiController
         catch { }
     }
 
-    private async Task<List<UserBlockedPairDto>?> TryGetBlockedPairsAsync()
+    private async Task<List<UserBlockedPairDto>?> TryGetBlockedPairsAsync(CancellationToken token)
     {
         try
         {
-            return await UserGetBlockedPairs().ConfigureAwait(false);
+            return await UserGetBlockedPairs(token).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

@@ -1,6 +1,7 @@
 ﻿using Dalamud.Memory;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility.Signatures;
+using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
 using Microsoft.Extensions.Logging;
 using System.Numerics;
@@ -12,8 +13,9 @@ namespace MareSynchronos.Interop;
 /// <summary>
 /// Code for spawning mostly taken from https://git.anna.lgbt/anna/OrangeGuidanceTomestone/src/branch/main/client/Vfx.cs
 /// </summary>
-public unsafe class VfxSpawnManager : DisposableMediatorSubscriberBase
+public unsafe class VfxSpawnManager : DisposableMediatorSubscriberBase, IAsyncDisposable
 {
+    private readonly DalamudUtilService _dalamudUtil;
     private static readonly byte[] _pool = "Client.System.Scheduler.Instance.VfxObject\0"u8.ToArray();
 
     [Signature("E8 ?? ?? ?? ?? F3 0F 10 35 ?? ?? ?? ?? 48 89 43 08")]
@@ -25,9 +27,10 @@ public unsafe class VfxSpawnManager : DisposableMediatorSubscriberBase
     [Signature("40 53 48 83 EC 20 48 8B D9 48 8B 89 ?? ?? ?? ?? 48 85 C9 74 28 33 D2 E8 ?? ?? ?? ?? 48 8B 8B ?? ?? ?? ?? 48 85 C9")]
     private readonly delegate* unmanaged<VfxStruct*, nint> _staticVfxRemove;
 
-    public VfxSpawnManager(ILogger<VfxSpawnManager> logger, IGameInteropProvider gameInteropProvider, MareMediator mareMediator)
+    public VfxSpawnManager(ILogger<VfxSpawnManager> logger, IGameInteropProvider gameInteropProvider, MareMediator mareMediator, DalamudUtilService dalamudUtil)
         : base(logger, mareMediator)
     {
+        _dalamudUtil = dalamudUtil;
         gameInteropProvider.InitializeFromAttributes(this);
         mareMediator.Subscribe<GposeStartMessage>(this, (msg) =>
         {
@@ -100,6 +103,7 @@ public unsafe class VfxSpawnManager : DisposableMediatorSubscriberBase
 
     public Guid? SpawnObject(Vector3 position, Quaternion rotation, Vector3 scale, float r = 1f, float g = 1f, float b = 1f, float a = 0.5f)
     {
+        if (_dalamudUtil.ApplicationStopping.IsCancellationRequested) return null;
         Logger.LogDebug("Trying to Spawn orb VFX at {pos}, {rot}", position, rotation);
         var vfx = SpawnStatic("bgcommon/world/common/vfx_for_event/eff/b0150_eext_y.avfx", position, rotation, r, g, b, a, scale);
         if (vfx == null || (nint)vfx == nint.Zero)
@@ -145,13 +149,16 @@ public unsafe class VfxSpawnManager : DisposableMediatorSubscriberBase
         }
     }
 
+    public ValueTask DisposeAsync() => new(_dalamudUtil.RunCleanupAsync(Dispose));
+
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing)
+        if (disposing && !_dalamudUtil.IsGameUnloading && _dalamudUtil.IsOnFrameworkThread)
         {
             RemoveAllVfx();
         }
+        _spawnedObjects.Clear();
     }
 
     [StructLayout(LayoutKind.Explicit)]

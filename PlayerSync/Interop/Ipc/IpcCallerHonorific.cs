@@ -65,14 +65,16 @@ public sealed class IpcCallerHonorific : IIpcCaller
         _honorificReady.Unsubscribe(OnHonorificReady);
     }
 
-    public unsafe void ClearTitleFromFramework(nint address)
+    public unsafe bool ClearTitleFromFramework(nint address)
     {
         if (!APIAvailable)
         {
-            return;
+            return false;
         }
 
         _honorificClearCharacterTitle!.InvokeAction(((BattleChara*)address)->ObjectIndex);
+
+        return true;
     }
 
     public string GetTitleOnFramework()
@@ -94,11 +96,11 @@ public sealed class IpcCallerHonorific : IIpcCaller
         }
     }
 
-    public void SetTitleOnFramework(ushort index, string data)
+    public bool SetTitleOnFramework(ushort index, string data)
     {
         if (!APIAvailable)
         {
-            return;
+            return false;
         }
 
         try
@@ -111,10 +113,14 @@ public sealed class IpcCallerHonorific : IIpcCaller
             {
                 _honorificSetCharacterTitle.InvokeAction(index, data);
             }
+
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not apply Honorific data");
+
+            return false;
         }
     }
 

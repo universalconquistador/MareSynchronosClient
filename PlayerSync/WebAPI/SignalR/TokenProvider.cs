@@ -6,6 +6,7 @@ using MareSynchronos.Services.Configuration;
 using MareSynchronos.Utils;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Reflection;
@@ -62,66 +63,69 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
 
     public async Task<string> GetNewToken(bool isRenewal, JwtIdentifier identifier, CancellationToken ct)
     {
-        Uri tokenUri;
-        string response = string.Empty;
-        HttpResponseMessage result;
+        ct.ThrowIfCancellationRequested();
+        var cachedToken = isRenewal ? _tokenCache[identifier] : default;
+        var authUri = new Uri(_serverManager.CurrentAuthServiceUri);
+        using var request = new HttpRequestMessage();
+        if (isRenewal)
+        {
+            _hasNotifiedOfRefresh = false;
+            request.Method = HttpMethod.Get;
+            request.RequestUri = MareAuth.RenewTokenFullPath(authUri);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cachedToken.Value);
+        }
+        else if (_serverManager.CurrentServer.UseOAuth2)
+        {
+            request.Method = HttpMethod.Post;
+            request.RequestUri = MareAuth.AuthWithOauthFullPath(authUri);
+            request.Content = new FormUrlEncodedContent([
+                new KeyValuePair<string, string>("uid", identifier.UID),
+                new KeyValuePair<string, string>("charaIdent", identifier.CharaHash)
+            ]);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", identifier.SecretKeyOrOAuth);
+        }
+        else
+        {
+            request.Method = HttpMethod.Post;
+            request.RequestUri = MareAuth.AuthFullPath(authUri);
+            request.Content = new FormUrlEncodedContent([
+                new KeyValuePair<string, string>("auth", identifier.SecretKeyOrOAuth.GetHash256()),
+                new KeyValuePair<string, string>("charaIdent", identifier.CharaHash)
+            ]);
+        }
 
+        string response = string.Empty;
+        var endpoint = request.RequestUri.AbsolutePath;
+        _logger.LogInformation("Sending authentication request to {endpoint}", endpoint);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var timer = Stopwatch.StartNew();
         try
         {
-            if (!isRenewal)
-            {
-                _logger.LogDebug("GetNewToken: Requesting");
-                _logger.LogDebug("Server Auth at: {auth}", _serverManager.CurrentAuthServiceUri);
-
-                if (!_serverManager.CurrentServer.UseOAuth2)
-                {
-                    tokenUri = MareAuth.AuthFullPath(new Uri(_serverManager.CurrentAuthServiceUri));
-                    var secretKey = _serverManager.GetSecretKey(out _)!;
-                    var auth = secretKey.GetHash256();
-                    _logger.LogInformation("Sending SecretKey Request to server with auth {auth}", string.Join("", identifier.SecretKeyOrOAuth.Take(10)));
-                    var httpClient = _httpClientProvider.GetHttpClient();
-                    string ident = await _dalamudUtil.RunOnFrameworkThread(() => _dalamudUtil.GetHashedCIDFromPlayerPointer()).ConfigureAwait(false);
-                    result = await httpClient.PostAsync(tokenUri, new FormUrlEncodedContent(
-                    [
-                            new KeyValuePair<string, string>("auth", auth),
-                            new KeyValuePair<string, string>("charaIdent", ident),
-                    ]), ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    tokenUri = MareAuth.AuthWithOauthFullPath(new Uri(_serverManager.CurrentAuthServiceUri));
-                    HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, tokenUri.ToString());
-                    request.Content = new FormUrlEncodedContent([
-                        new KeyValuePair<string, string>("uid", identifier.UID),
-                        new KeyValuePair<string, string>("charaIdent", identifier.CharaHash)
-                        ]);
-                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", identifier.SecretKeyOrOAuth);
-                    _logger.LogInformation("Sending OAuth Request to server with auth {auth}", string.Join("", identifier.SecretKeyOrOAuth.Take(10)));
-                    var httpClient = _httpClientProvider.GetHttpClient();
-                    result = await httpClient.SendAsync(request, ct).ConfigureAwait(false);
-                }
-            }
-            else
-            {
-                _logger.LogDebug("GetNewToken: Renewal");
-                _hasNotifiedOfRefresh = false;
-                
-                tokenUri = MareAuth.RenewTokenFullPath(new Uri(_serverManager.CurrentAuthServiceUri));
-                HttpRequestMessage request = new(HttpMethod.Get, tokenUri.ToString());
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokenCache[identifier].Value);
-                var httpClient = _httpClientProvider.GetHttpClient();
-                result = await httpClient.SendAsync(request, ct).ConfigureAwait(false);
-            }
-
-            response = await result.Content.ReadAsStringAsync().ConfigureAwait(false);
-            _logger.LogTrace(response);
+            var httpClient = _httpClientProvider.GetHttpClient();
+            using var result = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            response = await result.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            timeout.Token.ThrowIfCancellationRequested();
             result.EnsureSuccessStatusCode();
+            _logger.LogInformation("Authentication request to {endpoint} completed in {elapsedMs} ms", endpoint, timer.ElapsedMilliseconds);
         }
-        catch (HttpRequestException ex)
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
         {
-            _tokenCache.TryRemove(identifier, out _);
+            if (isRenewal)
+            {
+                _tokenCache.TryRemove(new(identifier, cachedToken));
+            }
+            _logger.LogWarning("Authentication request to {endpoint} timed out after {elapsedMs} ms", endpoint, timer.ElapsedMilliseconds);
+            throw new HttpRequestException("Authentication request timed out", ex);
+        }
+        catch (HttpRequestException ex) when (!ct.IsCancellationRequested)
+        {
+            if (isRenewal)
+            {
+                _tokenCache.TryRemove(new(identifier, cachedToken));
+            }
 
-            _logger.LogError(ex, "GetNewToken: Failure to get token");
+            _logger.LogError(ex, "Authentication request to {Endpoint} failed after {ElapsedMs} ms", endpoint, timer.ElapsedMilliseconds);
 
             if (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
             {
@@ -141,7 +145,6 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
         var handler = new JwtSecurityTokenHandler();
         var jwtToken = handler.ReadJwtToken(response);
         var validUntil = jwtToken.ValidTo;
-        _logger.LogTrace("GetNewToken: JWT {token}", response);
         _logger.LogDebug("GetNewToken: Valid until {date}, ValidClaim until {date}", jwtToken.ValidTo,
                 new DateTime(long.Parse(jwtToken.Claims.Single(c => string.Equals(c.Type, "expiration_date", StringComparison.Ordinal)).Value), DateTimeKind.Utc));
         var dateTimeMinus10 = DateTime.UtcNow.Subtract(TimeSpan.FromMinutes(10));
@@ -149,7 +152,10 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
         var tokenTime = validUntil.Subtract(TimeSpan.FromHours(6));
         if (tokenTime <= dateTimeMinus10 || tokenTime >= dateTimePlus10)
         {
-            _tokenCache.TryRemove(identifier, out _);
+            if (isRenewal)
+            {
+                _tokenCache.TryRemove(new(identifier, cachedToken));
+            }
             Mediator.Publish(new NotificationMessage("Invalid system clock", "The clock of your computer is invalid. " +
                 "PlayerSync will not function properly if the time zone is not set correctly. " +
                 "Please set your computers time zone correctly and keep your clock synchronized with the internet.",
@@ -161,19 +167,25 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
         return response;
     }
 
-    private async Task<JwtIdentifier?> GetIdentifier()
+    private Task<JwtIdentifier?> GetIdentifier(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (_dalamudUtil.IsZoning)
         {
-            _logger.LogDebug("GetIdentifier called while player character unavailable: Using identifier {identifier}", _lastJwtIdentifier);
-            return _lastJwtIdentifier;
+            return Task.FromResult(_lastJwtIdentifier);
         }
+
+        return _dalamudUtil.RunOnFrameworkThread(() => GetIdentifierOnFramework(ct), ct);
+    }
+
+    private JwtIdentifier? GetIdentifierOnFramework(CancellationToken ct)
+    {
 
         JwtIdentifier jwtIdentifier;
         try
         {
             // this throws if it's called while zoning, should probably just call this once on login and store in the API controller
-            var playerIdentifier = await _dalamudUtil.RunOnFrameworkThread(() => _dalamudUtil.GetHashedCIDFromPlayerPointer()).ConfigureAwait(false);
+            var playerIdentifier = _dalamudUtil.GetHashedCIDFromPlayerPointer();
 
             if (string.IsNullOrEmpty(playerIdentifier))
             {
@@ -195,7 +207,7 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
             }
             _lastJwtIdentifier = jwtIdentifier;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             if (_lastJwtIdentifier == null)
             {
@@ -211,9 +223,10 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
         return jwtIdentifier;
     }
 
-    public async Task<string?> GetToken()
+    public async Task<string?> GetToken(CancellationToken ct)
     {
-        JwtIdentifier? jwtIdentifier = await GetIdentifier().ConfigureAwait(false);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _dalamudUtil.ApplicationStopping);
+        JwtIdentifier? jwtIdentifier = await GetIdentifier(linked.Token).ConfigureAwait(false);
         if (jwtIdentifier == null) return null;
 
         if (_tokenCache.TryGetValue(jwtIdentifier, out var token))
@@ -226,7 +239,7 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
 
     public async Task<string?> GetOrUpdateToken(CancellationToken ct)
     {
-        JwtIdentifier? jwtIdentifier = await GetIdentifier().ConfigureAwait(false);
+        JwtIdentifier? jwtIdentifier = await GetIdentifier(ct).ConfigureAwait(false);
         if (jwtIdentifier == null) return null;
 
         bool renewal = false;
@@ -257,41 +270,64 @@ public sealed class TokenProvider : IDisposable, IMediatorSubscriber
         return await GetNewToken(renewal, jwtIdentifier, ct).ConfigureAwait(false);
     }
 
-    public async Task<bool> TryUpdateOAuth2LoginTokenAsync(ServerStorage currentServer, bool forced = false)
+    public async Task<bool> TryUpdateOAuth2LoginTokenAsync(ServerStorage currentServer, CancellationToken ct, bool forced = false)
     {
-        var oauth2 = _serverManager.GetOAuth2(out _);
-        if (oauth2 == null) return false;
-
-        var handler = new JwtSecurityTokenHandler();
-        var jwt = handler.ReadJwtToken(oauth2.Value.OAuthToken);
-        if (!forced)
+        ct.ThrowIfCancellationRequested();
+        var original = currentServer.OAuthToken;
+        if (string.IsNullOrEmpty(original) || currentServer != _serverManager.CurrentServer)
         {
-            if (jwt.ValidTo == DateTime.MinValue || jwt.ValidTo.Subtract(TimeSpan.FromDays(7)) > DateTime.Now)
-                return true;
-
-            if (jwt.ValidTo < DateTime.UtcNow)
-                return false;
-        }
-
-        var tokenUri = MareAuth.RenewOAuthTokenFullPath(new Uri(_serverManager.CurrentAuthServiceUri));
-        HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, tokenUri.ToString());
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", oauth2.Value.OAuthToken);
-        _logger.LogInformation("Sending Request to server with auth {auth}", string.Join("", oauth2.Value.OAuthToken.Take(10)));
-        var httpClient = _httpClientProvider.GetHttpClient();
-        var result = await httpClient.SendAsync(request).ConfigureAwait(false);
-
-        if (!result.IsSuccessStatusCode)
-        {
-            _logger.LogWarning("Could not renew OAuth2 Login token, error code {error}", result.StatusCode);
-            currentServer.OAuthToken = null;
-            _serverManager.Save();
             return false;
         }
 
-        var newToken = await result.Content.ReadAsStringAsync().ConfigureAwait(false);
-        currentServer.OAuthToken = newToken;
-        _serverManager.Save();
+        var handler = new JwtSecurityTokenHandler();
+        if (!handler.CanReadToken(original))
+        {
+            return false;
+        }
+        var jwt = handler.ReadJwtToken(original);
+        if (!forced)
+        {
+            if (jwt.ValidTo == DateTime.MinValue || jwt.ValidTo.Subtract(TimeSpan.FromDays(7)) > DateTime.UtcNow)
+            {
+                return true;
+            }
+            if (jwt.ValidTo < DateTime.UtcNow)
+            {
+                return false;
+            }
+        }
 
-        return true;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var tokenUri = MareAuth.RenewOAuthTokenFullPath(new Uri(_serverManager.CurrentAuthServiceUri));
+        using var request = new HttpRequestMessage(HttpMethod.Post, tokenUri);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", original);
+        var httpClient = _httpClientProvider.GetHttpClient();
+        using var result = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
+        var rejected = result.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden;
+        string? newToken = null;
+        if (!rejected)
+        {
+            result.EnsureSuccessStatusCode();
+            newToken = await result.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            if (!handler.CanReadToken(newToken) || handler.ReadJwtToken(newToken).ValidTo <= DateTime.UtcNow)
+            {
+                throw new HttpRequestException("Invalid OAuth2 renewal response");
+            }
+        }
+
+        timeout.Token.ThrowIfCancellationRequested();
+        lock (currentServer)
+        {
+            if (currentServer != _serverManager.CurrentServer || !string.Equals(currentServer.OAuthToken, original, StringComparison.Ordinal))
+            {
+                throw new OperationCanceledException("OAuth2 settings changed during renewal", ct);
+            }
+
+            currentServer.OAuthToken = newToken;
+            _serverManager.Save();
+        }
+
+        return !rejected;
     }
 }

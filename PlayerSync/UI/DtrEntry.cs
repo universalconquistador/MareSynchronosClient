@@ -24,7 +24,7 @@ public sealed class DtrEntry : IDisposable, IHostedService
     private readonly MareMediator _mareMediator;
     private readonly PairManager _pairManager;
     private readonly IBroadcastManager _broadcastManager;
-    private Task? _runTask;
+    private Task _runTask = Task.CompletedTask;
 
     public DtrEntry(ILogger<DtrEntry> logger, IDtrBar dtrBar, ConfigurationServiceBase<MareConfig> configService, MareMediator mareMediator, PairManager pairManager, IBroadcastManager broadcastManager, ApiController apiController)
     {
@@ -61,7 +61,7 @@ public sealed class DtrEntry : IDisposable, IHostedService
         _cancellationTokenSource.Cancel();
         try
         {
-            await _runTask!.ConfigureAwait(false);
+            await _runTask.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

@@ -67,14 +67,21 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         return Pair == null ? base.ToString() ?? string.Empty : Pair.UserData.AliasOrUID + ":" + PlayerName + ":" + (IsVisible ? "HasChar" : "NoChar");
     }
 
-    public async Task Initialize(string name, ulong contendId)
+    public async Task Initialize(string name, ulong contendId, CancellationToken cancellationToken)
     {
         _charaHandler = await _gameObjectHandlerFactory.Create(ObjectKind.Player, () =>
         {
             _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(contendId, out var address, out _);
 
             return address;
-        }, contendId, isOwnObject: false).ConfigureAwait(false);
+        }, contendId, cancellationToken).ConfigureAwait(false);
+        if (Pair.CachedPlayer != this || cancellationToken.IsCancellationRequested)
+        {
+            // a disconnect can detach this player while the framework creates its handler
+            Interlocked.Exchange(ref _charaHandler, null)?.Dispose();
+            return;
+        }
+
         PlayerName = name;
         _serverConfigManager.AutoPopulateNoteForUid(Pair.UserData.UID, name);
     }
@@ -120,8 +127,7 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         Logger.LogDebug("Disposing {name} ({user})", name, Pair);
         try
         {
-            _charaHandler?.Dispose();
-            _charaHandler = null;
+            Interlocked.Exchange(ref _charaHandler, null)?.Dispose();
         }
         catch (Exception ex)
         {

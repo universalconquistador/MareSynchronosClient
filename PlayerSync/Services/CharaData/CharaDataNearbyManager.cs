@@ -103,12 +103,6 @@ public sealed class CharaDataNearbyManager : DisposableMediatorSubscriberBase
         }
     }
 
-    protected override void Dispose(bool disposing)
-    {
-        base.Dispose(disposing);
-        ClearAllVfx();
-    }
-
     private static float CalculateYawDegrees(Vector3 directionXZ)
     {
         // Calculate yaw angle in radians using Atan2 (X, Z)
@@ -192,7 +186,7 @@ public sealed class CharaDataNearbyManager : DisposableMediatorSubscriberBase
             var player = _dalamudUtilService.GetPlayerCharacter();
 
             return player == null ? ((LocationInfo Location, uint ServerId, Vector3 Position)?)null : (_dalamudUtilService.GetMapData(), player.CurrentWorld.RowId, player.Position);
-        }).ConfigureAwait(false);
+        }, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
         if (playerData == null)
         {
             return;
@@ -248,12 +242,12 @@ public sealed class CharaDataNearbyManager : DisposableMediatorSubscriberBase
         }
 
         if (_charaDataConfigService.Current.NearbyDrawWisps && !_dalamudUtilService.IsInGpose && !_dalamudUtilService.IsInCombatOrPerforming)
-            await _dalamudUtilService.RunOnFrameworkThread(() => ManageWispsNearby(previousPoses)).ConfigureAwait(false);
+            await _dalamudUtilService.RunOnFrameworkThread(() => ManageWispsNearby(previousPoses), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
     }
 
     private unsafe void HandleFrameworkUpdate()
     {
-        if (_lastExecutionTime.AddSeconds(0.5) > DateTime.UtcNow) return;
+        if (_dalamudUtilService.ApplicationStopping.IsCancellationRequested || _lastExecutionTime.AddSeconds(0.5) > DateTime.UtcNow) return;
         _lastExecutionTime = DateTime.UtcNow;
         if (!ComputeNearbyData && !_charaDataConfigService.Current.NearbyShowAlways)
         {

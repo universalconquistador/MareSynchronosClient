@@ -1,3 +1,4 @@
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Sound;
 using MareSynchronos.Services;
 using Microsoft.Extensions.Logging;
@@ -38,18 +39,101 @@ public sealed partial class ExperimentalMusic
         lock (_gate)
         {
             _localCues.Clear();
+            _emitters.Clear();
             foreach (var pair in _pairs.Values)
             {
-                if (pair.Current is TimelineCue)
-                {
-                    pair.Current = null;
-                }
+                pair.ClearPlayback();
+            }
+        }
+    }
+
+    // Removing the scd can end the cue before the performance ends
+    private unsafe bool IsDjPlaying(PairPlaybackState pair)
+    {
+        var cue = pair.Current ?? pair.MutedPerformance.Source;
+        if (pair.Current is TimelineCue { Live: false } timeline)
+        {
+            _logger.LogTrace("[MUSIC] C063 ended actor: {actor:X} path: {path} outstanding target: {target}", pair.Actor, timeline.Path, timeline.Target);
+            pair.Current = null;
+        }
+
+        if (cue == null || !Enabled || !pair.Owner.IsVisible || !pair.Paths.ContainsKey(cue.Path) || !_performanceConfigurationManager.IsDjSound(cue.Path))
+        {
+            pair.MutedPerformance = default;
+
+            return false;
+        }
+
+        if (pair.Current is { Pending: false, Suppressed: false } and not TimelineCue)
+        {
+            var clip = ((SoundEmitter*)cue.Address)->Clip;
+            cue.Playing = clip != null && (clip->IsPlaying() || clip->GetIsLoadingSoundResource());
+        }
+
+        bool playing = pair.Current != null && (cue.Pending || cue.Playing);
+        if (!_configService.Current.MuteSyncDjAudio)
+        {
+            pair.MutedPerformance = default;
+
+            return playing;
+        }
+
+        var actor = _dalamudUtil.GetCharacterFromObjectTableByIndex(pair.Index);
+        if (actor?.Address != pair.Actor || actor.GameObjectId != pair.ObjectId)
+        {
+            pair.MutedPerformance = default;
+            if (cue.Suppressed)
+            {
+                RemoveCue(cue);
+            }
+
+            return false;
+        }
+
+        if (pair.MutedPerformance.Source != cue)
+        {
+            if (!playing && !cue.Suppressed)
+            {
+                pair.MutedPerformance = default;
+
+                return false;
+            }
+
+            RememberPerformance(pair, cue);
+        }
+
+        var character = (Character*)actor.Address;
+        var performance = pair.MutedPerformance;
+
+        return playing || (performance.Emote != 0 && performance.Emote == character->EmoteController.EmoteId) || (performance.Timeline != 0 && performance.Timeline == character->Timeline.TimelineSequencer.TimelineIds[performance.Slot]);
+    }
+
+    // Called on the framework after validating the actor, two emotes can use the same scd
+    private static unsafe void RememberPerformance(PairPlaybackState pair, Cue cue)
+    {
+        var character = (Character*)pair.Actor;
+        ushort emote = character->EmoteController.EmoteId;
+        pair.MutedPerformance = (cue, emote, 0, 0);
+        if (emote != 0 || cue is not TimelineCue timeline)
+        {
+            return;
+        }
+
+        // only the slot that owns this C063 can identify an animation without an emote
+        ref var sequencer = ref character->Timeline.TimelineSequencer;
+        for (int slot = 0; slot < sequencer.TimelineIds.Length; slot++)
+        {
+            if ((nint)sequencer.GetSchedulerTimeline((uint)slot) == timeline.Scheduler)
+            {
+                pair.MutedPerformance = (cue, 0, slot, sequencer.TimelineIds[slot]);
+
+                break;
             }
         }
     }
 
     // Native playback can start or finish without the AVFX emitter being replaced
-    private unsafe void UpdateDjPlayback()
+    private void UpdateDjPlayback()
     {
         UpdateVisualSuppression();
 
@@ -65,30 +149,27 @@ public sealed partial class ExperimentalMusic
 
             foreach (var pair in _pairs.Values)
             {
-                if (pair.Current is TimelineCue { Live: false } timeline)
+                if (pair.MutedPerformance.Source is { } previous && !pair.Owner.HasRecentDjPlayback)
                 {
-                    _logger.LogTrace("[MUSIC] C063 ended actor: {actor:X} path: {path} outstanding target: {target}", pair.Actor, timeline.Path, timeline.Target);
-                    pair.Current = null;
-                }
-
-                if (pair.Current is { } cue)
-                {
-                    if (cue is not TimelineCue && !cue.Pending)
+                    pair.MutedPerformance = default;
+                    if (previous.Suppressed && pair.Current == previous)
                     {
-                        var clip = ((SoundEmitter*)cue.Address)->Clip;
-                        cue.Playing = clip != null && (clip->IsPlaying() || clip->GetIsLoadingSoundResource());
+                        RemoveCue(previous);
                     }
-
-                    pair.Owner.SetDjPlaying(Enabled && (cue.Pending || cue.Playing) && _performanceConfigurationManager.IsDjSound(cue.Path));
                 }
 
-                // reapply only when the global setting or the pairs DJ status changes the filter
+                if (pair.Current != null || pair.Owner.HasRecentDjPlayback)
+                {
+                    pair.Owner.SetDjPlaying(IsDjPlaying(pair));
+                }
+
+                // reapply only when the effective filter changes
                 bool mute = ShouldMuteDj(pair.Owner);
-                if (pair.Paths.Count != 0 && pair.Owner.IsDjAudioFiltered != mute && pair.Owner.CanApplyModdedData)
+                if (pair.Owner.IsDjAudioFiltered != mute && (!mute || pair.Paths.Count != 0) && pair.Owner.CanApplyModdedData)
                 {
                     pair.Owner.ReapplyCachedData(doAppearanceChecking: true);
                 }
-                else if (!mute && !pair.Owner.IsDjAudioFiltered && pair.Current is { Pending: true, Playing: false } held)
+                else if ((!Enabled || !_configService.Current.MuteSyncDjAudio) && !pair.Owner.IsDjAudioFiltered && pair.Current is { Suppressed: true, Pending: false } held and not TimelineCue)
                 {
                     // if we unmuted before the sound mappings had been removed
                     ScheduleCuePlayback(held);
@@ -166,7 +247,7 @@ public sealed partial class ExperimentalMusic
 
             if (_emitters.TryGetValue((nint)emitter, out var existing))
             {
-                if (existing.Pending)
+                if (existing.Pending || existing.Suppressed)
                 {
                     emitter->PlayTime = -1;
                 }
@@ -218,7 +299,7 @@ public sealed partial class ExperimentalMusic
                         ScheduleCuePlayback(cue);
                     }
                 }
-            }, delayTicks: 1);
+            }, delayTicks: 1, cancellationToken: _dalamudUtil.ApplicationStopping);
         }
     }
 
@@ -258,11 +339,12 @@ public sealed partial class ExperimentalMusic
 
     private static unsafe void ResumeSongPlayback(Cue cue)
     {
-        if (!cue.Pending)
+        if (!cue.Pending && !cue.Suppressed)
         {
             return;
         }
 
+        cue.Suppressed = false;
         cue.Pending = false;
         if (cue is TimelineCue)
         {

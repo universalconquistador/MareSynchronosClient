@@ -7,12 +7,11 @@ using System.Text;
 
 namespace MareSynchronos.Services.Mediator;
 
-public sealed class MareMediator : IHostedService
+public sealed class MareMediator : BackgroundService
 {
     private readonly object _addRemoveLock = new();
     private readonly ConcurrentDictionary<object, DateTime> _lastErrorTime = [];
     private readonly ILogger<MareMediator> _logger;
-    private readonly CancellationTokenSource _loopCts = new();
     private readonly ConcurrentQueue<MessageBase> _messageQueue = new();
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly MareConfigService _mareConfigService;
@@ -57,43 +56,33 @@ public sealed class MareMediator : IHostedService
         }
     }
 
-    public Task StartAsync(CancellationToken cancellationToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("Starting SyncMediator");
-
-        _ = Task.Run(async () =>
+        while (!stoppingToken.IsCancellationRequested)
         {
-            while (!_loopCts.Token.IsCancellationRequested)
+            while (!_processQueue)
             {
-                while (!_processQueue)
+                await Task.Delay(100, stoppingToken).ConfigureAwait(false);
+            }
+
+            await Task.Delay(100, stoppingToken).ConfigureAwait(false);
+
+            HashSet<MessageBase> processedMessages = [];
+            while (!stoppingToken.IsCancellationRequested && _messageQueue.TryDequeue(out var message))
+            {
+                if (processedMessages.Add(message))
                 {
-                    await Task.Delay(100, _loopCts.Token).ConfigureAwait(false);
-                }
-
-                await Task.Delay(100, _loopCts.Token).ConfigureAwait(false);
-
-                HashSet<MessageBase> processedMessages = [];
-                while (_messageQueue.TryDequeue(out var message))
-                {
-                    if (processedMessages.Contains(message)) { continue; }
-                    processedMessages.Add(message);
-
                     ExecuteMessage(message);
                 }
             }
-        });
-
-        _logger.LogInformation("Started SyncMediator");
-
-        return Task.CompletedTask;
+        }
     }
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    public override async Task StopAsync(CancellationToken cancellationToken)
     {
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
         _messageQueue.Clear();
-        _loopCts.Cancel();
-        _loopCts.Dispose();
-        return Task.CompletedTask;
     }
 
     public void Subscribe<T>(IMediatorSubscriber subscriber, Action<T> action) where T : MessageBase

@@ -147,11 +147,12 @@ public class Pair
         DataHandler?.UpdateVisibility(visible);
     }
 
-    public async Task Initialize(string ident, string playerName, ulong contendId)
+    public async Task Initialize(string ident, string playerName, ulong contendId, CancellationToken cancellationToken)
     {
-        await _creationSemaphore.WaitAsync().ConfigureAwait(false);
+        await _creationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!string.Equals(HashedCID, ident, StringComparison.Ordinal) || HasCachedPlayer)
             {
                 return;
@@ -162,21 +163,26 @@ public class Pair
             var cachedPlayer = CachedPlayer;
             if (cachedPlayer != null && !string.IsNullOrEmpty(playerName))
             {
-                await cachedPlayer.Initialize(playerName, contendId).ConfigureAwait(false);
+                await cachedPlayer.Initialize(playerName, contendId, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
                 var dataHandler = DataHandler;
                 if (dataHandler != null)
                 {
                     var handler = cachedPlayer.CharacterHandler;
                     if (handler != null)
                     {
-                        await dataHandler.Initialize(handler).ConfigureAwait(false);
+                        await dataHandler.Initialize(handler, cancellationToken).ConfigureAwait(false);
+                        cancellationToken.ThrowIfCancellationRequested();
                     }
                 }
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to Initialize pair!");
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "Failed to Initialize pair!");
+            }
             DisposeHandlers();
 
             throw;
@@ -216,33 +222,27 @@ public class Pair
 
     public void EndDataApplication(Guid appId)
     {
-        if (DataHandler != null)
-        {
-            DataHandler.EndDataApplcation(appId);
-        }
+        DataHandler?.EndDataApplcation(appId);
     }
 
-    public void ApplyAddonPluginUpdate(OnlineUserCharaDataDto data)
+    public Task ApplyAddonPluginUpdate(OnlineUserCharaDataDto data, CancellationToken cancellationToken)
     {
-        if (CachedPlayer == null || DataHandler == null)
-        {
-            return;
-        }
-
-        _ = DataHandler.HandleOptionalPluginDataAsync(data.AddonPlugin!.Value, data.CharaData);
+        var handler = DataHandler;
+        return CachedPlayer == null || handler == null ? Task.CompletedTask : handler.HandleOptionalPluginDataAsync(data.AddonPlugin!.Value, data.CharaData, cancellationToken);
     }
 
     public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false,
         AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
-        if (CachedPlayer == null || DataHandler == null)
+        var handler = DataHandler;
+        if (CachedPlayer == null || handler == null)
         {
-            _logger.LogDebug("Called to apply player data but CachedPlayer is null: {player} or DataHandler is null: {hanlder}", CachedPlayer == null, DataHandler == null);
+            _logger.LogDebug("Called to apply player data but CachedPlayer is null: {player} or DataHandler is null: {handler}", CachedPlayer == null, handler == null);
 
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, $"Cannot apply data for {PairUIDName}, no cached player exists!");
         }
 
-        return DataHandler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, appearanceFilter, loadMode);
+        return handler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, appearanceFilter, loadMode);
     }
 
     public void ReapplyCachedData(bool forced = false, bool doAppearanceChecking = false)
@@ -308,14 +308,15 @@ public class Pair
     public Task ApplyCachedDataAync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false,
         AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
-        if (CachedPlayer == null || DataHandler == null)
+        var handler = DataHandler;
+        if (CachedPlayer == null || handler == null)
         {
-            _logger.LogDebug("Called to apply player data but CachedPlayer is null: {player} or DataHandler is null: {hanlder}", CachedPlayer == null, DataHandler == null);
+            _logger.LogDebug("Called to apply player data but CachedPlayer is null: {player} or DataHandler is null: {handler}", CachedPlayer == null, handler == null);
 
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Pair was in an invalid state during cached data application");
         }
 
-        return DataHandler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, loadMode);
+        return handler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, loadMode);
     }
 
     public void MarkOnline(string ident)

@@ -307,7 +307,7 @@ public class FileTransferOrchestrator : DisposableMediatorSubscriberBase
     {
         if (withToken)
         {
-            var token = await _tokenProvider.GetToken().ConfigureAwait(false);
+            var token = await _tokenProvider.GetToken(ct.GetValueOrDefault()).ConfigureAwait(false);
             requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
         else

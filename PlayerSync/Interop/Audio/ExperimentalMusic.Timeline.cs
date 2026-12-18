@@ -23,34 +23,45 @@ public sealed partial class ExperimentalMusic
 
     private sealed class TimelineCue : Cue
     {
+        public readonly nint Scheduler;
         public string File;
         public string? Target;
         public bool Verifying;
         public long LastSeen;
         public bool Live => Environment.TickCount64 - LastSeen < 1000;
 
-        public TimelineCue(PairPlaybackState? pair, nint id, string path, string file) : base(pair, id, path)
+        public unsafe TimelineCue(PairPlaybackState? pair, TimelineSound* clip, string path, string file) : base(pair, (nint)clip, path)
         {
+            Scheduler = (nint)clip->Timeline;
             File = file;
         }
+    }
+
+    private unsafe void OnPlayTimelineSound(TimelineSound* clip)
+    {
+        try
+        {
+            if (Enabled && _configService.Current.MuteSyncDjAudio && UpdateTimelineCue(clip, beforePlay: true))
+            {
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogTrace(ex, "[MUSIC] Could not check C063 before playback");
+        }
+
+        _playTimelineSound!.OriginalDisposeSafe(clip);
     }
 
     private unsafe void OnUpdateTimelineSound(TimelineSound* clip, float elapsed, byte advancing)
     {
         try
         {
-            // C053 shares the update function but has a different data layout
-            if (_ready && clip != null && clip->Type == 0x34 && clip->Timeline != null && clip->Data != null && (uint)clip->Index < 4 && clip->VTable[31] == _playTimelineSound)
+            if (_ready && UpdateTimelineCue(clip, beforePlay: false))
             {
-                var sound = (&clip->FirstSound)[clip->Index];
-                // C063 stores the path relative to the start of the cue payload
-                int offset = *(int*)(clip->Data + 0x0C);
-                if (offset > 0 && (sound != null || _configService.Current.MuteSyncDjAudio) && UpdateTimelineCue(clip, sound, MemoryMarshal.CreateReadOnlySpanFromNullTerminated(clip->Data + offset)))
-                {
-                    // Slot 31 replaces the sound handles using the original cue's path, sound number and position
-                    // Only use the live callback argument here, never a stored scheduler address
-                    ((delegate* unmanaged<TimelineSound*, void>)clip->VTable[31])(clip);
-                }
+                // replay only through the live scheduler callback, never a stored address
+                ((delegate* unmanaged<TimelineSound*, void>)clip->VTable[31])(clip);
             }
         }
         catch (Exception ex)
@@ -61,8 +72,21 @@ public sealed partial class ExperimentalMusic
         _updateTimelineSound!.OriginalDisposeSafe(clip, elapsed, advancing);
     }
 
-    private unsafe bool UpdateTimelineCue(TimelineSound* clip, SoundData* sound, ReadOnlySpan<byte> gamePath)
+    private unsafe bool UpdateTimelineCue(TimelineSound* clip, bool beforePlay)
     {
+        // C053 shares these functions but has a different data layout
+        if (clip == null || clip->Type != 0x34 || clip->Timeline == null || clip->Data == null || clip->VTable[31] != _playTimelineSound!.Address || (!beforePlay && (uint)clip->Index >= 4))
+        {
+            return false;
+        }
+
+        int offset = *(int*)(clip->Data + 0x0C);
+        if (offset <= 0)
+        {
+            return false;
+        }
+
+        var gamePath = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(clip->Data + offset);
         // This runs on every active sound update, so filter ordinary effects without allocating or taking the lock
         Span<char> buffer = stackalloc char[260];
         if (!Encoding.UTF8.TryGetChars(gamePath, buffer, out int length) || !_performanceConfigurationManager.IsDjSound(buffer[..length]))
@@ -71,6 +95,11 @@ public sealed partial class ExperimentalMusic
         }
 
         int index = clip->Timeline->GetOwningGameObjectIndex();
+        if (beforePlay && index == 0)
+        {
+            return false;
+        }
+
         var path = buffer[..length];
         lock (_gate)
         {
@@ -79,30 +108,29 @@ public sealed partial class ExperimentalMusic
                 return false;
             }
 
-            // Object index zero is the local player
             _pairsByIndex.TryGetValue(index, out var pair);
-            if (index != 0 && (pair == null || !pair.Paths.GetAlternateLookup<ReadOnlySpan<char>>().ContainsKey(path)))
-            {
-                return false;
-            }
-
-            // a muted C063 still has a live timeline even when its scd has no native sound handle
-            bool playing = sound != null && sound->IsPlaying() && sound->SoundResourceHandle != null;
-            if (!playing && (index == 0 || !pair!.Owner.IsDjAudioFiltered))
+            if (index != 0 && (pair == null || !pair.Owner.IsVisible || !pair.Paths.GetAlternateLookup<ReadOnlySpan<char>>().ContainsKey(path)))
             {
                 return false;
             }
 
             var current = index == 0 ? _localCues.GetValueOrDefault((nint)clip) : pair!.Current;
-            // Leave an existing AVFX cue in control when the same animation also has a timeline sound
-            if (current is not null and not TimelineCue || (current is TimelineCue { Live: true } other && other.Address != (nint)clip))
+            // A new play starts a new performance, ordinary updates must not replace a different live cue
+            if (!beforePlay && (current is not null and not TimelineCue || current is TimelineCue { Live: true } other && other.Address != (nint)clip))
             {
                 return false;
             }
 
-            if (current is not TimelineCue { Live: true } cue || cue.Address != (nint)clip || !path.Equals(cue.Path, StringComparison.OrdinalIgnoreCase))
+            var sound = beforePlay ? null : (&clip->FirstSound)[clip->Index];
+            bool playing = sound != null && sound->IsPlaying() && sound->SoundResourceHandle != null;
+            if (!beforePlay && !playing && (pair == null || !pair.Owner.IsDjAudioFiltered && current is not TimelineCue { Suppressed: true }))
             {
-                cue = new TimelineCue(pair, (nint)clip, path.ToString(), playing ? TimelineFile(sound) : string.Empty);
+                return false;
+            }
+
+            if (beforePlay || current is not TimelineCue { Live: true } cue || cue.Address != (nint)clip || !path.Equals(cue.Path, StringComparison.OrdinalIgnoreCase))
+            {
+                cue = new TimelineCue(pair, clip, path.ToString(), playing ? TimelineFile(sound) : string.Empty) { Suppressed = beforePlay };
                 if (pair != null)
                 {
                     pair.Current = cue;
@@ -117,6 +145,19 @@ public sealed partial class ExperimentalMusic
             }
 
             cue.LastSeen = Environment.TickCount64;
+            if (beforePlay)
+            {
+                return true;
+            }
+
+            // we could unmute before the first filtered update reaches Penumbra
+            if (cue.Suppressed && (!Enabled || !_configService.Current.MuteSyncDjAudio) && !pair!.Owner.IsDjAudioFiltered)
+            {
+                cue.Suppressed = false;
+
+                return !playing;
+            }
+
             if (!playing || cue.Pending || cue.Target == null)
             {
                 return false;

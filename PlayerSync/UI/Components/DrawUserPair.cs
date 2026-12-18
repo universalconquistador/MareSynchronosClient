@@ -807,13 +807,13 @@ public class DrawUserPair
     private float DrawResourceIndicator(float rightSide, float spacingX, bool isDj, bool isSound)
     {
         var icon = isSound ? FontAwesomeIcon.VolumeOff : FontAwesomeIcon.WandMagicSparkles;
-        var position = rightSide - _uiSharedService.GetIconSize(icon).X - spacingX;
+        var position = rightSide - _uiSharedService.GetIconSize(isSound ? FontAwesomeIcon.VolumeMute : icon).X - spacingX;
         if (isDj)
         {
             var config = _configService.Current;
             bool disabled = isSound ? config.MuteSyncDjAudio : config.DisableDjVisualEffects;
             ImGui.SameLine(position);
-            _uiSharedService.IconText(icon, UiSharedService.GetBoolColor(!disabled));
+            _uiSharedService.IconText(isSound && disabled ? FontAwesomeIcon.VolumeMute : icon, UiSharedService.GetBoolColor(!disabled));
             UiSharedService.AttachToolTip(isSound
                 ? (disabled ? "Click to unmute all sync DJs." : "Click to mute all sync DJs.")
                 : (disabled ? "Click to show VFX for all sync DJs." : "Click to hide VFX for all sync DJs."));

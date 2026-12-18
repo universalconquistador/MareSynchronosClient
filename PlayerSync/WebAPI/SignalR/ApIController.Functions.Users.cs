@@ -57,14 +57,18 @@ public partial class ApiController
         return await _mareHub!.InvokeAsync<(bool, string)>(nameof(UpdateAlias), userData, groupData).ConfigureAwait(false);
     }
 
-    public async Task<List<OnlineUserIdentDto>> UserGetOnlinePairs(CensusDataDto? censusDataDto)
+    public Task<List<OnlineUserIdentDto>> UserGetOnlinePairs(CensusDataDto? censusDataDto) => UserGetOnlinePairs(censusDataDto, _applicationStopping);
+
+    private async Task<List<OnlineUserIdentDto>> UserGetOnlinePairs(CensusDataDto? censusDataDto, CancellationToken token)
     {
-        return await _mareHub!.InvokeAsync<List<OnlineUserIdentDto>>(nameof(UserGetOnlinePairs), censusDataDto).ConfigureAwait(false);
+        return await _mareHub!.InvokeAsync<List<OnlineUserIdentDto>>(nameof(UserGetOnlinePairs), censusDataDto, token).ConfigureAwait(false);
     }
 
-    public async Task<List<UserFullPairDto>> UserGetPairedClients()
+    public Task<List<UserFullPairDto>> UserGetPairedClients() => UserGetPairedClients(_applicationStopping);
+
+    private async Task<List<UserFullPairDto>> UserGetPairedClients(CancellationToken token)
     {
-        return await _mareHub!.InvokeAsync<List<UserFullPairDto>>(nameof(UserGetPairedClients)).ConfigureAwait(false);
+        return await _mareHub!.InvokeAsync<List<UserFullPairDto>>(nameof(UserGetPairedClients), token).ConfigureAwait(false);
     }
 
     public async Task<UserProfileDto> UserGetProfile(UserDto dto)

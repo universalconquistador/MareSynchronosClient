@@ -210,6 +210,7 @@ public sealed class FileCacheMemoryCache : IDisposable
         }
 
         Interlocked.Increment(ref _version);
+        _cache.Clear();
         _cache.Dispose();
     }
 
