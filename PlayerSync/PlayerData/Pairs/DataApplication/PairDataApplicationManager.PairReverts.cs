@@ -155,8 +155,9 @@ public sealed partial class PairDataApplicationManager
                 if (change == PlayerChanges.Glamourer) 
                 {
                     affected.Add(PlayerChanges.ForcedRedraw);
-                    affected.Add(change is PlayerChanges.ModFiles or PlayerChanges.ModManip or PlayerChanges.Customize ? PlayerChanges.ForcedRedraw : change);
                 }
+
+                affected.Add(change is PlayerChanges.ModFiles or PlayerChanges.ModManip or PlayerChanges.Customize ? PlayerChanges.ForcedRedraw : change);
             }
         }
 
