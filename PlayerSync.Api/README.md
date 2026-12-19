@@ -12,7 +12,7 @@ if (playerSync.CheckApiAvailability() == PlayerSyncApiAvailability.Available && 
 }
 ```
 
-`CheckApiAvailability()` checks the installed plugin's API revision. `IsServiceConnected()` checks the connection to the sync service.
+`GetPluginApiRevision()` returns an `ApiRevision` with two integers, `Major` and `Minor`. The IPC revision is independent of the NuGet package version. `CheckApiAvailability()` requires the same major revision as `PlayerSyncApi.LibraryApiRevision` and a minor revision at least as high. `IsServiceConnected()` checks the connection to the sync service.
 
 ## GenericPlugin
 
@@ -34,7 +34,7 @@ void OnStatusChanged(string id, int index)
 }
 ```
 
-Check `MaxPayloadSize()` and `SendRateLimitMs()` for the current limits. A message can target up to 100 recipients.
+Use `MaxPayloadSizeBytes()` for the maximum UTF-8 payload size in bytes and `SendRateLimitMs()` for the minimum send interval in milliseconds. A message can target up to 100 recipients.
 
 Before disposing the client, unregister the IDs you registered with `TryUnregisterCustomState` and `TryUnregisterCustomMessage`. Disposing the client removes its IPC event subscriptions.
 

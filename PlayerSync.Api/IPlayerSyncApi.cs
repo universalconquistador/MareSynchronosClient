@@ -6,8 +6,8 @@ namespace PlayerSync.Api;
 [IpcInterface("PlayerSync")]
 public partial interface IPlayerSyncApi
 {
-    /// <summary>The PlayerSync IPC version. Major changes break compatibility and minor changes add features.</summary>
-    (uint Major, uint Minor) Version();
+    /// <summary>Gets the IPC revision provided by the installed PlayerSync plugin.</summary>
+    ApiRevision GetPluginApiRevision();
 
     /// <summary>Gets the current character UID or an empty string if unavailable.</summary>
     string GetCurrentCharacterUid();

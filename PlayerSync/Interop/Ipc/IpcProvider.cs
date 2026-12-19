@@ -16,7 +16,7 @@ using System.Collections.Concurrent;
 
 namespace MareSynchronos.Interop.Ipc;
 
-public partial class IpcProvider : IHostedService, IMediatorSubscriber
+public partial class IpcProvider : IHostedService, IMediatorSubscriber, IPlayerSyncApi
 {
     private readonly ILogger<IpcProvider> _logger;
     private readonly IDalamudPluginInterface _pi;
@@ -28,14 +28,15 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
     private readonly PairManager _pairManager;
     private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ConcurrentDictionary<GameObjectHandler, byte> _activeGameObjectHandlers = [];
-    private readonly List<Action> _unregisterIpcs = [];
+    private readonly IpcGenericPluginProvider _genericPluginProvider;
+    private IDisposable? _registration;
 
     public MareMediator Mediator { get; init; }
 
     public IpcProvider(ILogger<IpcProvider> logger, IDalamudPluginInterface pi,
         CharaDataManager charaDataManager, MareMediator mareMediator, DalamudUtilService dalamudUtil,
         ApiController apiController, PairManager pairManager, PerformanceConfigurationManager performanceConfigurationManager,
-        MareConfigService configService, GroupZoneSyncManager zoneSyncManager)
+        MareConfigService configService, GroupZoneSyncManager zoneSyncManager, IpcGenericPluginProvider genericPluginProvider)
     {
         _logger = logger;
         _pi = pi;
@@ -44,18 +45,25 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
         _apiController = apiController;
         _configService = configService;
         _zoneSyncManager = zoneSyncManager;
+        _genericPluginProvider = genericPluginProvider;
         _pairManager = pairManager;
         _performanceConfigurationManager = performanceConfigurationManager;
         Mediator = mareMediator;
 
         Mediator.Subscribe<GameObjectHandlerCreatedMessage>(this, (msg) =>
         {
-            if (msg.OwnedObject) return;
+            if (msg.OwnedObject)
+            {
+                return;
+            }
             _activeGameObjectHandlers.TryAdd(msg.GameObjectHandler, 0);
         });
         Mediator.Subscribe<GameObjectHandlerDestroyedMessage>(this, (msg) =>
         {
-            if (msg.OwnedObject) return;
+            if (msg.OwnedObject)
+            {
+                return;
+            }
             _activeGameObjectHandlers.TryRemove(msg.GameObjectHandler, out _);
         });
     }
@@ -64,55 +72,14 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
     {
         _logger.LogInformation("Starting IpcProviderService");
 
-        var version = _pi.GetIpcProvider<(uint, uint)>($"PlayerSync.{nameof(IPlayerSyncApi.Version)}");
-        version.RegisterFunc(() => PlayerSyncApi.LibraryApiVersion);
-        _unregisterIpcs.Add(version.UnregisterFunc);
+        Mediator.Subscribe<SendCharacterSelectNameNotificationsChangedMessage>(this, msg => SendCharacterSelectNameNotificationsChanged?.Invoke(msg.Enabled));
+        Mediator.Subscribe<GroupZoneSetEnableState>(this, msg => ZoneSyncEnabledChanged?.Invoke(msg.isEnabled));
 
-        RegisterMcdfIpcs("MareSynchronos");
-        var mareHandledAddresses = _pi.GetIpcProvider<List<nint>>("MareSynchronos.GetHandledAddresses");
-        mareHandledAddresses.RegisterFunc(GetHandledAddresses);
-        _unregisterIpcs.Add(mareHandledAddresses.UnregisterFunc);
-
-        RegisterMcdfIpcs("PlayerSync");
-        var playerSyncHandledAddresses = _pi.GetIpcProvider<List<nint>>($"PlayerSync.{nameof(IPlayerSyncApi.GetHandledAddresses)}");
-        playerSyncHandledAddresses.RegisterFunc(GetHandledAddresses);
-        _unregisterIpcs.Add(playerSyncHandledAddresses.UnregisterFunc);
-
-        var currentCharacterUid = _pi.GetIpcProvider<string>($"PlayerSync.{nameof(IPlayerSyncApi.GetCurrentCharacterUid)}");
-        currentCharacterUid.RegisterFunc(() => _apiController.UID);
-        _unregisterIpcs.Add(currentCharacterUid.UnregisterFunc);
-
-        var isServiceConnected = _pi.GetIpcProvider<bool>($"PlayerSync.{nameof(IPlayerSyncApi.IsServiceConnected)}");
-        isServiceConnected.RegisterFunc(() => _apiController.IsConnected);
-        _unregisterIpcs.Add(isServiceConnected.UnregisterFunc);
-
-        var getSendNames = _pi.GetIpcProvider<bool>($"PlayerSync.{nameof(IPlayerSyncApi.GetSendCharacterSelectNameNotifications)}");
-        getSendNames.RegisterFunc(() => _configService.Current.SendCharacterSelectNameNotifications);
-        _unregisterIpcs.Add(getSendNames.UnregisterFunc);
-
-        var setSendNames = _pi.GetIpcProvider<bool, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.SetSendCharacterSelectNameNotifications)}");
-        setSendNames.RegisterFunc(SetSendCharacterSelectNameNotifications);
-        _unregisterIpcs.Add(setSendNames.UnregisterFunc);
-
-        var sendNamesChanged = _pi.GetIpcProvider<bool, object>($"PlayerSync.{nameof(IPlayerSyncApi.SendCharacterSelectNameNotificationsChanged)}");
-        Mediator.Subscribe<SendCharacterSelectNameNotificationsChangedMessage>(this, msg => sendNamesChanged.SendMessage(msg.Enabled));
-
-        var getZoneSyncEnabled = _pi.GetIpcProvider<bool>($"PlayerSync.{nameof(IPlayerSyncApi.GetZoneSyncEnabled)}");
-        getZoneSyncEnabled.RegisterFunc(() => _zoneSyncManager.ZoneSyncEnabled);
-        _unregisterIpcs.Add(getZoneSyncEnabled.UnregisterFunc);
-
-        var setZoneSyncEnabled = _pi.GetIpcProvider<bool, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.SetZoneSyncEnabled)}");
-        setZoneSyncEnabled.RegisterFunc(SetZoneSyncEnabled);
-        _unregisterIpcs.Add(setZoneSyncEnabled.UnregisterFunc);
-
-        var zoneSyncEnabledChanged = _pi.GetIpcProvider<bool, object>($"PlayerSync.{nameof(IPlayerSyncApi.ZoneSyncEnabledChanged)}");
-        Mediator.Subscribe<GroupZoneSetEnableState>(this, msg => zoneSyncEnabledChanged.SendMessage(msg.isEnabled));
-
-        RegisterBlocklistIpcs();
-        RegisterOverrideListIpcs();
-        RegisterPairFilteringIpcs();
+        _registration = PlayerSyncApi.RegisterIpcProvider(this, _pi);
+        RegisterLegacyIpcs(); // MareSynchronos
 
         _logger.LogInformation("Started IpcProviderService");
+
         return Task.CompletedTask;
     }
 
@@ -120,16 +87,34 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
     {
         _logger.LogDebug("Stopping IpcProvider Service");
 
-        foreach (var unregister in _unregisterIpcs)
+        _registration?.Dispose();
+        _registration = null;
+        foreach (var gate in _legacyIpcs)
         {
-            unregister();
+            gate.UnregisterFunc();
         }
-        _unregisterIpcs.Clear();
+        _legacyIpcs = [];
+        _callerGates.Clear();
+
         Mediator.UnsubscribeAll(this);
+
         return Task.CompletedTask;
     }
 
-    private Task<bool> SetSendCharacterSelectNameNotifications(bool enabled)
+    public ApiRevision GetPluginApiRevision() => PlayerSyncApi.LibraryApiRevision;
+
+    public string GetCurrentCharacterUid() => _apiController.UID;
+
+    public bool IsServiceConnected() => _apiController.IsConnected;
+
+    public bool GetSendCharacterSelectNameNotifications() => _configService.Current.SendCharacterSelectNameNotifications;
+
+    public bool GetZoneSyncEnabled() => _zoneSyncManager.ZoneSyncEnabled;
+
+    public event Action<bool>? SendCharacterSelectNameNotificationsChanged;
+    public event Action<bool>? ZoneSyncEnabledChanged;
+
+    public Task<bool> SetSendCharacterSelectNameNotifications(bool enabled)
     {
         if (_configService.Current.SendCharacterSelectNameNotifications == enabled)
         {
@@ -148,7 +133,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
         });
     }
 
-    private Task<bool> SetZoneSyncEnabled(bool enabled)
+    public Task<bool> SetZoneSyncEnabled(bool enabled)
     {
         return _dalamudUtil.RunOnFrameworkThread(() =>
         {
@@ -196,7 +181,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber
         return _pairManager.TryGetPairByIdent(ident, out var pair) && pair is { IsOnline: true } ? pair.UserData.UID : null;
     }
 
-    private List<nint> GetHandledAddresses()
+    public List<nint> GetHandledAddresses()
     {
         return _dalamudUtil.GetPlayerAddressesOnFramework(_activeGameObjectHandlers.Select(entry => entry.Key.ContentId));
     }

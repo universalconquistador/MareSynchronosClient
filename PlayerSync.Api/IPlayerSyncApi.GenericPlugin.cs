@@ -3,7 +3,7 @@ namespace PlayerSync.Api;
 public partial interface IPlayerSyncApi
 {
     /// <summary>The maximum payload size in UTF-8 bytes.</summary>
-    int MaxPayloadSize();
+    int MaxPayloadSizeBytes();
 
     /// <summary>Minimum interval in milliseconds between sends per plugin, ID and data type (state or message).</summary>
     int SendRateLimitMs();
@@ -24,6 +24,10 @@ public partial interface IPlayerSyncApi
     /// A custom state is synced and sent to online, visible pairs in the same sense of how syncing modded pair data would work.
     /// For example, a state of a player that is "Looking to chat", or a DJ status of "IsNowPlaying", or a gamba game of "Looking to play" or "Table is open"
     /// </summary>
+    /// <remarks>
+    /// Set your plugin's shutdown flag before unregistering and check it in the callback.
+    /// Unregistering does not stop a callback already in progress. Cancel any work it started before disposing its resources.
+    /// </remarks>
     /// <param name="stateId">Your state's custom id</param>
     /// <param name="callback">Receives the state ID and object table index on the framework thread. Read the cached value in the same frame.</param>
     /// <param name="autoPushStateDataToVisiblePairs">Send this plugin's cached local state to newly visible pairs.</param>
@@ -85,6 +89,10 @@ public partial interface IPlayerSyncApi
     /// <summary>
     /// Registers a message ID for sending and receiving within your plugin.
     /// </summary>
+    /// <remarks>
+    /// Set your plugin's shutdown flag before unregistering and check it in the callback.
+    /// Unregistering does not stop a callback already in progress. Cancel any work it started before disposing its resources.
+    /// </remarks>
     /// <param name="messageId">A unique identifier for this message</param>
     /// <param name="callback">Receives the message ID and payload on a worker thread. Move game object access to the framework thread. Pass null for a send-only registration.</param>
     /// <returns>True if the id was registered successfully, else false</returns>

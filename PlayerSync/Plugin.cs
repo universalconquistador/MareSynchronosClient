@@ -170,15 +170,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddSingleton<ShaderBufferGuard>();
             collection.AddSingleton<VfxPoolGuard>();
             collection.AddSingleton<MitigationsManager>();
-            collection.AddSingleton((s) => new IpcProvider(s.GetRequiredService<ILogger<IpcProvider>>(),
-                pluginInterface,
-                s.GetRequiredService<CharaDataManager>(),
-                s.GetRequiredService<MareMediator>(),
-                s.GetRequiredService<DalamudUtilService>(),
-                s.GetRequiredService<ApiController>(),
-                s.GetRequiredService<PairManager>(),
-                s.GetRequiredService<PerformanceConfigurationManager>(), s.GetRequiredService<MareConfigService>(),
-                s.GetRequiredService<GroupZoneSyncManager>()));
+            collection.AddSingleton<IpcProvider>();
             collection.AddSingleton<SelectPairForTagUi>();
             collection.AddSingleton((s) => new EventAggregator(pluginInterface.ConfigDirectory.FullName,
                 s.GetRequiredService<ILogger<EventAggregator>>(), s.GetRequiredService<MareMediator>()));
@@ -324,8 +316,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddHostedService(p => p.GetRequiredService<PerformanceCollectorService>());
             collection.AddHostedService(p => p.GetRequiredService<DtrEntry>());
             collection.AddHostedService(p => p.GetRequiredService<EventAggregator>());
-            collection.AddHostedService(p => p.GetRequiredService<IpcProvider>());
+            // ordering matters here
             collection.AddHostedService(p => p.GetRequiredService<IpcGenericPluginProvider>());
+            collection.AddHostedService(p => p.GetRequiredService<IpcProvider>());
             collection.AddHostedService(p => p.GetRequiredService<MarePlugin>());
             collection.AddHostedService(p => p.GetRequiredService<GroupZoneSyncManager>());
             collection.AddHostedService(p => p.GetRequiredService<PairInviteManager>());

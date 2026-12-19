@@ -29,10 +29,11 @@ public partial class ApiController
         // https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.configureawaitoptions?view=net-10.0
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
-        var visiblePairUids = targetUids == null ? _pairManager.EnumerateVisiblePairs().Where(pair => pair.PairStateVisibility(visibility)).Select(pair => pair.UserData.UID).ToArray()
-            : targetUids.Where(uid => _pairManager.TryGetPairByUserData(new(uid), out var pair) && pair != null && pair.IsVisible && pair.PairStateVisibility(visibility)).ToArray();
+        var visiblePairUids = targetUids == null ? _pairManager.EnumerateVisiblePairs().Where(pair => pair.PairStateVisibility(visibility)).Select(pair => pair.UserData.UID)
+            : targetUids.Where(uid => _pairManager.TryGetPairByUserData(new(uid), out var pair) && pair != null && pair.IsVisible && pair.PairStateVisibility(visibility));
+        var recipients = visiblePairUids.Take(GenericPluginData.IpcMaxRecipients).ToArray();
 
-        return await SendGenericPluginDataAsync(pluginId, id, payload, visiblePairUids, pairsArePlayerNames: false, isState: true).ConfigureAwait(false);
+        return await SendGenericPluginDataAsync(pluginId, id, payload, recipients, pairsArePlayerNames: false, isState: true).ConfigureAwait(false);
     }
 
     public async Task<GenericPluginApiResult> SendGenericPluginDataAsync(string pluginId, string id, string payload, string[] pairs, bool pairsArePlayerNames = false, bool isState = false)

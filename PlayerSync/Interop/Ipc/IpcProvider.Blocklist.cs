@@ -1,33 +1,16 @@
-using PlayerSync.Api;
-
 namespace MareSynchronos.Interop.Ipc;
 
 public partial class IpcProvider
 {
-    private void RegisterBlocklistIpcs()
-    {
-        var getUids = _pi.GetIpcProvider<List<(string uid, string? reason)>?>($"PlayerSync.{nameof(IPlayerSyncApi.GetBlocklistUids)}");
-        getUids.RegisterFunc(GetBlocklistUids);
-        _unregisterIpcs.Add(getUids.UnregisterFunc);
+    public Task<bool> AddToBlocklistByUid(string uid, string? reason = null) => ChangeBlocklistByUid(uid, block: true, reason: reason);
 
-        var addUid = _pi.GetIpcProvider<string, string?, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.AddToBlocklistByUid)}");
-        addUid.RegisterFunc((uid, reason) => ChangeBlocklistByUid(uid, block: true, reason: reason));
-        _unregisterIpcs.Add(addUid.UnregisterFunc);
+    public Task<bool> AddToBlocklistByObjectTableIndex(int index, string? reason = null) => ChangeBlocklistByUid(GetPlayerUidByIndex(index), block: true, reason: reason);
 
-        var addByIndex = _pi.GetIpcProvider<int, string?, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.AddToBlocklistByObjectTableIndex)}");
-        addByIndex.RegisterFunc((index, reason) => ChangeBlocklistByUid(GetPlayerUidByIndex(index), block: true, reason: reason));
-        _unregisterIpcs.Add(addByIndex.UnregisterFunc);
+    public Task<bool> AddToBlocklistByPlayerName(string name, string? world = null, string? reason = null) => RunForPlayerByName(name, world, uid => ChangeBlocklistByUid(uid, block: true, reason: reason));
 
-        var addByName = _pi.GetIpcProvider<string, string?, string?, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.AddToBlocklistByPlayerName)}");
-        addByName.RegisterFunc((name, world, reason) => RunForPlayerByName(name, world, uid => ChangeBlocklistByUid(uid, block: true, reason: reason)));
-        _unregisterIpcs.Add(addByName.UnregisterFunc);
+    public Task<bool> RemoveFromBlocklistByUid(string uid) => ChangeBlocklistByUid(uid, block: false);
 
-        var removeUid = _pi.GetIpcProvider<string, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.RemoveFromBlocklistByUid)}");
-        removeUid.RegisterFunc(uid => ChangeBlocklistByUid(uid, block: false));
-        _unregisterIpcs.Add(removeUid.UnregisterFunc);
-    }
-
-    private List<(string uid, string? reason)>? GetBlocklistUids()
+    public List<(string uid, string? reason)>? GetBlocklistUids()
     {
         return _apiController.IsConnected ? _apiController.GetCachedBlocklistUids() : null;
     }

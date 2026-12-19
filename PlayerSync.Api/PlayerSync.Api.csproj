@@ -7,8 +7,8 @@
     <Use_DalamudPackager>false</Use_DalamudPackager>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <Version>1.1.0</Version>
-    <Authors>UniversalConquistador</Authors>
+    <Version>1.0.0</Version>
+    <Authors>PlayerSync</Authors>
     <Description>Dalamud IPC API for PlayerSync.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>

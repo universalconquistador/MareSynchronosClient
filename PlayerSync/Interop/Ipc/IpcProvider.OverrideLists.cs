@@ -7,28 +7,15 @@ namespace MareSynchronos.Interop.Ipc;
 
 public partial class IpcProvider
 {
-    private void RegisterOverrideListIpcs()
-    {
-        var getUids = _pi.GetIpcProvider<PairOverrideList, Task<List<(string uid, string? name)>?>>($"PlayerSync.{nameof(IPlayerSyncApi.GetUidsFromOverrideList)}");
-        getUids.RegisterFunc(list => Task.Run(() => GetOverrideUids(list)));
-        _unregisterIpcs.Add(getUids.UnregisterFunc);
+    public Task<List<(string uid, string? name)>?> GetUidsFromOverrideList(PairOverrideList list) => Task.Run(() => GetOverrideUids(list));
 
-        var removeUid = _pi.GetIpcProvider<PairOverrideList, string, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.RemoveUidFromOverrideList)}");
-        removeUid.RegisterFunc((list, uid) => ChangeOverrideByUid(list, uid, add: false));
-        _unregisterIpcs.Add(removeUid.UnregisterFunc);
+    public Task<bool> RemoveUidFromOverrideList(PairOverrideList list, string uid) => ChangeOverrideByUid(list, uid, add: false);
 
-        var addUid = _pi.GetIpcProvider<PairOverrideList, string, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.AddUidToOverrideList)}");
-        addUid.RegisterFunc((list, uid) => ChangeOverrideByUid(list, uid, add: true));
-        _unregisterIpcs.Add(addUid.UnregisterFunc);
+    public Task<bool> AddUidToOverrideList(PairOverrideList list, string uid) => ChangeOverrideByUid(list, uid, add: true);
 
-        var addByName = _pi.GetIpcProvider<PairOverrideList, string, string?, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.AddPlayerNameToOverrideList)}");
-        addByName.RegisterFunc((list, name, world) => RunForPlayerByName(name, world, uid => ChangeOverrideByUid(list, uid, add: true)));
-        _unregisterIpcs.Add(addByName.UnregisterFunc);
+    public Task<bool> AddPlayerNameToOverrideList(PairOverrideList list, string name, string? world = null) => RunForPlayerByName(name, world, uid => ChangeOverrideByUid(list, uid, add: true));
 
-        var addByIndex = _pi.GetIpcProvider<PairOverrideList, int, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.AddPlayerByObjectTableIndexToOverrideList)}");
-        addByIndex.RegisterFunc((list, index) => ChangeOverrideByUid(list, GetPlayerUidByIndex(index), add: true));
-        _unregisterIpcs.Add(addByIndex.UnregisterFunc);
-    }
+    public Task<bool> AddPlayerByObjectTableIndexToOverrideList(PairOverrideList list, int index) => ChangeOverrideByUid(list, GetPlayerUidByIndex(index), add: true);
 
     private List<(string uid, string? name)>? GetOverrideUids(PairOverrideList list)
     {
@@ -62,7 +49,8 @@ public partial class IpcProvider
         var value = uidOrAlias.Trim();
 
         return _pairManager.GetPairByAliasOrUID(value)?.UserData
-            ?? _apiController.BlockedPairs.Pairs?.FirstOrDefault(pair => string.Equals(pair.User.UID, value, StringComparison.OrdinalIgnoreCase) || string.Equals(pair.User.Alias, value, StringComparison.OrdinalIgnoreCase))?.User;
+            ?? _apiController.BlockedPairs.Pairs?.FirstOrDefault(pair => string.Equals(pair.User.UID, value, StringComparison.OrdinalIgnoreCase) 
+            || string.Equals(pair.User.Alias, value, StringComparison.OrdinalIgnoreCase))?.User;
     }
 
     private Task<bool> ChangeOverrideByUid(PairOverrideList list, string? uid, bool add)

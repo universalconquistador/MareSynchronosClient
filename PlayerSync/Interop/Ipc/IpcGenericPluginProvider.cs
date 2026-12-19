@@ -1,5 +1,4 @@
 ﻿using Dalamud.Plugin;
-using Dalamud.Plugin.Ipc;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto;
@@ -30,6 +29,13 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         public Dictionary<string, string> PairStateData { get; } = new(StringComparer.Ordinal);
     }
 
+    // make sure each registration has its own identity, even when the plugin reuses the same callback
+    // this helps with weird unload/reload issues
+    private sealed class MessageData(Action<string, string>? callback)
+    {
+        public Action<string, string>? Callback { get; } = callback;
+    }
+
     private readonly ILogger<IpcGenericPluginProvider> _logger;
     private readonly IDalamudPluginInterface _pi;
     private readonly PairManager _pairManager;
@@ -40,10 +46,8 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
     private readonly object _lock = new();
     private readonly Dictionary<string, Task> _messageCallbackTasks = new(StringComparer.Ordinal);
     private readonly Dictionary<(string InternalName, string KeyId), StateData> _stateData = [];
-    private readonly Dictionary<(string InternalName, string KeyId), Action<string, string>?> _messages = [];
+    private readonly Dictionary<(string InternalName, string KeyId), MessageData> _messages = [];
     private readonly Dictionary<string, (string DisplayName, TaskCompletionSource<string?> Completion)> _pendingOnlineDirectPairAccess = new(StringComparer.Ordinal);
-
-    private ICallGateProvider[] _functions = [];
 
     private bool _started;
 
@@ -69,64 +73,6 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        // IPC constraints
-        var maxPayloadSize = _pi.GetIpcProvider<int>($"PlayerSync.{nameof(IPlayerSyncApi.MaxPayloadSize)}");
-        var sendRateLimitMs = _pi.GetIpcProvider<int>($"PlayerSync.{nameof(IPlayerSyncApi.SendRateLimitMs)}");
-
-        // IPC State
-        var registerState = _pi.GetIpcProvider<string, Action<string, int>, StatePairVisibility, bool, bool, bool>($"PlayerSync.{nameof(IPlayerSyncApi.TryRegisterCustomState)}");
-        var setState = _pi.GetIpcProvider<string, string, Task<int>>($"PlayerSync.{nameof(IPlayerSyncApi.TrySetCustomState)}");
-        var getStateByIndex = _pi.GetIpcProvider<string, int, (bool, string?)>($"PlayerSync.{nameof(IPlayerSyncApi.TryGetCustomStateByObjectTableIndex)}");
-        var getStateByUid = _pi.GetIpcProvider<string, string, (bool, string?)>($"PlayerSync.{nameof(IPlayerSyncApi.TryGetCustomStateByUid)}");
-        var getStateByPlayerName = _pi.GetIpcProvider<string, string, (bool, string?)>($"PlayerSync.{nameof(IPlayerSyncApi.TryGetCustomStateByPlayerName)}");
-        var unregisterState = _pi.GetIpcProvider<string, bool>($"PlayerSync.{nameof(IPlayerSyncApi.TryUnregisterCustomState)}");
-
-        // IPC Messages
-        var registerMessage = _pi.GetIpcProvider<string, Action<string, string>?, bool>($"PlayerSync.{nameof(IPlayerSyncApi.TryRegisterCustomMessage)}");
-        var sendMessage = _pi.GetIpcProvider<string, string, int[], Task<int>>($"PlayerSync.{nameof(IPlayerSyncApi.TrySendCustomMessageToTargetObjectTableIndexes)}");
-        var sendMessageToTargetUids = _pi.GetIpcProvider<string, string, string[], Task<int>>($"PlayerSync.{nameof(IPlayerSyncApi.TrySendCustomMessageToTargetUids)}");
-        var sendMessageToTargetPlayerNames = _pi.GetIpcProvider<string, string, string[], Task<int>>($"PlayerSync.{nameof(IPlayerSyncApi.TrySendCustomMessageToTargetPlayerNames)}");
-        var unregisterMessage = _pi.GetIpcProvider<string, bool>($"PlayerSync.{nameof(IPlayerSyncApi.TryUnregisterCustomMessage)}");
-
-        // Direct Pair access
-        var requestOnlineDirectPairAccess = _pi.GetIpcProvider<Task<string?>>($"PlayerSync.{nameof(IPlayerSyncApi.RequestOnlineDirectPairAccess)}");
-        var getOnlineDirectPairs = _pi.GetIpcProvider<string, (string UID, string Ident)[]?>($"PlayerSync.{nameof(IPlayerSyncApi.GetOnlineDirectPairs)}");
-
-        // Registrations
-        maxPayloadSize.RegisterFunc(() => GenericPluginData.IpcMaxPayloadBytes);
-        sendRateLimitMs.RegisterFunc(() => GenericPluginData.IpcSendRateLimitMs);
-        registerState.RegisterFunc((id, callback, visibility, autoPush, reapplyCached) => RegisterState(id, callback, visibility, autoPush, reapplyCached, GetPluginName(registerState)));
-        setState.RegisterFunc(async (id, payload) => (int)await SetState(id, payload, GetPluginName(setState)).ConfigureAwait(false));
-        getStateByIndex.RegisterFunc((id, index) => GetStateByObjectTableIndex(id, index, GetPluginName(getStateByIndex)));
-        getStateByUid.RegisterFunc((id, uid) => GetStateByUid(id, uid, GetPluginName(getStateByUid)));
-        getStateByPlayerName.RegisterFunc((id, playerName) => GetStateByPlayerName(id, playerName, GetPluginName(getStateByPlayerName)));
-        unregisterState.RegisterFunc(id => UnregisterState(id, GetPluginName(unregisterState)));
-        registerMessage.RegisterFunc((id, callback) => RegisterMessage(id, callback, GetPluginName(registerMessage)));
-        sendMessage.RegisterFunc(async (id, payload, objectIds) => (int)await SendMessageToObjectTableIndexes(id, payload, objectIds, GetPluginName(sendMessage)).ConfigureAwait(false));
-        sendMessageToTargetUids.RegisterFunc(async (id, payload, uids) => (int)await SendMessage(id, payload, uids, GetPluginName(sendMessageToTargetUids), pairsArePlayerNames: false).ConfigureAwait(false));
-        sendMessageToTargetPlayerNames.RegisterFunc(async (id, payload, names) => (int)await SendMessage(id, payload, names, GetPluginName(sendMessageToTargetPlayerNames), pairsArePlayerNames: true).ConfigureAwait(false));
-        unregisterMessage.RegisterFunc(id => UnregisterMessage(id, GetPluginName(unregisterMessage)));
-        requestOnlineDirectPairAccess.RegisterFunc(() => RequestOnlineDirectPairAccess(requestOnlineDirectPairAccess.GetContext()?.SourcePlugin));
-        getOnlineDirectPairs.RegisterFunc(key => GetOnlineDirectPairs(key, GetPluginName(getOnlineDirectPairs)));
-
-        _functions = [
-            maxPayloadSize,
-            sendRateLimitMs,
-            registerState,
-            setState,
-            getStateByIndex,
-            getStateByUid,
-            getStateByPlayerName,
-            unregisterState,
-            registerMessage,
-            sendMessage,
-            unregisterMessage,
-            sendMessageToTargetUids,
-            sendMessageToTargetPlayerNames,
-            requestOnlineDirectPairAccess,
-            getOnlineDirectPairs
-        ];
-
         _pi.ActivePluginsChanged += OnActivePluginsChanged;
         lock (_lock)
         {
@@ -168,13 +114,6 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
             }
             _pendingOnlineDirectPairAccess.Clear();
         }
-
-        foreach (var function in _functions)
-        {
-            function.UnregisterFunc();
-        }
-
-        _functions = [];
 
         return Task.CompletedTask;
     }
@@ -437,7 +376,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         }
     }
 
-    private Task<string?> RequestOnlineDirectPairAccess(IExposedPlugin? plugin) // https://dalamud.dev/api/Dalamud.Plugin/Interfaces/IExposedPlugin
+    public Task<string?> RequestOnlineDirectPairAccess(IExposedPlugin? plugin) // https://dalamud.dev/api/Dalamud.Plugin/Interfaces/IExposedPlugin
     {
         if (plugin == null || string.IsNullOrWhiteSpace(plugin.InternalName))
         {
@@ -470,7 +409,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         }
     }
 
-    private (string UID, string Ident)[]? GetOnlineDirectPairs(string key, string? plugin)
+    public (string UID, string Ident)[]? GetOnlineDirectPairs(string key, string? plugin)
     {
         if (string.IsNullOrWhiteSpace(plugin) || string.IsNullOrWhiteSpace(key))
         {
@@ -497,9 +436,9 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
             .ToArray();
     }
 
-    private bool RegisterState(string id, Action<string, int> callback, StatePairVisibility visibility, bool autoPush, bool reapplyCached, string? plugin)
+    public bool RegisterState(string id, Action<string, int> callback, StatePairVisibility visibility, bool autoPush, bool reapplyCached, string? plugin)
     {
-        if (callback == null || plugin == null || !IsValidId(plugin) || !IsValidId(id))
+        if (callback == null || plugin == null || !IsValidId(plugin) || !IsValidId(id) || !Enum.IsDefined(visibility))
         {
             return false;
         }
@@ -525,7 +464,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         }
     }
 
-    private Task<GenericPluginApiResult> SetState(string id, string payload, string? plugin)
+    public Task<GenericPluginApiResult> SetState(string id, string payload, string? plugin)
     {
         if (!_apiController.IsConnected || plugin == null || id == null || payload == null)
         {
@@ -535,7 +474,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         return SendStateAsync(plugin, id, newValue: payload);
     }
 
-    private (bool, string?) GetStateByUid(string id, string uid, string? plugin)
+    public (bool, string?) GetStateByUid(string id, string uid, string? plugin)
     {
         if (id == null || plugin == null || string.IsNullOrWhiteSpace(uid) || !_pairManager.TryGetPairByUserData(new(uid), out var pair) || pair == null || !IsValidPair(pair))
         {
@@ -553,7 +492,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         return default;
     }
 
-    private (bool, string?) GetStateByObjectTableIndex(string id, int index, string? plugin)
+    public (bool, string?) GetStateByObjectTableIndex(string id, int index, string? plugin)
     {
         if (!_dalamudUtil.IsOnFrameworkThread || id == null || plugin == null)
         {
@@ -566,7 +505,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         return targetPlayer.Count == 1 ? GetStateByUid(id, targetPlayer[0].Uid, plugin) : default;
     }
 
-    private (bool, string?) GetStateByPlayerName(string id, string playerName, string? plugin)
+    public (bool, string?) GetStateByPlayerName(string id, string playerName, string? plugin)
     {
         if (id == null || plugin == null || string.IsNullOrWhiteSpace(playerName))
         {
@@ -578,7 +517,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         return pair != null ? GetStateByUid(id, pair.UserData.UID, plugin) : default;
     }
 
-    private bool UnregisterState(string id, string? plugin)
+    public bool UnregisterState(string id, string? plugin)
     {
         lock (_lock)
         {
@@ -588,7 +527,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         }
     }
 
-    private bool RegisterMessage(string id, Action<string, string>? callback, string? plugin)
+    public bool RegisterMessage(string id, Action<string, string>? callback, string? plugin)
     {
         if (plugin == null || !IsValidId(plugin) || !IsValidId(id))
         {
@@ -604,7 +543,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
 
             _logger.LogTrace("Registering Message with id {id} from plugin {plugin}", id, plugin);
 
-            var registered = _messages.TryAdd((plugin, id), callback);
+            var registered = _messages.TryAdd((plugin, id), new MessageData(callback));
             if (!registered)
             {
                 _logger.LogWarning("Plugin {plugin} failed to register a message with id: {id}", plugin, id);
@@ -616,7 +555,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         }
     }
 
-    private Task<GenericPluginApiResult> SendMessageToObjectTableIndexes(string id, string payload, int[] objectIndexes, string? plugin)
+    public Task<GenericPluginApiResult> SendMessageToObjectTableIndexes(string id, string payload, int[] objectIndexes, string? plugin)
     {
         if (!_dalamudUtil.IsOnFrameworkThread || objectIndexes == null || objectIndexes.Length == 0 || objectIndexes.Length > MaxRecipients || plugin == null || !IsRegistered(id, plugin))
         {
@@ -628,7 +567,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         return SendMessage(id, payload, targetUids, plugin, pairsArePlayerNames: false);
     }
 
-    private Task<GenericPluginApiResult> SendMessage(string id, string payload, string[] pairs, string? plugin, bool pairsArePlayerNames)
+    public Task<GenericPluginApiResult> SendMessage(string id, string payload, string[] pairs, string? plugin, bool pairsArePlayerNames)
     {
         if (pairs == null || pairs.Length == 0 || plugin == null || !IsRegistered(id, plugin))
         {
@@ -640,7 +579,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         return _apiController.SendGenericPluginDataAsync(plugin, id, payload, pairs, pairsArePlayerNames);
     }
 
-    private bool UnregisterMessage(string id, string? plugin)
+    public bool UnregisterMessage(string id, string? plugin)
     {
         lock (_lock)
         {
@@ -708,7 +647,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
             Task pendingTask;
             lock (_lock)
             {
-                if (!_messages.TryGetValue(key, out var callback) || callback == null)
+                if (!_messages.TryGetValue(key, out var messageData) || messageData.Callback == null)
                 {
                     return;
                 }
@@ -726,13 +665,13 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
 
                     lock (_lock)
                     {
-                        if (_messages.GetValueOrDefault(key) != callback)
+                        if (_messages.GetValueOrDefault(key) != messageData)
                         {
                             return;
                         }
                     }
 
-                    callback(data.Id, data.Payload);
+                    messageData.Callback(data.Id, data.Payload);
                 });
 
                 _messageCallbackTasks[data.PluginId] = pendingTask;
@@ -770,11 +709,6 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         }
 
         return pairData;
-    }
-
-    private static string? GetPluginName(ICallGateProvider provider)
-    {
-        return provider.GetContext()?.SourcePlugin?.InternalName;
     }
 
     private bool IsRegistered(string id, string plugin, GenericPluginDataType dataType = GenericPluginDataType.Message)
