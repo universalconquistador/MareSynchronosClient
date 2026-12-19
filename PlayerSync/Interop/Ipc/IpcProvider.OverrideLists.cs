@@ -1,4 +1,3 @@
-using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.Services.Mediator;
 using PlayerSync.Api;
@@ -24,48 +23,22 @@ public partial class IpcProvider
             return null;
         }
 
-        var uids = new List<(string uid, string? name)>();
-        foreach (var entry in _performanceConfigurationManager.GetOverrides(list))
-        {
-            var user = ResolveOverrideUser(entry.UID);
-            if (user == null)
-            {
-                return null;
-            }
-
-            uids.Add((user.UID, entry.Name));
-        }
-
-        return uids.DistinctBy(entry => entry.uid, StringComparer.OrdinalIgnoreCase).ToList();
-    }
-
-    private UserData? ResolveOverrideUser(string? uidOrAlias)
-    {
-        if (!_apiController.IsConnected || string.IsNullOrWhiteSpace(uidOrAlias))
-        {
-            return null;
-        }
-
-        var value = uidOrAlias.Trim();
-
-        return _pairManager.GetPairByAliasOrUID(value)?.UserData
-            ?? _apiController.BlockedPairs.Pairs?.FirstOrDefault(pair => string.Equals(pair.User.UID, value, StringComparison.OrdinalIgnoreCase) 
-            || string.Equals(pair.User.Alias, value, StringComparison.OrdinalIgnoreCase))?.User;
+        return _performanceConfigurationManager.GetOverrides(list).ToList();
     }
 
     private Task<bool> ChangeOverrideByUid(PairOverrideList list, string? uid, bool add)
     {
-        if (!Enum.IsDefined(list) || !_apiController.IsConnected || string.IsNullOrWhiteSpace(uid))
+        if (!Enum.IsDefined(list) || uid == null)
         {
             return Task.FromResult(false);
         }
 
-        return Task.Run(() => ChangeOverride(list, ResolveOverrideUser(uid), add));
+        return Task.Run(() => ChangeOverride(list, uid.Trim(), add));
     }
 
-    private bool ChangeOverride(PairOverrideList list, UserData? user, bool add)
+    private bool ChangeOverride(PairOverrideList list, string uid, bool add)
     {
-        if (user == null || !_performanceConfigurationManager.ChangeOverride(list, user, add))
+        if (!_performanceConfigurationManager.ChangeOverride(list, new(uid), add, out var pair))
         {
             return false;
         }
@@ -74,9 +47,9 @@ public partial class IpcProvider
         {
             Mediator.Publish(new AdaptiveVisibilityChangedMessage());
         }
-        else if (list != PairOverrideList.ModFiltering && _pairManager.TryGetPairByUserData(user, out var pair) && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
+        else if (list != PairOverrideList.ModFiltering && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
         {
-            Mediator.Publish(new CyclePauseMessage(user));
+            Mediator.Publish(new CyclePauseMessage(pair.UserData));
         }
 
         return true;

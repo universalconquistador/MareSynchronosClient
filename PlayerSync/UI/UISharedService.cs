@@ -794,7 +794,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
                 foreach (var (value, name) in entries)
                 {
                     bool selected = string.Equals(selection, value, comparison);
-                    var display = string.IsNullOrWhiteSpace(name) ? value : $"{value} ({name})";
+                    var display = string.IsNullOrWhiteSpace(value) ? "(blank entry)" : string.IsNullOrWhiteSpace(name) ? value : $"{value} ({name})";
 
                     if (ImGui.Selectable($"{display}##{i++}", selected))
                     {
