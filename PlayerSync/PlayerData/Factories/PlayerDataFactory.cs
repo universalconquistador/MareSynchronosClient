@@ -1,13 +1,17 @@
-﻿using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Plugin.Services;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.FileCache;
+using MareSynchronos.Interop;
 using MareSynchronos.Interop.Ipc;
+using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Data;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
+using MareSynchronos.Utils;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Text;
@@ -15,13 +19,15 @@ using System.Text;
 
 namespace MareSynchronos.PlayerData.Factories;
 
-public class PlayerDataFactory : DisposableMediatorSubscriberBase
+public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
 {
     private static readonly TimeSpan ReportErrorIntervalMinutes = TimeSpan.FromMinutes(5);
 
     private readonly DalamudUtilService _dalamudUtil;
+    private readonly IDataManager _dataManager;
     private readonly FileCacheManager _fileCacheManager;
     private readonly IpcManager _ipcManager;
+    private readonly MareConfigService _configService;
     private readonly ILogger<PlayerDataFactory> _logger;
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly XivDataAnalyzer _modelAnalyzer;
@@ -32,19 +38,36 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
 
     public PlayerDataFactory(ILogger<PlayerDataFactory> logger, DalamudUtilService dalamudUtil, IpcManager ipcManager,
         TransientResourceManager transientResourceManager, FileCacheManager fileReplacementFactory,
-        PerformanceCollectorService performanceCollector, XivDataAnalyzer modelAnalyzer, MareMediator mareMediator) : base(logger, mareMediator)
+        PerformanceCollectorService performanceCollector, XivDataAnalyzer modelAnalyzer, MareMediator mareMediator,
+        MareConfigService configService, IDataManager dataManager) : base(logger, mareMediator)
     {
         _logger = logger;
         _dalamudUtil = dalamudUtil;
+        _dataManager = dataManager;
         _ipcManager = ipcManager;
+        _configService = configService;
         _transientResourceManager = transientResourceManager;
         _fileCacheManager = fileReplacementFactory;
         _performanceCollector = performanceCollector;
         _modelAnalyzer = modelAnalyzer;
         _logger.LogTrace("Creating {this}", nameof(PlayerDataFactory));
 
+        Mediator.Subscribe<PriorityFrameworkUpdateMessage>(this, _ => ObserveProps());
+        Mediator.Subscribe<DelayedFrameworkUpdateMessage>(this, _ => CheckPropCollection());
+        Mediator.Subscribe<PenumbraDisposedMessage>(this, _ => ResetProps());
+        Mediator.Subscribe<PenumbraCollectionChangedMessage>(this, msg =>
+        {
+            if (_props?.Collection == msg.Collection)
+            {
+                ResetProps();
+            }
+        });
         Mediator.Subscribe<DisconnectedMessage>(this, (_) => _isFirstTimeLoading = true);
-        Mediator.Subscribe<DalamudLogoutMessage>(this, (_) => _isFirstTimeLoading = true);
+        Mediator.Subscribe<DalamudLogoutMessage>(this, _ =>
+        {
+            _isFirstTimeLoading = true;
+            _props = null;
+        });
     }
 
     public Task<CharacterDataFragment?> BuildCharacterData(GameObjectHandler playerRelatedObject, CancellationToken token)
@@ -54,6 +77,7 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
 
     public async Task<CharacterDataFragment?> BuildLocalCharacterData(CancellationToken token)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _dalamudUtil.ApplicationStopping);
         return await BuildCharacterData(null, () =>
         {
             var localPlayer = _dalamudUtil.GetPlayerCharacter();
@@ -63,11 +87,12 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
             }
 
             return _dalamudUtil.IsInGpose ? _dalamudUtil.GetGposeCharacterFromObjectTableByName(localPlayer.Name.ToString()) : localPlayer;
-        }, token).ConfigureAwait(false);
+        }, linked.Token).ConfigureAwait(false);
     }
 
     private async Task<CharacterDataFragment?> BuildCharacterData(GameObjectHandler? playerRelatedObject, Func<ICharacter?>? characterFunc, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (!_ipcManager.Initialized)
         {
             throw new InvalidOperationException("Penumbra or Glamourer is not connected");
@@ -114,7 +139,7 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
                     {
                         _ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, pet);
                     }
-                }).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
 
                 var start = Stopwatch.GetTimestamp();
                 try
@@ -197,7 +222,7 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
                     var actor = characterFunc();
 
                     return actor == null ? DrawState.Missing : _dalamudUtil.GetCharacterDrawStateFromFramework(actor.Address).State;
-                }).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 if (state != DrawState.Loading || timer.ElapsedMilliseconds >= 30000)
                 {
                     waitResult = state == DrawState.Ready ? DrawWaitResult.Ready : state == DrawState.Missing ? DrawWaitResult.Missing : DrawWaitResult.TimedOut;
@@ -223,6 +248,7 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
         Dictionary<string, List<ushort>>? boneIndices;
         Dictionary<string, HashSet<string>>? resolvedPaths;
         DateTime start = DateTime.UtcNow;
+        var props = characterFunc == null && objectKind == ObjectKind.Player ? _props : null;
         var captured = await _dalamudUtil.RunOnFrameworkThread(() =>
         {
             var actor = characterFunc == null ? playerRelatedObject!.GetGameObject() as ICharacter : characterFunc();
@@ -232,8 +258,22 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
                 throw new InvalidDataException("Character became unavailable during capture");
             }
 
-            return (Bones: objectKind == ObjectKind.Player ? _modelAnalyzer.GetSkeletonBoneIndices(actor.Address) : null, Paths: _ipcManager.Penumbra.GetCharacterDataOnFramework(actor.ObjectIndex));
-        }).ConfigureAwait(false);
+            var bones = objectKind == ObjectKind.Player ? _modelAnalyzer.GetSkeletonBoneIndices(actor.Address) : null;
+            var penumbra = _ipcManager.Penumbra;
+            var bindings = penumbra.GetCharacterDataOnFramework(actor.ObjectIndex);
+
+            if (characterFunc == null && objectKind == ObjectKind.Player && bindings != null && _configService.Current.ExperimentalRedrawEnabled)
+            {
+                PairMetadataRedraw.CaptureMissingEquipmentMaterials(penumbra, _logger, actor.ObjectIndex, actor.Address, bindings);
+            }
+
+            return (Bones: bones, Paths: bindings);
+        }, ct).ConfigureAwait(false);
+        if (characterFunc == null && _dalamudUtil.IsOnFrameworkThread)
+        {
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        }
+
         boneIndices = captured.Bones;
         resolvedPaths = captured.Paths;
         if (resolvedPaths == null)
@@ -281,25 +321,6 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
         // remove all potentially gathered paths from the transient resource manager that are resolved through static resolving
         _transientResourceManager.ClearTransientPaths(objectKind, fragment.FileReplacements.SelectMany(c => c.GamePaths).ToList());
 
-        // get all remaining paths and resolve them
-        var transientPaths = ManageSemiTransientData(objectKind);
-        var resolvedTransientPaths = await GetFileReplacementsFromPaths(transientPaths, new HashSet<string>(StringComparer.Ordinal)).ConfigureAwait(false);
-
-        _logger.LogDebug("== Transient Replacements ==");
-        foreach (var replacement in resolvedTransientPaths.Select(c => new FileReplacement([.. c.Value], c.Key)).OrderBy(f => f.ResolvedPath, StringComparer.Ordinal))
-        {
-            _logger.LogDebug("=> {repl}", replacement);
-            fragment.FileReplacements.Add(replacement);
-        }
-
-        // clean up all semi transient resources that don't have any file replacement (aka null resolve)
-        _transientResourceManager.CleanUpSemiTransientResources(objectKind, [.. fragment.FileReplacements]);
-
-        ct.ThrowIfCancellationRequested();
-
-        // make sure we only return data that actually has file replacements
-        fragment.FileReplacements = new HashSet<FileReplacement>(fragment.FileReplacements.Where(v => v.HasFileReplacement).OrderBy(v => v.ResolvedPath, StringComparer.Ordinal), FileReplacementComparer.Instance);
-
         // gather up data from ipc
         var playerFragment = fragment as CharacterDataFragmentPlayer;
 
@@ -326,15 +347,59 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
                 playerFragment.MoodlesData = _ipcManager.Moodles.GetStatusOnFramework(address) ?? string.Empty;
                 playerFragment.PetNamesData = _ipcManager.PetNames.GetLocalNamesOnFramework();
             }
-        }).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
+
+        if (characterFunc == null && _dalamudUtil.IsOnFrameworkThread)
+        {
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        }
 
         fragment.CustomizePlusScale = string.IsNullOrEmpty(fragment.CustomizePlusScale) ? string.Empty : Convert.ToBase64String(Encoding.UTF8.GetBytes(fragment.CustomizePlusScale));
         if (playerFragment != null)
         {
             playerFragment.HonorificData = string.IsNullOrEmpty(playerFragment.HonorificData) ? string.Empty : Convert.ToBase64String(Encoding.UTF8.GetBytes(playerFragment.HonorificData));
         }
+
+        // Resolve pending props and remaining transient paths off the framework thread, C043, C198 stuff, etc.
+        ct.ThrowIfCancellationRequested();
+        var transientPaths = ManageSemiTransientData(objectKind);
+        HashSet<string>? fallbackPaths = null;
+        if (props != null && playerFragment != null && props.Job == _dalamudUtil.ClassJobId)
+        {
+            foreach (var (prop, paths) in props.Paths)
+            {
+                if (paths == null)
+                {
+                    await CaptureProp(props, prop, 0, ct, playerFragment.ManipulationString).ConfigureAwait(false);
+                }
+            }
+
+            var observedPaths = props.Paths.Values.SelectMany(paths => paths ?? []);
+            var knownPaths = fragment.FileReplacements.SelectMany(file => file.GamePaths).Concat(transientPaths);
+            fallbackPaths = observedPaths.Except(knownPaths, StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            transientPaths.UnionWith(fallbackPaths);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var resolvedTransientPaths = await GetFileReplacementsFromPaths(transientPaths, new HashSet<string>(StringComparer.Ordinal), ct).ConfigureAwait(false);
+
+        ct.ThrowIfCancellationRequested();
+        _logger.LogDebug("== Transient Replacements ==");
+        foreach (var replacement in resolvedTransientPaths.Select(c => new FileReplacement([.. c.Value], c.Key)).OrderBy(f => f.ResolvedPath, StringComparer.Ordinal))
+        {
+            _logger.LogDebug("=> {repl}", replacement);
+            fragment.FileReplacements.Add(replacement);
+        }
+
+        // clean up all semi transient resources that don't have any file replacement (aka null resolve)
+        _transientResourceManager.CleanUpSemiTransientResources(objectKind, [.. fragment.FileReplacements]);
+
+        ct.ThrowIfCancellationRequested();
+
+        // make sure we only return data that actually has file replacements
+        fragment.FileReplacements = new HashSet<FileReplacement>(fragment.FileReplacements.Where(v => v.HasFileReplacement).OrderBy(v => v.ResolvedPath, StringComparer.Ordinal), FileReplacementComparer.Instance);
 
         // remove missing mods files
 
@@ -373,6 +438,21 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
             catch (Exception e)
             {
                 _logger.LogWarning(e, "Failed to verify player animations, continuing without further verification");
+            }
+        }
+
+        // ResetProps has already queued a rebuild, don't send paths from the previous collection
+        if (props != null && !ReferenceEquals(props, _props))
+        {
+            throw new OperationCanceledException("Prop collection changed during character data creation");
+        }
+
+        if (fallbackPaths is { Count: > 0 })
+        {
+            fallbackPaths.IntersectWith(fragment.FileReplacements.SelectMany(file => file.GamePaths));
+            if (fallbackPaths.Count > 0)
+            {
+                _logger.LogInformation("[PROP] Fallback added {count} resources missing from Penumbra's resource tree: {paths}", fallbackPaths.Count, string.Join(", ", fallbackPaths));
             }
         }
 
@@ -444,12 +524,12 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
         }
     }
 
-    private async Task<IReadOnlyDictionary<string, string[]>> GetFileReplacementsFromPaths(HashSet<string> forwardResolve, HashSet<string> reverseResolve)
+    private async Task<IReadOnlyDictionary<string, string[]>> GetFileReplacementsFromPaths(HashSet<string> forwardResolve, HashSet<string> reverseResolve, CancellationToken ct)
     {
         var forwardPaths = forwardResolve.ToArray();
         var reversePaths = reverseResolve.ToArray();
         Dictionary<string, List<string>> resolvedPaths = new(StringComparer.Ordinal);
-        var (forward, reverse) = await _ipcManager.Penumbra.ResolvePathsAsync(forwardPaths, reversePaths).ConfigureAwait(false);
+        var (forward, reverse) = await _ipcManager.Penumbra.ResolvePathsAsync(forwardPaths, reversePaths).WaitAsync(ct).ConfigureAwait(false);
         for (int i = 0; i < forwardPaths.Length; i++)
         {
             var filePath = forward[i].ToLowerInvariant();
@@ -492,7 +572,7 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
         return pathsToResolve;
     }
 
-    public async Task<string> GetAddonPluginPlayerData(PlayerChanges playerChanges)
+    public async Task<string> GetAddonPluginPlayerData(PlayerChanges playerChanges, CancellationToken token)
     {
         string data = await _dalamudUtil.RunOnFrameworkThread(() =>
         {
@@ -519,7 +599,7 @@ public class PlayerDataFactory : DisposableMediatorSubscriberBase
                 default:
                     return string.Empty;
             }
-        }).ConfigureAwait(false);
+        }, token).ConfigureAwait(false);
 
         return playerChanges == PlayerChanges.Honorific && !string.IsNullOrEmpty(data) ? Convert.ToBase64String(Encoding.UTF8.GetBytes(data)) : data;
     }

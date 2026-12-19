@@ -27,19 +27,15 @@ public partial class SettingsUi
     private IReadOnlyList<UiNav.Tab<ServiceTabs>> ServiceTabsList => _serviceTabs ??=
     [
         new(ServiceTabs.Service, "Service", DrawService),
-        new(ServiceTabs.Service, "Connection", DrawServiceConnection),
-        new(ServiceTabs.Permissions, "Permissions", DrawServicePermissions),
+        new(ServiceTabs.Connection, "Connection", DrawServiceConnection),
         new(ServiceTabs.Account, "Account", DrawServiceAccount),
-        new(ServiceTabs.PluginAccess, "Plugin Access", DrawServicePluginAccess),
     ];
 
     private enum ServiceTabs
     {
         Service,
         Connection,
-        Permissions,
         Account,
-        PluginAccess,
     }
 
     private void DrawServiceSettings()
@@ -56,7 +52,6 @@ public partial class SettingsUi
     private int _lastSelectedServerIndex = -1;
     private Task<(bool Success, bool PartialSuccess, string Result)>? _secretKeysConversionTask = null;
     private CancellationTokenSource _secretKeysConversionCts = new CancellationTokenSource();
-    private ServerStorage _selectedServer = null;
 
     private async Task<(bool Success, bool partialSuccess, string Result)> ConvertSecretKeysToUIDs(ServerStorage serverStorage, CancellationToken token)
     {
@@ -130,13 +125,20 @@ public partial class SettingsUi
         return (true, failedConversions.Count != 0, sb.ToString());
     }
 
+    private string GetWorldDisplayName(uint worldId)
+    {
+        var name = worldId <= ushort.MaxValue ? _dalamudUtilService.GetWorldName((int)worldId) : string.Empty;
+
+        return string.IsNullOrEmpty(name) ? $"World {worldId}" : name;
+    }
+
     private void DrawService()
     {
         _lastTab = "Service";
 
         _uiShared.BigText("Service");
         ImGuiHelpers.ScaledDummy(2);
-
+        
         var idx = _uiShared.DrawServiceSelection();
         if (_lastSelectedServerIndex != idx)
         {
@@ -152,7 +154,6 @@ public partial class SettingsUi
         ImGuiHelpers.ScaledDummy(new Vector2(10, 10));
 
         var selectedServer = _serverConfigurationManager.GetServerByIndex(idx);
-        _selectedServer = selectedServer;
         if (selectedServer == _serverConfigurationManager.CurrentServer)
         {
             UiSharedService.ColorTextWrapped("For any changes to be applied to the current service you need to reconnect to the service.", ImGuiColors.DalamudYellow);
@@ -168,7 +169,6 @@ public partial class SettingsUi
                 {
                     UiSharedService.ColorTextWrapped("Characters listed here will automatically connect to the selected PlayerSync service with the settings as provided below." +
                         " Make sure to enter the character names correctly or use the 'Add current character' button at the bottom.", ImGuiColors.DalamudYellow);
-                    int i = 0;
                     _uiShared.DrawUpdateOAuthUIDsButton(selectedServer);
 
                     if (selectedServer.UseOAuth2 && !string.IsNullOrEmpty(selectedServer.OAuthToken))
@@ -231,10 +231,10 @@ public partial class SettingsUi
                             ImGuiHelpers.ScaledDummy(5);
                             UiSharedService.ColorText("A potential rename/world change from this character was detected:", ImGuiColors.DalamudYellow);
                             using (ImRaii.PushIndent(10f))
-                                UiSharedService.ColorText("Entry: " + authWithCid.CharacterName + " - " + _dalamudUtilService.WorldData.Value[(ushort)authWithCid.WorldId], ImGuiColors.ParsedGreen);
+                                UiSharedService.ColorText("Entry: " + authWithCid.CharacterName + " - " + GetWorldDisplayName(authWithCid.WorldId), ImGuiColors.ParsedGreen);
                             UiSharedService.ColorText("Press the button below to adjust that entry to your current character:", ImGuiColors.DalamudYellow);
                             using (ImRaii.PushIndent(10f))
-                                UiSharedService.ColorText("Current: " + youName + " - " + _dalamudUtilService.WorldData.Value[(ushort)youWorld], ImGuiColors.ParsedGreen);
+                                UiSharedService.ColorText("Current: " + youName + " - " + GetWorldDisplayName(youWorld), ImGuiColors.ParsedGreen);
                             ImGuiHelpers.ScaledDummy(5);
                             if (_uiShared.IconTextButton(FontAwesomeIcon.ArrowRight, "Update Entry to Current Character"))
                             {
@@ -247,16 +247,11 @@ public partial class SettingsUi
                         ImGui.Separator();
                         ImGuiHelpers.ScaledDummy(5);
                     }
-                    foreach (var item in selectedServer.Authentications.ToList())
+                    var authentications = selectedServer.Authentications.ToList();
+                    for (int i = 0; i < authentications.Count; i++)
                     {
+                        var item = authentications[i];
                         using var charaId = ImRaii.PushId("selectedChara" + i);
-
-                        var worldIdx = (ushort)item.WorldId;
-                        var data = _uiShared.WorldData.OrderBy(u => u.Value, StringComparer.Ordinal).ToDictionary(k => k.Key, k => k.Value);
-                        if (!data.TryGetValue(worldIdx, out string? worldPreview))
-                        {
-                            worldPreview = data.First().Value;
-                        }
 
                         Dictionary<int, SecretKey> keys = [];
 
@@ -272,7 +267,7 @@ public partial class SettingsUi
 
                         bool thisIsYou = false;
                         if (string.Equals(youName, item.CharacterName, StringComparison.OrdinalIgnoreCase)
-                            && youWorld == worldIdx)
+                            && youWorld == item.WorldId)
                         {
                             thisIsYou = true;
                         }
@@ -312,15 +307,20 @@ public partial class SettingsUi
                             _serverConfigurationManager.Save();
                         }
 
-                        _uiShared.DrawCombo("World##" + item.CharacterName + i, data, (w) => w.Value,
-                            (w) =>
+                        using (var combo = ImRaii.Combo("World", GetWorldDisplayName(item.WorldId)))
+                        {
+                            if (combo)
                             {
-                                if (item.WorldId != w.Key)
+                                foreach (var world in _uiShared.WorldData.OrderBy(w => w.Value, StringComparer.Ordinal))
                                 {
-                                    item.WorldId = w.Key;
-                                    _serverConfigurationManager.Save();
+                                    if (ImGui.Selectable(world.Value, item.WorldId == world.Key) && item.WorldId != world.Key)
+                                    {
+                                        item.WorldId = world.Key;
+                                        _serverConfigurationManager.Save();
+                                    }
                                 }
-                            }, EqualityComparer<KeyValuePair<ushort, string>>.Default.Equals(data.FirstOrDefault(f => f.Key == worldIdx), default) ? data.First() : data.First(f => f.Key == worldIdx));
+                            }
+                        }
 
                         if (!useOauth)
                         {
@@ -349,8 +349,7 @@ public partial class SettingsUi
                             _serverConfigurationManager.RemoveCharacterFromServer(idx, item);
                         UiSharedService.AttachToolTip("Hold CTRL to delete this entry.");
 
-                        i++;
-                        if (item != selectedServer.Authentications.ToList()[^1])
+                        if (i < authentications.Count - 1)
                         {
                             ImGuiHelpers.ScaledDummy(5);
                             ImGui.Separator();
@@ -536,7 +535,7 @@ public partial class SettingsUi
         _uiShared.HeaderText("Sync Service");
 
         var useGatewayDiscovery = _serverConfigurationManager.EnableGatewayDiscovery;
-
+        
         if (ImGui.Checkbox("Auto Sync Gateway Discovery", ref useGatewayDiscovery))
         {
             _serverConfigurationManager.EnableGatewayDiscovery = useGatewayDiscovery;
@@ -553,7 +552,7 @@ public partial class SettingsUi
         var useProxyServerSettings = _serverConfigurationManager.UseServiceGatewayProxy;
         if (ImGui.Checkbox("Use service gateway for auth and file services", ref useProxyServerSettings))
         {
-            _serverConfigurationManager.UseServiceGatewayProxy = useProxyServerSettings;
+            _serverConfigurationManager.UseServiceGatewayProxy = useProxyServerSettings;    
         }
         _uiShared.DrawHelpText("Forces auth and file traffic through a PlayerSync gateway node.");
 
@@ -621,122 +620,6 @@ public partial class SettingsUi
         if (_hasConnectionChanges)
         {
             ImGui.TextColored(ImGuiColors.DalamudYellow, "You must reconnect for changes to take effect.");
-        }
-    }
-
-    private void DrawServicePermissions()
-    {
-        _uiShared.BigText("Default Permission Settings");
-        ImGuiHelpers.ScaledDummy(2);
-        if (_selectedServer == _serverConfigurationManager.CurrentServer && _apiController.IsConnected)
-        {
-            UiSharedService.TextWrapped("Note: The default permissions settings here are not applied retroactively to existing pairs or joined Syncshells.");
-            UiSharedService.TextWrapped("Note: The default permissions settings here are sent and stored on the connected service.");
-            ImGuiHelpers.ScaledDummy(5f);
-            var perms = _apiController.DefaultPermissions!;
-            bool individualIsSticky = perms.IndividualIsSticky;
-            bool disableIndividualSounds = perms.DisableIndividualSounds;
-            bool disableIndividualAnimations = perms.DisableIndividualAnimations;
-            bool disableIndividualVFX = perms.DisableIndividualVFX;
-            if (ImGui.Checkbox("Individually set permissions become preferred permissions", ref individualIsSticky))
-            {
-                perms.IndividualIsSticky = individualIsSticky;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("The preferred attribute means that the permissions to that user will never change through any of your permission changes to Syncshells " +
-                "(i.e. if you have paused one specific user in a Syncshell and they become preferred permissions, then pause and unpause the same Syncshell, the user will remain paused - " +
-                "if a user does not have preferred permissions, it will follow the permissions of the Syncshell and be unpaused)." + Environment.NewLine + Environment.NewLine +
-                "This setting means:" + Environment.NewLine +
-                "  - All new individual pairs get their permissions defaulted to preferred permissions." + Environment.NewLine +
-                "  - All individually set permissions for any pair will also automatically become preferred permissions. This includes pairs in Syncshells." + Environment.NewLine + Environment.NewLine +
-                "It is possible to remove or set the preferred permission state for any pair at any time." + Environment.NewLine + Environment.NewLine +
-                "If unsure, leave this setting off.");
-            ImGuiHelpers.ScaledDummy(3f);
-
-            if (ImGui.Checkbox("Disable individual pair sounds", ref disableIndividualSounds))
-            {
-                perms.DisableIndividualSounds = disableIndividualSounds;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable sound sync for all new individual pairs.");
-            if (ImGui.Checkbox("Disable individual pair animations", ref disableIndividualAnimations))
-            {
-                perms.DisableIndividualAnimations = disableIndividualAnimations;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable animation sync for all new individual pairs.");
-            if (ImGui.Checkbox("Disable individual pair VFX", ref disableIndividualVFX))
-            {
-                perms.DisableIndividualVFX = disableIndividualVFX;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable VFX sync for all new individual pairs.");
-            ImGuiHelpers.ScaledDummy(5f);
-            bool disableGroundSounds = perms.DisableGroupSounds;
-            bool disableGroupAnimations = perms.DisableGroupAnimations;
-            bool disableGroupVFX = perms.DisableGroupVFX;
-            if (ImGui.Checkbox("Disable Syncshell pair sounds", ref disableGroundSounds))
-            {
-                perms.DisableGroupSounds = disableGroundSounds;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable sound sync for all non-sticky pairs in newly joined syncshells.");
-            if (ImGui.Checkbox("Disable Syncshell pair animations", ref disableGroupAnimations))
-            {
-                perms.DisableGroupAnimations = disableGroupAnimations;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable animation sync for all non-sticky pairs in newly joined syncshells.");
-            if (ImGui.Checkbox("Disable Syncshell pair VFX", ref disableGroupVFX))
-            {
-                perms.DisableGroupVFX = disableGroupVFX;
-                _ = _apiController.UserUpdateDefaultPermissions(perms);
-            }
-            _uiShared.DrawHelpText("This setting will disable VFX sync for all non-sticky pairs in newly joined syncshells.");
-        }
-        else
-        {
-            UiSharedService.ColorTextWrapped("Default Permission Settings unavailable for this service. " +
-                "You need to connect to this service to change the default permissions since they are stored on the service.", ImGuiColors.DalamudYellow);
-        }
-    }
-
-    private void DrawServicePluginAccess()
-    {
-        _lastTab = "Plugin Access";
-
-        var tableWidth = Math.Max(1f, ImGui.GetContentRegionAvail().X - UiScale.ScaledFloat(8f));
-        using var table = ImRaii.Table("##PluginAccess", 3, ImGuiTableFlags.SizingStretchProp, new Vector2(tableWidth, 0f));
-
-        ImGui.TableSetupColumn("Plugin Name");
-        ImGui.TableSetupColumn("Internal Name");
-        ImGui.TableSetupColumn("Direct Pair Access", ImGuiTableColumnFlags.WidthFixed);
-        ImGui.TableHeadersRow();
-
-        foreach (var plugin in _genericPluginProvider.GetPluginAccess())
-        {
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(plugin.DisplayName);
-            ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(plugin.InternalName);
-            ImGui.TableNextColumn();
-
-            if (plugin.HasDirectPairAccess)
-            {
-                using var id = ImRaii.PushId(plugin.InternalName);
-                if (_uiShared.IconTextButton(FontAwesomeIcon.Times, "Revoke Access"))
-                {
-                    _genericPluginProvider.RevokeOnlineDirectPairAccess(plugin.InternalName);
-                }
-            }
-            else
-            {
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextUnformatted("Access not granted");
-            }
         }
     }
 

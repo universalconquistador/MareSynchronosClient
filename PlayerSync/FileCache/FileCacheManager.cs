@@ -35,9 +35,13 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     private readonly object _dbFilesToUpdateTicksLock = new();
 
     private CancellationTokenSource? _startupCancellationTokenSource;
-    private CancellationTokenSource? _dbFilesToUpdateTicksTokenSource;
     private CancellationTokenSource? _dbLifetimeCts;
+    private readonly Lock _lifetimeLock = new();
+    private readonly TaskCompletionSource _operationsStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _activeOperations;
+    private volatile DatabaseState _databaseState = DatabaseState.Starting;
     private Task? _startupTask;
+    private Task? _shutdownTask;
     private Task? _dbFilesToUpdateTicksTask;
     private FileStoreRoots _fileStoreRoots = new(null, null);
     private DateTimeOffset _lastMemCacheUpdateTime = DateTimeOffset.MinValue;
@@ -57,16 +61,80 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
         RefreshFileStoreRoots(); // TODO: The UI Shared Service must call this right before .Save()
 
         Mediator.Subscribe<PenumbraDirectoryChangedMessage>(this, (_) => RefreshFileStoreRoots());
-        Mediator.Subscribe<DisconnectedMessage>(this, (__) => _ = FlushFileCacheTicksAsync(CancellationToken.None));
+        Mediator.Subscribe<DisconnectedMessage>(this, (__) => _ = FlushOnDisconnectAsync());
     }
 
     public string CacheFolder => _configService.Current.CacheFolder;
-    public (bool IsReady, DatabaseState State) DatabaseStatus { get; private set; } = (false, DatabaseState.Starting);
-    public bool IsCacheReady { get; private set; } = false;
+    public (bool IsReady, DatabaseState State) DatabaseStatus
+    {
+        get
+        {
+            var state = _databaseState;
+
+            return (state == DatabaseState.Ready, state);
+        }
+    }
+
+    public bool IsCacheReady => _databaseState == DatabaseState.Ready;
+
+    private void SetStartupState(DatabaseState state)
+    {
+        lock (_lifetimeLock)
+        {
+            if (_databaseState is not (DatabaseState.Stopping or DatabaseState.Stopped))
+            {
+                _databaseState = state;
+            }
+        }
+    }
+
+    // count readers as well as writers, closing admission and counting work must be atomic.
+    private DatabaseOperation BeginOperation(ref CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        lock (_lifetimeLock)
+        {
+            if (_dbLifetimeCts == null || _startupTask == null || _databaseState is DatabaseState.Stopping or DatabaseState.Stopped or DatabaseState.Failed)
+            {
+                throw new OperationCanceledException(new CancellationToken(canceled: true));
+            }
+
+            var lifetime = _dbLifetimeCts.Token;
+            var linked = token.CanBeCanceled && token != lifetime ? CancellationTokenSource.CreateLinkedTokenSource(token, lifetime) : null;
+            token = linked?.Token ?? lifetime;
+            _activeOperations++;
+
+            return new DatabaseOperation(this, linked);
+        }
+    }
+
+    private readonly struct DatabaseOperation(FileCacheManager owner, CancellationTokenSource? linked) : IDisposable
+    {
+        public void Dispose()
+        {
+            linked?.Dispose();
+            lock (owner._lifetimeLock)
+            {
+                if (--owner._activeOperations == 0 && owner._databaseState == DatabaseState.Stopping)
+                {
+                    owner._operationsStopped.TrySetResult();
+                }
+            }
+        }
+    }
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        DatabaseStatus = (false, DatabaseState.Starting);
+        lock (_lifetimeLock)
+        {
+            if (_dbLifetimeCts != null || _databaseState is DatabaseState.Stopping or DatabaseState.Stopped) return;
+            _dbLifetimeCts = new CancellationTokenSource();
+            _startupCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _dbLifetimeCts.Token);
+            cancellationToken = _startupCancellationTokenSource.Token;
+            _activeOperations++;
+        }
+
+        using var opening = new DatabaseOperation(this, null);
         _logger.LogInformation("Starting FileCacheManager");
 
         await _databaseWriteSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -79,7 +147,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            DatabaseStatus = (false, DatabaseState.Failed);
+            SetStartupState(DatabaseState.Failed);
             _logger.LogError(ex, "File cache database startup failed! Syncing will not function properly.");
             Mediator.Publish(new NotificationMessage("File cache unavailable", "Startup has failed due to a database error. Please report this to the devs.",
                 MareConfiguration.Models.NotificationType.Error));
@@ -91,104 +159,131 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
             _databaseWriteSemaphore.Release();
         }
 
-        _dbLifetimeCts = _dbLifetimeCts.CancelRecreate();
-        _startupCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        // Must run this on a different threae to not block Dalamud init
-        _startupTask = Task.Run(() => RunStartupAsync(_startupCancellationTokenSource.Token, databaseWasReset), CancellationToken.None);
+        lock (_lifetimeLock)
+        {
+            if (_databaseState is DatabaseState.Stopping or DatabaseState.Stopped)
+            {
+                return;
+            }
 
-        _dbFilesToUpdateTicksTokenSource = _dbFilesToUpdateTicksTokenSource.CancelRecreate();
-        _dbFilesToUpdateTicksTask = UpdateFileCacheTicks(_dbFilesToUpdateTicksTokenSource.Token);
+            _startupTask = Task.Run(() => RunStartupAsync(cancellationToken, databaseWasReset), CancellationToken.None);
+            _dbFilesToUpdateTicksTask = UpdateFileCacheTicks(_dbLifetimeCts.Token);
+        }
 
         _logger.LogInformation("Started FileCacheManager startup sequence");
     }
 
-    public async Task StopAsync(CancellationToken cancellationToken)
+    public Task StopAsync(CancellationToken cancellationToken)
     {
-        DatabaseStatus = (false, DatabaseState.Stopping);
-
-        // if you know of an easier/complete shut down sequence that won't throw dispose exceptions, let me know
-
-        var startupCancellationTokenSource = _startupCancellationTokenSource;
-        var dbFilesToUpdateTicksTokenSource = _dbFilesToUpdateTicksTokenSource;
-        var dbLifetimeCts = _dbLifetimeCts;
-        var startupTask = _startupTask;
-        var dbFilesToUpdateTicksTask = _dbFilesToUpdateTicksTask;
-
-        await Task.WhenAll(
-            startupCancellationTokenSource?.CancelAsync() ?? Task.CompletedTask,
-            dbFilesToUpdateTicksTokenSource?.CancelAsync() ?? Task.CompletedTask,
-            dbLifetimeCts?.CancelAsync() ?? Task.CompletedTask)
-            .WaitAsync(TimeSpan.FromSeconds(5))
-            .ConfigureAwait(false);
-
-        List<Task> backgroundTasks = [];
-
-        if (startupTask != null)
+        lock (_lifetimeLock)
         {
-            backgroundTasks.Add(startupTask);
-        }
+            if (_shutdownTask != null)
+            {
+                return _shutdownTask;
+            }
 
-        if (dbFilesToUpdateTicksTask != null)
+            _databaseState = DatabaseState.Stopping;
+            if (_activeOperations == 0)
+            {
+                _operationsStopped.TrySetResult();
+            }
+
+            return _shutdownTask = StopDatabaseAsync(cancellationToken);
+        }
+    }
+
+    private async Task StopDatabaseAsync(CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        var pending = Task.WhenAll(_dbLifetimeCts?.CancelAsync() ?? Task.CompletedTask, _operationsStopped.Task, _startupTask ?? Task.CompletedTask, _dbFilesToUpdateTicksTask ?? Task.CompletedTask);
+
+        // SQLite can block inside an async command, never dispose under a live operation
+        var cleanup = FinishShutdownAsync(pending, deadline.Token);
+        try
         {
-            backgroundTasks.Add(dbFilesToUpdateTicksTask);
+            await cleanup.WaitAsync(deadline.Token).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            _logger.LogWarning("[DATABASE] Shutdown deadline reached with {count} active operations. Cleanup will finish in the background", Volatile.Read(ref _activeOperations));
+        }
+    }
 
-        var backgroundTaskCompletion = Task.WhenAll(backgroundTasks);
+    private async Task FinishShutdownAsync(Task pending, CancellationToken cancellationToken)
+    {
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        UnsubscribeAll();
 
         try
         {
-            await backgroundTaskCompletion.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            await pending.ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (backgroundTaskCompletion.IsCanceled)
+        catch (OperationCanceledException) when (pending.IsCanceled)
         {
             //
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(backgroundTaskCompletion.Exception ?? ex, "[DATABASE] One or more background tasks failed while stopping");
+            _logger.LogWarning(pending.Exception ?? ex, "[DATABASE] One or more background tasks failed while stopping");
         }
 
         try
         {
-            await FlushFileCacheTicksAsync(cancellationToken).ConfigureAwait(false);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                await FlushFileCacheTicksAsync(cancellationToken, finalFlush: true).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            throw;
+            //
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[DATABASE] Could not flush pending file access updates while stopping");
         }
 
-        await _databaseWriteSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (_dbFilesToUpdateTicks.Count > 0)
+        {
+            _logger.LogWarning("[DATABASE] {count} file access timestamps still pending at shutdown", _dbFilesToUpdateTicks.Count);
+        }
 
         try
         {
-            await _db.StopAsync(cancellationToken).ConfigureAwait(false);
+            await _db.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[DATABASE] Could not clear the file cache connection pool");
         }
         finally
         {
-            _databaseWriteSemaphore.Release();
+            _startupCancellationTokenSource?.Dispose();
+            _dbLifetimeCts?.Dispose();
+            _startupCancellationTokenSource = null;
+            _dbLifetimeCts = null;
+            _startupTask = null;
+            _dbFilesToUpdateTicksTask = null;
+            _memoryCache.Dispose();
+            _databaseState = DatabaseState.Stopped;
         }
-
-        _memoryCache.Clear();
-
-        startupCancellationTokenSource?.Dispose();
-        dbFilesToUpdateTicksTokenSource?.Dispose();
-        dbLifetimeCts?.Dispose();
-
-        _startupCancellationTokenSource = null;
-        _dbFilesToUpdateTicksTokenSource = null;
-        _dbLifetimeCts = null;
-        _startupTask = null;
-        _dbFilesToUpdateTicksTask = null;
-
-        DatabaseStatus = (false, DatabaseState.Stopped);
     }
 
     public void RefreshFileStoreRoots()
     {
+        lock (_lifetimeLock)
+        {
+            if (_databaseState is DatabaseState.Stopping or DatabaseState.Stopped)
+            {
+                return;
+            }
+
+            _activeOperations++;
+        }
+
+        using var refresh = new DatabaseOperation(this, null);
         var roots = new FileStoreRoots(NormalizeFileStoreRoot(_ipcManager.Penumbra.ModDirectory), NormalizeFileStoreRoot(_configService.Current.CacheFolder));
 
         // we need to check this so we're not nuking the mem cache every time
@@ -202,10 +297,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
         _memoryCache.Clear();
     }
 
-    public void Dispose()
-    {
-        _memoryCache.Dispose();
-    }
+    public void Dispose() => _ = StopAsync(CancellationToken.None);
 
     #region PUBLIC METHODS
 
@@ -216,11 +308,13 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     /// <returns>A list of all FileCacheEntity present in the database</returns>
     public async Task<List<FileCacheEntity>> GetAllFileCacheEntitiesAsync(CancellationToken cancellationToken = default)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         await using var db = _db.CreateDbContext();
         var fileCaches = await db.FileCaches.AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
 
         foreach (var fileCache in fileCaches)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // I hate this, we should figure out a better way of dealing with the "dynamic" store location
             fileCache.SetResolvedFilePath(ResolveFilePathFromFileStore(fileCache.Store, fileCache.FilePathWithinFileStore));
         }
@@ -234,6 +328,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     /// </summary>
     public async Task<List<FileCacheEntity>> GetAllNonMemoryFrontedNonValidatedFileCacheEntitiesByPath(string path, FileCacheStore store, CancellationToken cancellationToken = default)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         var filePathWithinFileStore = GetFilePathWithinFileStore(path, store);
@@ -265,7 +360,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     /// <returns>The first valid FileCacheEntity, or null if there are none</returns>
     public FileCacheEntity? GetFirstFileCacheEntityByHash(string hash, bool validate = true, bool cacheResults = true)
     {
-        return GetFirstFileCacheEntityByHash(hash, _dbLifetimeCts.Token, validate, cacheResults).GetAwaiter().GetResult();
+        return GetFirstFileCacheEntityByHash(hash, CancellationToken.None, validate, cacheResults).GetAwaiter().GetResult();
     }
 
     /// <summary>
@@ -283,9 +378,8 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     public async Task<FileCacheEntity?> GetFirstFileCacheEntityByHash(string hash, CancellationToken cancellationToken, bool validate = true, bool cacheResults = true)
     {
         hash = StringUtils.NormalizeHash(hash);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _dbLifetimeCts.Token);
-        var linkedToken = linkedCts.Token;
-        var fileCaches = await GetAllMemoryFrontedNonVerifiedFileCacheEntitiesByHashesInternal([hash], cacheResults, linkedToken).ConfigureAwait(false);
+        using var operation = BeginOperation(ref cancellationToken);
+        var fileCaches = await GetAllMemoryFrontedNonVerifiedFileCacheEntitiesByHashesInternal([hash], cacheResults, cancellationToken).ConfigureAwait(false);
         if (!fileCaches.TryGetValue(hash, out var matchingFileCaches))
         {
             return null;
@@ -294,8 +388,8 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
         FileCacheEntity? fileCache = null;
         foreach (var matchingFileCache in matchingFileCaches)
         {
-            linkedToken.ThrowIfCancellationRequested();
-            var validatedFileCache = validate ? await ValidateFileCacheAsync(matchingFileCache, linkedToken).ConfigureAwait(false) : matchingFileCache;
+            cancellationToken.ThrowIfCancellationRequested();
+            var validatedFileCache = validate ? await ValidateFileCacheAsync(matchingFileCache, cancellationToken).ConfigureAwait(false) : matchingFileCache;
             fileCache ??= validatedFileCache;
         }
         AddToFileCacheAccessUpdates(fileCache);
@@ -314,10 +408,9 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     {
         ArgumentNullException.ThrowIfNull(hashes);
 
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _dbLifetimeCts.Token);
-        var linkedToken = linkedCts.Token;
+        using var operation = BeginOperation(ref cancellationToken);
 
-        var fileCachesByHash = await GetAllMemoryFrontedNonVerifiedFileCacheEntitiesByHashesInternal(hashes, cacheResults, linkedToken).ConfigureAwait(false);
+        var fileCachesByHash = await GetAllMemoryFrontedNonVerifiedFileCacheEntitiesByHashesInternal(hashes, cacheResults, cancellationToken).ConfigureAwait(false);
 
         if (fileCachesByHash.Count == 0)
         {
@@ -328,7 +421,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
 
         if (validate)
         {
-            await ValidateFileCacheEntitiesAsync(fileCachesByHash, linkedToken).ConfigureAwait(false);
+            await ValidateFileCacheEntitiesAsync(fileCachesByHash, cancellationToken).ConfigureAwait(false);
         }
 
         var result = fileCachesByHash.ToDictionary(fileCache => fileCache.Key, fileCache => fileCache.Value.FirstOrDefault());
@@ -340,6 +433,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     // If you are using this in a loop, consider refactoring to use GetAllFileCacheEntitiesByHashes instead
     public async Task<List<FileCacheEntity>> GetAllFileCacheEntitiesByHash(string hash, CancellationToken cancellationToken, bool cacheResults = true)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         var fileCachesByHash = await GetAllMemoryFrontedNonVerifiedFileCacheEntitiesByHashesInternal([hash], cacheResults, cancellationToken).ConfigureAwait(false);
 
         return fileCachesByHash[hash];
@@ -347,6 +441,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
 
     public async Task<Dictionary<string, List<FileCacheEntity>>> GetAllFileCacheEntitiesByHashes(IEnumerable<string> hashes, CancellationToken cancellationToken, bool cacheResults = true)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         var fileCachesByHash = await GetAllMemoryFrontedNonVerifiedFileCacheEntitiesByHashesInternal(hashes, cacheResults, cancellationToken).ConfigureAwait(false);
 
         LogMemoryCacheUsage();
@@ -357,6 +452,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     // This is a wild series of checks for player cache creation service
     public async Task<Dictionary<string, FileCacheEntity?>> GetOrCreateValidatedFileCachesByPathsAsync(string[] paths, CancellationToken cancellationToken = default)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         ArgumentNullException.ThrowIfNull(paths);
 
         Dictionary<string, FileCacheEntity?> result = new(StringComparer.OrdinalIgnoreCase);
@@ -497,6 +593,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     // Used for directory services for the FSW
     public async Task<List<FileCacheEntity>> GetAllFileCacheEntitiesUnderPath(string path, FileCacheStore store, CancellationToken cancellationToken = default)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         var filePathWithinFileStore = GetFilePathWithinFileStore(path, store);
@@ -524,7 +621,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     {
         if (verifiedHash != null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            using var operation = BeginOperation(ref cancellationToken);
             var fileInfo = new FileInfo(path);
             if (!fileInfo.Exists)
             {
@@ -553,6 +650,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     /// </summary>
     public async Task<List<FileCacheEntity>> UpdateOrCreateFileCacheEntitiesByPathsAsync(List<string> paths, FileCacheStore store, CancellationToken cancellationToken = default, bool forceUpdate = false, bool markAccessed = false, int maxDegreeOfParallelism = 4)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         ArgumentNullException.ThrowIfNull(paths);
 
         var batchStart = Stopwatch.GetTimestamp();
@@ -753,6 +851,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     /// <returns>The updated FileCacheEntity</returns>
     public async Task<FileCacheEntity?> UpdateFileCache(FileCacheEntity fileCache, bool computeProperties = false, CancellationToken cancellationToken = default)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         ArgumentNullException.ThrowIfNull(fileCache);
 
         fileCache.Hash = StringUtils.NormalizeHash(fileCache.Hash);
@@ -836,6 +935,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     /// </summary>
     public async Task<List<FileCacheEntity>> ValidateLocalIntegrity(IProgress<(int, int, FileCacheEntity)> progress, CancellationToken cancellationToken)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         Mediator.Publish(new HaltScanMessage(nameof(ValidateLocalIntegrity)));
         List<FileCacheEntity> brokenEntities = [];
 
@@ -913,7 +1013,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
                                 _logger.LogTrace("[DATABASE] Removed broken file with hash {hash} and path {path}", brokenEntity.Hash, brokenEntity.FilePathWithinFileStore);
                             }
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                         {
                             foreach (var brokenEntity in brokenEntityBatch)
                             {
@@ -930,6 +1030,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
 
             foreach (var brokenEntity in removedEntities)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     File.Delete(brokenEntity.ResolvedFilepath);
@@ -962,6 +1063,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     /// </summary>
     public async Task<(long ReclaimedBytes, int DeletedFiles)> ReclaimLocalCacheStorageAsync(long bytesToReclaim, CancellationToken cancellationToken = default)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         if (bytesToReclaim <= 0)
         {
             return (0, 0);
@@ -1123,6 +1225,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     /// </summary>
     public async Task ClearLocalStorageAsync(CancellationToken cancellationToken = default)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         Mediator.Publish(new HaltScanMessage(nameof(ClearLocalStorageAsync)));
 
         var hasEnteredSemaphore = false;
@@ -1220,6 +1323,8 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     /// </summary>
     internal FileCacheEntity MigrateFileHashToExtension(FileCacheEntity fileCache, string ext)
     {
+        var cancellationToken = CancellationToken.None;
+        using var operation = BeginOperation(ref cancellationToken);
         ArgumentNullException.ThrowIfNull(fileCache);
         ArgumentException.ThrowIfNullOrWhiteSpace(ext);
 
@@ -1236,7 +1341,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
         FileCacheEntity? migratedFileCache = null;
         Exception? migrationException = null;
 
-        _databaseWriteSemaphore.Wait();
+        _databaseWriteSemaphore.Wait(cancellationToken);
 
         try
         {
@@ -1681,6 +1786,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
     // the tuple parameter is based on the uniqueness of entries in the db
     private async Task<int> RemoveFileCacheEntitiesInternalAsync(List<(string Hash, string FilePathWithinFileStore, FileCacheStore Store)> fileCaches, CancellationToken cancellationToken)
     {
+        using var operation = BeginOperation(ref cancellationToken);
         Dictionary<(FileCacheStore Store, string FilePathWithinFileStore), (string Hash, string FilePathWithinFileStore, FileCacheStore Store)> cachesToRemove = [];
 
         // We could get past a non db FileCacheEntity so we should only trust what we know
@@ -2059,7 +2165,26 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
         }
     }
 
-    private async Task FlushFileCacheTicksAsync(CancellationToken cancellationToken)
+    private async Task FlushOnDisconnectAsync()
+    {
+        try
+        {
+            var token = CancellationToken.None;
+            using var operation = BeginOperation(ref token);
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            await FlushFileCacheTicksAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutdown performs the final flush after active operations finish
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[DATABASE] Could not flush file access updates on disconnect");
+        }
+    }
+
+    private async Task FlushFileCacheTicksAsync(CancellationToken cancellationToken, bool finalFlush = false)
     {
         await _databaseWriteSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -2082,6 +2207,11 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
             try
             {
                 await using var db = _db.CreateDbContext();
+                if (finalFlush)
+                {
+                    db.Database.SetCommandTimeout(2);
+                }
+
                 var lastAccessedDateTicks = DateTime.UtcNow.Ticks;
 
                 foreach (var cacheBatch in cachesToUpdate.Chunk(500))
@@ -2118,7 +2248,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
         {
             var canBackUp = databaseWasReset || await MigrateCsvToDatabaseAsync(cancellationToken).ConfigureAwait(false);
 
-            DatabaseStatus = (false, DatabaseState.Validating);
+            SetStartupState(DatabaseState.Validating);
 
             await RemoveInvalidFileCachePathsAsync(cancellationToken).ConfigureAwait(false);
 
@@ -2167,7 +2297,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
             {
                 await WaitForFileStoreRootsAsync().ConfigureAwait(false);
 
-                DatabaseStatus = (false, DatabaseState.Rebuilding);
+                SetStartupState(DatabaseState.Rebuilding);
                 _logger.LogError("Database initialization failed, the database is being rebuilt, please report this issue to the developers!");
                 Mediator.Publish(new NotificationMessage("Database Error", "Database initialization failed, the database is being rebuilt, please report this issue to the developers!",
                     MareConfiguration.Models.NotificationType.Error));
@@ -2221,23 +2351,23 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
 
             if (!skipMemoryPreload)
             {
-                DatabaseStatus = (false, DatabaseState.CacheInit);
+                SetStartupState(DatabaseState.CacheInit);
                 await PreloadMostRecentlyAccessedFileCacheEntitiesAsync(cancellationToken).ConfigureAwait(false);
                 await WaitForFileStoreRootsAsync().ConfigureAwait(false);
             }
 
-            IsCacheReady = true;
-            DatabaseStatus = (true, DatabaseState.Ready);
+            cancellationToken.ThrowIfCancellationRequested();
+            SetStartupState(DatabaseState.Ready);
             _logger.LogInformation("Database initialization completed");
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _databaseState == DatabaseState.Stopping)
         {
-            DatabaseStatus = (false, DatabaseState.Stopped);
+            _ = StopAsync(CancellationToken.None);
             _logger.LogInformation("Database initialization was cancelled");
         }
         catch (Exception ex)
         {
-            DatabaseStatus = (false, DatabaseState.Failed);
+            SetStartupState(DatabaseState.Failed);
             _logger.LogError(ex, "Database initialization failed");
         }
     }
@@ -2251,7 +2381,7 @@ public sealed class FileCacheManager : MediatorSubscriberBase, IHostedService, I
         }
 
         _logger.LogInformation("[DATABASE] Found legacy file cache CSV {path}, starting migration", _oldDataFile);
-        DatabaseStatus = (false, DatabaseState.Migrating);
+        SetStartupState(DatabaseState.Migrating);
 
         const int batchSize = 5000;
         Dictionary<(FileCacheStore Store, string FilePathWithinFileStore), FileCacheEntity> batch = [];

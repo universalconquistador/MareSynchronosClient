@@ -6,7 +6,7 @@ using MareSynchronos.API.Dto.Group;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI;
 
 namespace MareSynchronos.UI.Handlers;
@@ -91,19 +91,50 @@ public class IdDisplayHandler
         }
     }
 
-    public void DrawPairText(string id, Pair pair, float textPosX, Func<float> editBoxWidth)
+    public void DrawPairText(string id, Pair pair, float textPosX, float availableWidth, bool isDj)
     {
+        if (availableWidth <= 0)
+        {
+            return;
+        }
+
+        bool showProfileIcon = _mareConfigService.Current.ShowProfileIconByNames && pair.HasProfile && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused() && (!pair.IsOneSidedPair || pair.UserPair.Groups.Any());
+        if (showProfileIcon)
+        {
+            float profileWidth = _uiSharedService.GetIconSize(FontAwesomeIcon.Portrait).X + ImGui.GetStyle().ItemSpacing.X;
+            showProfileIcon = availableWidth > profileWidth;
+            if (showProfileIcon)
+            {
+                availableWidth -= profileWidth;
+            }
+        }
+
         ImGui.SameLine(textPosX);
-        (bool textIsUid, string playerText) = GetPlayerText(pair);
+        ImGui.AlignTextToFramePadding();
         if (!string.Equals(_editEntry, pair.UserData.UID, StringComparison.Ordinal))
         {
-            ImGui.AlignTextToFramePadding();
+            var (textIsUid, playerText) = GetPlayerText(pair);
 
-            var highlighter = _uiSharedService.ShouldHighlightOnHover(pair);
+            var filterReasons = pair.AppearanceFilterReasons;
+            bool isAppearanceFiltered = filterReasons != AppearanceFilterReason.None;
+            var (usePairColor, pairColor) = isDj ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave())) : _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
 
+            bool truncated;
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
+            using (ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor))
             {
-                using (ImRaii.PushColor(ImGuiCol.Text, UiSharedService.Color(highlighter.Item2), highlighter.Item1))
+                var textSize = ImGui.CalcTextSize(playerText);
+                truncated = textSize.X > availableWidth;
+                if (truncated)
+                {
+                    // hover and click to the same width as the shortened text
+                    ImGui.Dummy(new(availableWidth, ImGui.GetFrameHeight()));
+                    var start = ImGui.GetItemRectMin();
+                    start.Y += ImGui.GetStyle().FramePadding.Y;
+                    var end = ImGui.GetItemRectMax();
+                    ImGuiP.RenderTextEllipsis(ImGui.GetWindowDrawList(), start, end, end.X, end.X, playerText, textSize);
+                }
+                else
                 {
                     ImGui.TextUnformatted(playerText);
                 }
@@ -118,13 +149,23 @@ public class IdDisplayHandler
 
                 _lastMouseOverUid = id;
 
-                if (_popupTime > DateTime.UtcNow || !_mareConfigService.Current.ProfilesShow)
+                bool showProfile = _mareConfigService.Current.ProfilesShow && _popupTime < DateTime.UtcNow;
+                if (isAppearanceFiltered)
                 {
-                    ImGui.SetTooltip("Left click to switch between UID display and nick" + Environment.NewLine
-                        + "Right click to change nick for " + pair.UserData.AliasOrUID + Environment.NewLine
-                        + "Middle Mouse Button to open their profile in a separate window");
+                    UiSharedService.AttachPairNameToolTip(filterReasons, truncated ? playerText : null);
                 }
-                else if (_popupTime < DateTime.UtcNow && !_popupShown)
+                else if (!showProfile)
+                {
+                    var actions = "Left click to switch between UID display and nick" + Environment.NewLine + "Right click to change nick for " + pair.UserData.AliasOrUID
+                        + Environment.NewLine + "Middle Mouse Button to open their profile in a separate window";
+                    UiSharedService.AttachToolTip(truncated ? playerText + UiSharedService.TooltipSeparator + actions : actions);
+                }
+                else if (truncated)
+                {
+                    UiSharedService.AttachToolTip(playerText);
+                }
+
+                if (showProfile && !_popupShown)
                 {
                     _popupShown = true;
                     _mediator.Publish(new ProfilePopoutToggle(pair));
@@ -174,9 +215,7 @@ public class IdDisplayHandler
         }
         else
         {
-            ImGui.AlignTextToFramePadding();
-
-            ImGui.SetNextItemWidth(editBoxWidth.Invoke());
+            ImGui.SetNextItemWidth(availableWidth);
             if (ImGui.InputTextWithHint("##" + pair.UserData.UID, "Nick/Notes", ref _editComment, 255, ImGuiInputTextFlags.EnterReturnsTrue))
             {
                 _serverManager.SetNoteForUid(pair.UserData.UID, _editComment);
@@ -191,14 +230,11 @@ public class IdDisplayHandler
             }
             UiSharedService.AttachToolTip("Hit ENTER to save\nRight click to cancel");
         }
-    }
 
-    public void DrawProfileIcon(Pair pair)
-    {
-        if (!_mareConfigService.Current.ShowProfileIconByNames) return; // player doesn't want to show icon
-        if (!pair.HasProfile) return; // pair doesn't have a profile set yet, don't show icon
-        if (pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused()) return; // paused, don't show icon
-        if (!pair.UserPair.Groups.Any() && pair.IsOneSidedPair) return; // we don't share a syncshell and one-sided pair
+        if (!showProfileIcon)
+        {
+            return;
+        }
 
         ImGui.SameLine();
         ImGui.AlignTextToFramePadding();

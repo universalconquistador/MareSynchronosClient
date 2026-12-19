@@ -24,7 +24,7 @@ public sealed class DtrEntry : IDisposable, IHostedService
     private readonly MareMediator _mareMediator;
     private readonly PairManager _pairManager;
     private readonly IBroadcastManager _broadcastManager;
-    private Task? _runTask;
+    private Task _runTask = Task.CompletedTask;
 
     public DtrEntry(ILogger<DtrEntry> logger, IDtrBar dtrBar, ConfigurationServiceBase<MareConfig> configService, MareMediator mareMediator, PairManager pairManager, IBroadcastManager broadcastManager, ApiController apiController)
     {
@@ -61,7 +61,7 @@ public sealed class DtrEntry : IDisposable, IHostedService
         _cancellationTokenSource.Cancel();
         try
         {
-            await _runTask!.ConfigureAwait(false);
+            await _runTask.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -144,29 +144,20 @@ public sealed class DtrEntry : IDisposable, IHostedService
                 tooltip += $"{Environment.NewLine}{_broadcastManager.AvailableBroadcastGroups.Count} Broadcasts Nearby";
             }
 
-            var pairCount = _pairManager.GetVisibleUserCount();
-            var pairColor = _configService.Current.DtrColorsDefault;
-            if (pairCount > 0)
+            var visiblePairs = _pairManager.EnumerateVisiblePairs().Select(pair =>
             {
-                IEnumerable<string> visiblePairs;
-                if (_configService.Current.ShowUidInDtrTooltip)
-                {
-                    visiblePairs = _pairManager.GetOnlineUserPairs()
-                        .Where(x => x.IsVisible)
-                        .Select(x => string.Format("{0} ({1})", _configService.Current.PreferNoteInDtrTooltip ? x.GetNote() ?? x.PlayerName : x.PlayerName, x.UserData.AliasOrUID));
-                }
-                else
-                {
-                    visiblePairs = _pairManager.GetOnlineUserPairs()
-                        .Where(x => x.IsVisible)
-                        .Select(x => string.Format("{0}", _configService.Current.PreferNoteInDtrTooltip ? x.GetNote() ?? x.PlayerName : x.PlayerName));
-                }
+                var name = _configService.Current.PreferNoteInDtrTooltip ? pair.GetNote() ?? pair.PlayerName : pair.PlayerName;
+                return _configService.Current.ShowUidInDtrTooltip ? $"{name} ({pair.UserData.AliasOrUID})" : name;
+            }).ToList();
 
+            var pairColor = _configService.Current.DtrColorsDefault;
+            if (visiblePairs.Count > 0)
+            {
                 tooltip += $"{Environment.NewLine}----------{Environment.NewLine}{string.Join(Environment.NewLine, visiblePairs)}";
                 pairColor = _configService.Current.DtrColorsPairsInRange;
             }
 
-            textBuilder.AddColoredText($"\uE044 {pairCount}", _configService.Current.UseColorsInDtr ? pairColor : default);
+            textBuilder.AddColoredText($"\uE044 {visiblePairs.Count}", _configService.Current.UseColorsInDtr ? pairColor : default);
         }
         else
         {

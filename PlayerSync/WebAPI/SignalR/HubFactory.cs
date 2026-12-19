@@ -1,7 +1,7 @@
 ﻿using MareSynchronos.API.SignalR;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI.SignalR.Utils;
 using MessagePack;
 using MessagePack.Resolvers;
@@ -18,7 +18,8 @@ public class HubFactory : MediatorSubscriberBase
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly TokenProvider _tokenProvider;
     private HubConnection? _instance;
-    private bool _isDisposed = false;
+    private readonly Lock _hubLock = new();
+    private Task _disposing = Task.CompletedTask;
     private readonly bool _isWine = false;
 
     public HubFactory(ILogger<HubFactory> logger, MareMediator mediator,
@@ -32,31 +33,48 @@ public class HubFactory : MediatorSubscriberBase
         _isWine = dalamudUtilService.IsWine;
     }
 
-    public async Task DisposeHubAsync()
+    public Task DisposeHubAsync(CancellationToken cancellationToken = default)
     {
-        if (_instance == null || _isDisposed) return;
+        lock (_hubLock)
+        {
+            if (_instance == null)
+            {
+                return _disposing.IsCompleted ? Task.CompletedTask : _disposing;
+            }
 
+            var hub = _instance;
+            _instance = null;
+
+            return _disposing = DisposeHubAsync(hub, cancellationToken);
+        }
+    }
+
+    private async Task DisposeHubAsync(HubConnection hub, CancellationToken cancellationToken)
+    {
         Logger.LogDebug("Disposing current HubConnection");
+        hub.Closed -= HubOnClosed;
+        hub.Reconnecting -= HubOnReconnecting;
+        hub.Reconnected -= HubOnReconnected;
 
-        _isDisposed = true;
-
-        _instance.Closed -= HubOnClosed;
-        _instance.Reconnecting -= HubOnReconnecting;
-        _instance.Reconnected -= HubOnReconnected;
-
-        await _instance.StopAsync().ConfigureAwait(false);
-        await _instance.DisposeAsync().ConfigureAwait(false);
-
-        _instance = null;
-
+        try
+        {
+            await hub.StopAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await hub.DisposeAsync().ConfigureAwait(false);
+        }
         Logger.LogDebug("Current HubConnection disposed");
     }
 
     public HubConnection GetOrCreate(CancellationToken ct)
     {
-        if (!_isDisposed && _instance != null) return _instance;
+        lock (_hubLock)
+        {
+            ct.ThrowIfCancellationRequested();
 
-        return BuildHubConnection(ct);
+            return _instance ?? BuildHubConnection(ct);
+        }
     }
 
     private HubConnection BuildHubConnection(CancellationToken ct)
@@ -117,8 +135,6 @@ public class HubFactory : MediatorSubscriberBase
         _instance.Closed += HubOnClosed;
         _instance.Reconnecting += HubOnReconnecting;
         _instance.Reconnected += HubOnReconnected;
-
-        _isDisposed = false;
 
         return _instance;
     }

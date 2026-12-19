@@ -31,4 +31,20 @@ public static class PauseReasonText
             _ => string.Empty
         };
     }
+
+    public const string AllPauseReasons = "All reasons";
+
+    public static IReadOnlyList<string> FilterOptions { get; } =
+    [
+        AllPauseReasons,
+        FromPauseReason(PauseReason.Manual),
+        FromPauseReason(PauseReason.Permanent),
+        FromPauseReason(PauseReason.ThresholdVram),
+        FromPauseReason(PauseReason.ThresholdTriangles),
+        FromPauseReason(PauseReason.ThresholdHeight),
+        FromPauseReason(PauseReason.PauseSyncshell),
+        FromPauseReason(PauseReason.PauseAllPairs),
+        FromPauseReason(PauseReason.PauseAllSyncs),
+        FromPauseReason(PauseReason.None)
+    ];
 }

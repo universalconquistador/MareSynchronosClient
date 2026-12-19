@@ -4,16 +4,17 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Services;
 using Dalamud.Utility;
 using MareSynchronos.API.Data;
 using MareSynchronos.FileCache;
+using MareSynchronos.Interop;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
-using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI;
@@ -22,6 +23,9 @@ using MareSynchronos.WebAPI.Files.Models;
 using MareSynchronos.WebAPI.SignalR.Utils;
 using MareSynchronos.WebAPI.SignalR;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Api;
+using PlayerSync.Interop.Mitigations;
+using PlayerSync.PlayerData.Pairs;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
@@ -30,6 +34,7 @@ namespace MareSynchronos.UI;
 
 public partial class SettingsUi : WindowMediatorSubscriberBase
 {
+    private const string SettingsWindowId = "###PlayerSyncSettings";
     private readonly ApiController _apiController;
     private readonly CacheMonitor _cacheMonitor;
     private readonly MareConfigService _configService;
@@ -41,19 +46,24 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly FileCompactor _fileCompactor;
     private readonly FileUploadManager _fileTransferManager;
     private readonly FileTransferOrchestrator _fileTransferOrchestrator;
+    private readonly IGameConfig _gameConfig;
     private readonly IpcManager _ipcManager;
     private readonly IpcGenericPluginProvider _genericPluginProvider;
     private readonly PairManager _pairManager;
     private readonly PairDataApplicationManager _dataManager;
     private readonly PerformanceCollectorService _performanceCollector;
     private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ZoneSyncConfigService _zoneSyncConfigService;
+    private readonly GroupZoneSyncManager _zoneSyncManager;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly UiSharedService _uiShared;
     private readonly GatewayUtils _gatewayUtils;
     private readonly IProgress<(int, int, FileCacheEntity)> _validationProgress;
     private readonly IBroadcastManager _broadcastManager;
     private readonly PreloaderService _preloaderService;
+    private readonly ExperimentalMusic _music;
+    private readonly MitigationsManager _mitigationsManager;
     private (int, int, FileCacheEntity) _currentProgress;
     private bool _deleteAccountPopupModalShown = false;
     private bool _deleteFilesPopupModalShown = false;
@@ -62,10 +72,10 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private UiNav.NavItem<SettingsNav>? _selectedNavItem;
 
     private bool _readClearCache = false;
-    private int _selectedEntry = -1;
-    private int _selectedHeightEntry = -1;
-    private int _selectedOverrideEntry = -1;
-    private int _selectedOverrideFilterEntry = -1;
+    private string? _selectedEntry;
+    private string? _selectedHeightEntry;
+    private string? _selectedOverrideEntry;
+    private string? _selectedOverrideFilterEntry;
     private string _uidToAddForIgnore = string.Empty;
     private string _uidToAddForHeightIgnore = string.Empty;
     private string _uidToAddForOverride = string.Empty;
@@ -80,6 +90,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly object _loadGatewaysLock = new();
     private bool _isLoadingGateways;
     private bool _gatewayLoadRequested;
+    private long _nextAuthTokenTitleUpdate;
     private string? _selectedGateway;
     private string? _selectedServicegateway;
     private bool _hasConnectionChanges;
@@ -93,16 +104,19 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         PairDataApplicationManager dataManager,
         ServerConfigurationManager serverConfigurationManager,
         PlayerPerformanceConfigService playerPerformanceConfigService,
+        PerformanceConfigurationManager performanceConfigurationManager,
         MareMediator mediator, PerformanceCollectorService performanceCollector,
         ZoneSyncConfigService zoneSyncConfigService,
+        GroupZoneSyncManager zoneSyncManager,
         FileUploadManager fileTransferManager,
         FileTransferOrchestrator fileTransferOrchestrator,
         FileCacheManager fileCacheManager,
         FileCompactor fileCompactor, ApiController apiController,
-        IpcManager ipcManager, CacheMonitor cacheMonitor,
+        IGameConfig gameConfig, IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
-        PreloaderService preloaderService, IpcGenericPluginProvider genericPluginProvider) : base(logger, mediator, "PlayerSync Settings", performanceCollector)
+        PreloaderService preloaderService, MitigationsManager mitigationsManager, ExperimentalMusic music, IpcGenericPluginProvider genericPluginProvider)
+        : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
     {
         _configService = configService;
         _stageConfigService = stageConfigService;
@@ -110,12 +124,15 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _dataManager = dataManager;
         _serverConfigurationManager = serverConfigurationManager;
         _playerPerformanceConfigService = playerPerformanceConfigService;
+        _performanceConfigurationManager = performanceConfigurationManager;
         _zoneSyncConfigService = zoneSyncConfigService;
+        _zoneSyncManager = zoneSyncManager;
         _performanceCollector = performanceCollector;
         _fileTransferManager = fileTransferManager;
         _fileTransferOrchestrator = fileTransferOrchestrator;
         _fileCacheManager = fileCacheManager;
         _apiController = apiController;
+        _gameConfig = gameConfig;
         _ipcManager = ipcManager;
         _genericPluginProvider = genericPluginProvider;
         _cacheMonitor = cacheMonitor;
@@ -125,6 +142,8 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _uiShared = uiShared;
         _broadcastManager = broadcastManager;
         _preloaderService = preloaderService;
+        _mitigationsManager = mitigationsManager;
+        _music = music;
         _gatewayUtils = new(logger);
         _theme = theme;
 
@@ -143,6 +162,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             MaximumSize = new Vector2(1000, 2000),
         };
 
+        _gameConfig.SystemChanged += OnSystemConfigChanged;
         Mediator.Subscribe<OpenSettingsUiMessage>(this, (_) => Toggle());
         Mediator.Subscribe<SwitchToIntroUiMessage>(this, (_) => IsOpen = false);
         Mediator.Subscribe<CutsceneStartMessage>(this, (_) => UiSharedService_GposeStart());
@@ -162,6 +182,12 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     public CharacterData? LastCreatedCharacterData { private get; set; }
     private ApiController ApiController => _uiShared.ApiController;
 
+    protected override void Dispose(bool disposing)
+    {
+        _gameConfig.SystemChanged -= OnSystemConfigChanged;
+        base.Dispose(disposing);
+    }
+
     protected override void DrawInternal()
     {
         using var _ = _theme.PushWindowStyle();
@@ -174,8 +200,26 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     /// <summary>Reloads state in SettingsUi.Transfers.cs.</summary>
     partial void OnOpenTransfers();
 
+    public override void PreDraw()
+    {
+        base.PreDraw();
+
+        var now = Environment.TickCount64;
+        if (now < _nextAuthTokenTitleUpdate)
+        {
+            return;
+        }
+
+        _nextAuthTokenTitleUpdate = now + 1000; // update every 1000ms
+        var validUntil = _apiController.AuthTokenValidUntilUtc;
+        var lifetime = validUntil.HasValue ? TimeSpan.FromTicks(Math.Max(0L, validUntil.Value.Ticks - DateTime.UtcNow.Ticks)).ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture) : "N/A";
+        WindowName = $"PlayerSync Settings | Auth token lifetime: {lifetime}{SettingsWindowId}";
+    }
+
     public override void OnOpen()
     {
+        _displayLimitsDirty = true;
+        _nextAuthTokenTitleUpdate = 0;
         _gatewayLoadRequested = false;
         _uiShared.ResetOAuthTasksState();
         OnOpenTransfers();
@@ -208,6 +252,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         Storage,
         Transfers,
         Service,
+        PrivacyAccess,
         Vanity,
         Help,
         Debug,
@@ -226,10 +271,10 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         }),
         ("Character", new List<UiNav.NavItem<SettingsNav>>
         {
-            new(SettingsNav.Viewer, "Pair Viewer", OpenPairViewerUi, FontAwesomeIcon.Eye),
-            new(SettingsNav.Analysis, "Analysis (Compress Mods)", OpenCharaDataAnalysisUi, FontAwesomeIcon.PersonCircleQuestion),
-            new(SettingsNav.Hub, "Hub (MCDF/MCDO)", OpenCharaDataHubUi, FontAwesomeIcon.Running),
-            new(SettingsNav.Profile, "Profile", OpenCharaProfileUi, FontAwesomeIcon.UserCircle),
+            new(SettingsNav.Viewer, "Pair Viewer", OpenWindow<PairAnalysisViewerUI>, FontAwesomeIcon.Eye),
+            new(SettingsNav.Analysis, "Analysis (Compress Mods)", OpenWindow<DataAnalysisUi>, FontAwesomeIcon.PersonCircleQuestion),
+            new(SettingsNav.Hub, "Hub (MCDF/MCDO)", OpenWindow<CharaDataHubUi>, FontAwesomeIcon.Running),
+            new(SettingsNav.Profile, "Profile", OpenWindow<EditProfileUi>, FontAwesomeIcon.UserCircle),
         }),
         ("Data", new List<UiNav.NavItem<SettingsNav>>
         {
@@ -239,8 +284,9 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         ("Service", new List<UiNav.NavItem<SettingsNav>>
         {
             new(SettingsNav.Service, "Service Settings", DrawServiceSettings, FontAwesomeIcon.Server),
+            new(SettingsNav.PrivacyAccess, "Privacy & Access", DrawPrivacyAccessSettings, FontAwesomeIcon.UserShield),
             new(SettingsNav.Vanity, "Vanity/Alias", DrawVanitySettings, FontAwesomeIcon.PersonHalfDress),
-            new(SettingsNav.Help, "Guides/Help", OpenHelpUi, FontAwesomeIcon.PersonCircleQuestion),
+            new(SettingsNav.Help, "Troubleshooting", OpenWindow<HelpUi>, FontAwesomeIcon.PersonCircleQuestion),
             new(SettingsNav.Debug, "Debug", DrawDebugSettings, FontAwesomeIcon.Bug),
             new(SettingsNav.About, "About", DrawAboutSettings, FontAwesomeIcon.QuestionCircle),
         }),
@@ -299,10 +345,23 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             _selectedNavItem.NavAction.Invoke();
         }
         catch { }
-
+        
     }
 
-    private static bool InputColorPicker(string label, ref SeStringTextColors colors, bool drawDtr = false)
+    private void DrawUidOverrides(PairOverrideList list, string title, string description, ref string input, ref string? selectedUid)
+    {
+        using var id = ImRaii.PushId((int)list);
+        var (uid, add) = _uiShared.DrawListEditorControls(title, description, "UID or vanity ID", 20, ref input, ref selectedUid);
+        bool changed = uid != null && _performanceConfigurationManager.ChangeOverride(list, new(uid), add);
+        if (changed && list == PairOverrideList.PairVisibility)
+        {
+            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
+        }
+
+        UiSharedService.DrawListEntries(_performanceConfigurationManager.GetOverrides(list), ref selectedUid);
+    }
+
+    private static bool InputColorPicker(string label, ref SeStringTextColors colors, bool drawDtr = false, bool showGlow = true)
     {
         using var id = ImRaii.PushId(label);
         var innerSpacing = ImGui.GetStyle().ItemInnerSpacing.X;
@@ -314,16 +373,19 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         if (ImGui.IsItemHovered() && drawDtr)
             ImGui.SetTooltip("Foreground Color - Set to pure black (#000000) to use the default color");
 
-        ImGui.SameLine(0.0f, innerSpacing);
-        ret |= ImGui.ColorEdit3("###glow", ref glowColor, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoLabel | ImGuiColorEditFlags.Uint8);
-        if (ImGui.IsItemHovered() && drawDtr)
-            ImGui.SetTooltip("Glow Color - Set to pure black (#000000) to use the default color");
+        if (showGlow)
+        {
+            ImGui.SameLine(0.0f, innerSpacing);
+            ret |= ImGui.ColorEdit3("###glow", ref glowColor, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoLabel | ImGuiColorEditFlags.Uint8);
+            if (ImGui.IsItemHovered() && drawDtr)
+                ImGui.SetTooltip("Glow Color - Set to pure black (#000000) to use the default color");
+        }
 
         ImGui.SameLine(0.0f, innerSpacing);
         ImGui.TextUnformatted(label);
 
         if (ret)
-            colors = new(ConvertBackColor(foregroundColor), ConvertBackColor(glowColor));
+            colors = new(ConvertBackColor(foregroundColor), showGlow ? ConvertBackColor(glowColor) : colors.Glow);
 
         return ret;
 
@@ -347,39 +409,11 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         IsOpen = _wasOpen;
     }
 
-    private void OpenCharaDataAnalysisUi()
+    private void OpenWindow<TWindow>() where TWindow : WindowMediatorSubscriberBase
     {
         _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(DataAnalysisUi)));
-        this.IsOpen = false;
-    }
-
-    private void OpenCharaDataHubUi()
-    {
-        _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(CharaDataHubUi)));
-        this.IsOpen = false;
-    }
-
-    private void OpenCharaProfileUi()
-    {
-        _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(EditProfileUi)));
-        this.IsOpen = false;
-    }
-
-    private void OpenPairViewerUi()
-    {
-        _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(PairAnalysisViewerUI)));
-        this.IsOpen = false;
-    }
-
-    private void OpenHelpUi()
-    {
-        _selectedNavItem = null;
-        Mediator.Publish(new UiToggleMessage(typeof(HelpUi)));
-        this.IsOpen = false;
+        Mediator.Publish(new UiOpenMessage(typeof(TWindow)));
+        IsOpen = false;
     }
 
     private static int FeetInchesToCm(int feet, int inches)
@@ -413,7 +447,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
 
     private void LoadGateways()
     {
-        if (!(_serverConfigurationManager.OverrideGatewaySelection || _serverConfigurationManager.UseServiceGatewayProxy))
+        if (!(_serverConfigurationManager.OverrideGatewaySelection ||  _serverConfigurationManager.UseServiceGatewayProxy))
             return;
 
         if (_gatewayLoadRequested || _isLoadingGateways)

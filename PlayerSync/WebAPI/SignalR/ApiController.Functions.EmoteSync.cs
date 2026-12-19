@@ -12,9 +12,10 @@ public partial class ApiController
         await _mareHub!.SendAsync(nameof(UserEmoteSyncAction), dto).ConfigureAwait(false);
     }
 
-    public async Task<ServerTimeResponseDto> GetServerTime(ServerTimeRequestDto dto)
+    public async Task<ServerTimeResponseDto> GetServerTime(ServerTimeRequestDto dto, CancellationToken cancellationToken)
     {
         CheckConnection();
-        return await _mareHub!.InvokeAsync<ServerTimeResponseDto>(nameof(GetServerTime), dto).ConfigureAwait(false);
+
+        return await _mareHub!.InvokeAsync<ServerTimeResponseDto>(nameof(GetServerTime), dto, cancellationToken).ConfigureAwait(false);
     }
 }

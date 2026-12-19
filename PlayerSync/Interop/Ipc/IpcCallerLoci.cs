@@ -80,6 +80,8 @@ public sealed class IpcCallerLoci : IIpcCaller
     }
 
     public bool APIAvailable { get; private set; } = false;
+    public string Description => "An inclusive and extensive custom status effect manager. Apply them to targets, group custom statuses with presets, or apply them under conditional events.";
+    public string RepoUrl => "https://raw.githubusercontent.com/CordeliaMist/Loci/main/repo.json";
     public bool FeaturesEnabled { get; private set; } = false;
 
     public void CheckAPI()
@@ -138,23 +140,23 @@ public sealed class IpcCallerLoci : IIpcCaller
         }
     }
 
-    public void UnregisterActorFromFramework(nint address)
+    public bool UnregisterActorFromFramework(nint address)
     {
         _dalamudUtil.EnsureIsOnFramework();
 
         if (!APIAvailable || address == nint.Zero)
         {
-            return;
+            return false;
         }
 
-        _lociUnregister.Invoke(address, IdentifierTag);
+        return _lociUnregister.Invoke(address, IdentifierTag) is LociApiEc.Success or LociApiEc.NoChange;
     }
 
-    public unsafe void UnregisterBuddyFromFramework(string playerName, nint address)
+    public unsafe bool UnregisterBuddyFromFramework(string playerName, nint address)
     {
         if (!APIAvailable)
         {
-            return;
+            return false;
         }
 
         var chara = (Character*)address;
@@ -166,10 +168,14 @@ public sealed class IpcCallerLoci : IIpcCaller
 
             if (res is not (LociApiEc.Success or LociApiEc.NoChange))
                 _logger.LogWarning("Failed to unregister buddy {BuddyName} of player {PlayerName}. Error: {ErrorCode}", buddyName, playerName, res);
+
+            return res is LociApiEc.Success or LociApiEc.NoChange;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Error Unregistering buddy {BuddyName} of player {PlayerName}: ", buddyName, playerName);
+
+            return false;
         }
     }
 

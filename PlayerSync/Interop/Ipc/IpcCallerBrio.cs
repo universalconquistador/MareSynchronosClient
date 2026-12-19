@@ -27,6 +27,8 @@ public sealed class IpcCallerBrio : IIpcCaller
     private readonly FreezePhysics _freezePhysics;
 
     public bool APIAvailable { get; private set; }
+    public string Description => "Brio gives you advanced control over actors, lighting, and other scene elements during GPose.";
+    public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
 
     public IpcCallerBrio(ILogger<IpcCallerBrio> logger, IDalamudPluginInterface dalamudPluginInterface, DalamudUtilService dalamudUtilService)
     {

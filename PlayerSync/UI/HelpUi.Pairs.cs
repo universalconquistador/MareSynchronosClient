@@ -30,6 +30,8 @@ public partial class HelpUi : WindowMediatorSubscriberBase
     private Task<PairDataResult?>? _pairDataDetailTask;
     private string _pairUidForDataTask = string.Empty;
     private PairDataResult? _pairDataResult;
+    private readonly EventAggregator.PairResourceLoad[] _latestVfx = new EventAggregator.PairResourceLoad[EventAggregator.LatestResourceLimit];
+    private readonly EventAggregator.PairResourceLoad[] _latestSounds = new EventAggregator.PairResourceLoad[EventAggregator.LatestResourceLimit];
 
     private UiNav.Tab<DiagnosticPairsTabs>? _selectedTabDiagnosticPairs;
 
@@ -39,8 +41,9 @@ public partial class HelpUi : WindowMediatorSubscriberBase
         //new(DiagnosticPairsTabs.Troubleshooting, "Troubleshooting", DrawPairTroubleshooting),
         new(DiagnosticPairsTabs.PairStatus, "Pair Status", DrawPairStatus),
         new(DiagnosticPairsTabs.PairLogs, "Pair Logs", DrawPairApplicationLogs),
-        new(DiagnosticPairsTabs.PairTiming, "Framework Timing", DrawPairTiming),
         new(DiagnosticPairsTabs.PairDetail, "Pair Detail", DrawPairDataDetail),
+        new(DiagnosticPairsTabs.LatestResources, "Latest Resources", DrawLatestResources),
+        new(DiagnosticPairsTabs.PairTiming, "Framework Timing", DrawPairTiming),
     ];
 
     private enum DiagnosticPairsTabs
@@ -48,8 +51,9 @@ public partial class HelpUi : WindowMediatorSubscriberBase
         Troubleshooting,
         PairStatus,
         PairLogs,
-        PairTiming,
-        PairDetail
+        PairDetail,
+        LatestResources,
+        PairTiming
     }
 
     private void OnOpenPairDataWindow()
@@ -75,6 +79,57 @@ public partial class HelpUi : WindowMediatorSubscriberBase
         _selectedTabDiagnosticPairs.TabAction.Invoke();
     }
 
+    private void DrawLatestResources()
+    {
+        _uiShared.BigText("Latest Resources");
+        ImGuiHelpers.ScaledDummy(2);
+
+        var (vfxCount, soundCount) = _eventAggregator.CopyLatestResources(_latestVfx, _latestSounds);
+        DrawResourceHistorySection("VFX", _latestVfx.AsSpan(0, vfxCount));
+        ImGuiHelpers.ScaledDummy(5);
+        DrawResourceHistorySection("Sounds", _latestSounds.AsSpan(0, soundCount));
+    }
+
+    private void DrawResourceHistorySection(string title, Span<EventAggregator.PairResourceLoad> entries)
+    {
+        _uiShared.HeaderText(title);
+        if (entries.IsEmpty)
+        {
+            ImGui.TextUnformatted("No resources recorded");
+
+            return;
+        }
+
+        entries.Sort(static (left, right) => right.Timestamp.CompareTo(left.Timestamp));
+
+        using var table = ImRaii.Table(title, 4, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable | ImGuiTableFlags.SizingStretchSame);
+        if (!table)
+        {
+            return;
+        }
+
+        var scale = ImGuiHelpers.GlobalScale;
+        ImGui.TableSetupColumn("Time", ImGuiTableColumnFlags.WidthFixed, 100.0f * scale);
+        ImGui.TableSetupColumn("UID", ImGuiTableColumnFlags.WidthFixed, 100.0f * scale);
+        ImGui.TableSetupColumn("Player Name", ImGuiTableColumnFlags.WidthFixed, 150.0f * scale);
+        ImGui.TableSetupColumn("Game Path");
+        ImGui.TableHeadersRow();
+
+        foreach (var entry in entries)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(entry.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture));
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(entry.Uid);
+            UiSharedService.CopyUidOnClick(entry.Uid);
+            ImGui.TableNextColumn();
+            UiSharedService.TextWrapped(entry.PlayerName ?? string.Empty);
+            ImGui.TableNextColumn();
+            UiSharedService.TextWrapped(entry.GamePath);
+        }
+    }
+
     private void DrawPairTroubleshooting()
     {
         _uiShared.BigText("Troubleshooting Pairs");
@@ -88,7 +143,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
 
         using var imGuiId = ImRaii.PushId("pairTable");
 
-        _cachedPairsDetail = _pairManager.GetVisiblePairs().OrderBy(pair => pair.PlayerName ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
+        _cachedPairsDetail = _pairManager.EnumerateVisiblePairs().OrderBy(pair => pair.PlayerName ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
         _pairDataApplicationEvents.Clear();
         foreach (var pair in _cachedPairsDetail)
         {
@@ -207,11 +262,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
 
                             ImGui.TableSetColumnIndex(0);
                             ImGui.TextUnformatted(pair.UserData.UID);
-                            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-                            if (ImGui.IsItemClicked())
-                            {
-                                ImGui.SetClipboardText(pair.UserData.UID);
-                            }
+                            UiSharedService.CopyUidOnClick(pair.UserData.UID);
                             UiSharedService.AttachToolTip("Click to copy UID to clipboard");
 
                             ImGui.TableSetColumnIndex(1);
@@ -283,7 +334,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
         {
             _cachedPairsDetail.RemoveAll(pair => !pair.HasCachedPlayer);
             var cachedUids = _cachedPairsDetail.Select(pair => pair.UserData.UID).ToHashSet(StringComparer.Ordinal);
-            foreach (var pair in _pairManager.GetVisiblePairs())
+            foreach (var pair in _pairManager.EnumerateVisiblePairs())
             {
                 if (cachedUids.Add(pair.UserData.UID))
                 {
@@ -325,7 +376,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
                         {
                             ImGui.TextWrapped(dataEvent.ToLogFormat());
                         }
-                    });
+                    }, uid: pair.UserData.UID);
                 }
 
                 ImGuiHelpers.ScaledDummy(2);
@@ -340,7 +391,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
 
         using var imGuiId = ImRaii.PushId("pairTimingTable");
 
-        _cachedPairsDetail = _pairManager.GetVisiblePairs().OrderBy(pair => pair.PlayerName ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
+        _cachedPairsDetail = _pairManager.EnumerateVisiblePairs().OrderBy(pair => pair.PlayerName ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
 
         var scale = ImGuiHelpers.GlobalScale;
         var width = 90.0f * scale;
@@ -439,11 +490,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
 
                             ImGui.TableSetColumnIndex(0);
                             ImGui.TextUnformatted(pair.UserData.UID);
-                            if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-                            if (ImGui.IsItemClicked())
-                            {
-                                ImGui.SetClipboardText(pair.UserData.UID);
-                            }
+                            UiSharedService.CopyUidOnClick(pair.UserData.UID);
                             UiSharedService.AttachToolTip("Click to copy UID to clipboard");
 
                             ImGui.TableSetColumnIndex(1);
@@ -508,13 +555,14 @@ public partial class HelpUi : WindowMediatorSubscriberBase
         ImGui.SameLine();
         if (ImGui.Button("Search"))
         {
+            var uidOrAlias = _pairUidForDataTask.Trim();
             _ = Task.Run(async () =>
             {
                 if (_pairDataDetailTask != null && !(_pairDataDetailTask.IsCompleted || _pairDataDetailTask.IsCanceled))
                 {
                     return;
                 }
-                if (string.IsNullOrWhiteSpace(_pairUidForDataTask))
+                if (string.IsNullOrEmpty(uidOrAlias))
                 {
                     _pairDataDetailTask?.Dispose();
                     _pairDataDetailTask = null;
@@ -523,7 +571,7 @@ public partial class HelpUi : WindowMediatorSubscriberBase
                     return;
                 }
 
-                _pairDataDetailTask = PairDataDetailTask(_pairDataDetailCt.Token);
+                _pairDataDetailTask = PairDataDetailTask(uidOrAlias, _pairDataDetailCt.Token);
                 _pairDataResult = null;
                 _pairDataResult = await _pairDataDetailTask.ConfigureAwait(false);
 
@@ -639,13 +687,13 @@ public partial class HelpUi : WindowMediatorSubscriberBase
                 || message.Contains(filterText, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task<PairDataResult?> PairDataDetailTask(CancellationToken ct)
+    private async Task<PairDataResult?> PairDataDetailTask(string uidOrAlias, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
         PairDataResult? returnData = null;
 
-        var pair = _pairManager.GetPairByAliasOrUID(_pairUidForDataTask);
+        var pair = _pairManager.GetPairByAliasOrUID(uidOrAlias);
         if (!(pair == null || !pair.IsOnline))
         {
             if (pair.IsPaused)

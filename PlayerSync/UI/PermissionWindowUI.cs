@@ -3,6 +3,7 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Data.Extensions;
+using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
@@ -67,6 +68,7 @@ public class PermissionWindowUI : WindowMediatorSubscriberBase
         }
         _uiSharedService.DrawHelpText("Pausing will completely cease any sync with this user." + UiSharedService.TooltipSeparator
             + "Note: this is bidirectional, either user pausing will cease sync completely.");
+
         var otherPerms = Pair.UserPair.OtherPermissions;
 
         var otherIsPaused = otherPerms.IsPaused();
@@ -137,21 +139,44 @@ public class PermissionWindowUI : WindowMediatorSubscriberBase
         using (ImRaii.Disabled(!hasChanges))
             if (_uiSharedService.IconTextButton(Dalamud.Interface.FontAwesomeIcon.Save, "Save"))
             {
-                _ = _apiController.SetBulkPermissions(new(
-                    new(StringComparer.Ordinal)
-                    {
-                        { Pair.UserData.UID, _ownPermissions }
-                    },
-                    new(StringComparer.Ordinal)
-                )).ContinueWith((_) => Mediator.Publish(new RedrawNameplateMessage()));
+                if (_ownPermissions.IsPaused() && !Pair.UserPair.OwnPermissions.IsPaused())
+                {
+                    Mediator.Publish(new PauseMessage(Pair.UserData, PauseReason.Manual, PauseDuration.Indefinitely, 
+                        Permissions: _ownPermissions, OnPaused: () => Mediator.Publish(new RedrawNameplateMessage())));
+                }
+                else
+                {
+                    _ = _apiController.SetBulkPermissions(new(
+                        new(StringComparer.Ordinal)
+                        {
+                            { Pair.UserData.UID, _ownPermissions }
+                        },
+                        new(StringComparer.Ordinal)
+                    )).ContinueWith((_) => Mediator.Publish(new RedrawNameplateMessage()));
+                }
             }
         UiSharedService.AttachToolTip("Save and apply all changes");
 
-        var rightSideButtons = _uiSharedService.GetIconTextButtonSize(Dalamud.Interface.FontAwesomeIcon.Undo, "Revert") +
-            _uiSharedService.GetIconTextButtonSize(Dalamud.Interface.FontAwesomeIcon.ArrowsSpin, "Reset to Default");
-        var availableWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
+        ImGui.SameLine();
+        if (_uiSharedService.IconTextButton(Dalamud.Interface.FontAwesomeIcon.Ban, "Add to Blocklist"))
+        {
+            Mediator.Publish(new OpenBlockUserPopupMessage(Pair.UserData));
+        }
 
-        ImGui.SameLine(availableWidth - rightSideButtons);
+        var rightSideButtons = _uiSharedService.GetIconTextButtonSize(Dalamud.Interface.FontAwesomeIcon.Undo, "Revert") 
+            + style.ItemSpacing.X 
+            + _uiSharedService.GetIconTextButtonSize(Dalamud.Interface.FontAwesomeIcon.ArrowsSpin, "Reset to Default");
+        var rightSideStart = ImGui.GetWindowContentRegionMax().X - rightSideButtons;
+        var blockButtonEnd = ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X;
+
+        if (blockButtonEnd + style.ItemSpacing.X <= rightSideStart)
+        {
+            ImGui.SameLine(rightSideStart);
+        }
+        else
+        {
+            ImGui.SetCursorPosX(rightSideStart);
+        }
 
         using (ImRaii.Disabled(!hasChanges))
             if (_uiSharedService.IconTextButton(Dalamud.Interface.FontAwesomeIcon.Undo, "Revert"))

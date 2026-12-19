@@ -1,4 +1,4 @@
-﻿using MareSynchronos.Services.ServerConfiguration;
+﻿using MareSynchronos.Services.Configuration;
 
 namespace MareSynchronos.UI.Handlers;
 

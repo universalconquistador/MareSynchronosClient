@@ -5,7 +5,7 @@ using MareSynchronos.Interop;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services.CharaData.Models;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using Microsoft.Extensions.Logging;
 using System.Numerics;
 
@@ -103,12 +103,6 @@ public sealed class CharaDataNearbyManager : DisposableMediatorSubscriberBase
         }
     }
 
-    protected override void Dispose(bool disposing)
-    {
-        base.Dispose(disposing);
-        ClearAllVfx();
-    }
-
     private static float CalculateYawDegrees(Vector3 directionXZ)
     {
         // Calculate yaw angle in radians using Atan2 (X, Z)
@@ -192,7 +186,7 @@ public sealed class CharaDataNearbyManager : DisposableMediatorSubscriberBase
             var player = _dalamudUtilService.GetPlayerCharacter();
 
             return player == null ? ((LocationInfo Location, uint ServerId, Vector3 Position)?)null : (_dalamudUtilService.GetMapData(), player.CurrentWorld.RowId, player.Position);
-        }).ConfigureAwait(false);
+        }, _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
         if (playerData == null)
         {
             return;
@@ -208,10 +202,11 @@ public sealed class CharaDataNearbyManager : DisposableMediatorSubscriberBase
         bool showOwnData = _charaDataConfigService.Current.NearbyShowOwnData;
 
         // initial filter on name
-        foreach (var data in _metaInfoCache.Where(d => (string.IsNullOrWhiteSpace(UserNoteFilter)
-            || ((d.Key.Alias ?? string.Empty).Contains(UserNoteFilter, StringComparison.OrdinalIgnoreCase)
-            || d.Key.UID.Contains(UserNoteFilter, StringComparison.OrdinalIgnoreCase)
-            || (_serverConfigurationManager.GetNoteForUid(UserNoteFilter) ?? string.Empty).Contains(UserNoteFilter, StringComparison.OrdinalIgnoreCase))))
+        var userNoteFilter = UserNoteFilter.Trim();
+        foreach (var data in _metaInfoCache.Where(d => (string.IsNullOrEmpty(userNoteFilter)
+            || ((d.Key.Alias ?? string.Empty).Contains(userNoteFilter, StringComparison.OrdinalIgnoreCase)
+            || d.Key.UID.Contains(userNoteFilter, StringComparison.OrdinalIgnoreCase)
+            || (_serverConfigurationManager.GetNoteForUid(userNoteFilter) ?? string.Empty).Contains(userNoteFilter, StringComparison.OrdinalIgnoreCase))))
             .ToDictionary(k => k.Key, k => k.Value))
         {
             // filter all poses based on territory, that always must be correct
@@ -247,12 +242,12 @@ public sealed class CharaDataNearbyManager : DisposableMediatorSubscriberBase
         }
 
         if (_charaDataConfigService.Current.NearbyDrawWisps && !_dalamudUtilService.IsInGpose && !_dalamudUtilService.IsInCombatOrPerforming)
-            await _dalamudUtilService.RunOnFrameworkThread(() => ManageWispsNearby(previousPoses)).ConfigureAwait(false);
+            await _dalamudUtilService.RunOnFrameworkThread(() => ManageWispsNearby(previousPoses), _dalamudUtilService.ApplicationStopping).ConfigureAwait(false);
     }
 
     private unsafe void HandleFrameworkUpdate()
     {
-        if (_lastExecutionTime.AddSeconds(0.5) > DateTime.UtcNow) return;
+        if (_dalamudUtilService.ApplicationStopping.IsCancellationRequested || _lastExecutionTime.AddSeconds(0.5) > DateTime.UtcNow) return;
         _lastExecutionTime = DateTime.UtcNow;
         if (!ComputeNearbyData && !_charaDataConfigService.Current.NearbyShowAlways)
         {

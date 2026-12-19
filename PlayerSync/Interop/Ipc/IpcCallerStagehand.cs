@@ -16,6 +16,8 @@ public sealed class IpcCallerStagehand : IIpcCaller
     public ApiRevision? AvailableApiRevision { get; private set; } = null;
     public IStagehandApi StagehandApi => _stagehandApi;
     public event Action<bool>? ApiAvailableChanged;
+    public string Description => "Design layouts with extra scene objects in the game world. Perfect for decorating venues, immersive RP, or gposing backdrops! \nUse /stagehand to get started.";
+    public string RepoUrl => "https://github.com/universalconquistador/Stagehand/releases/latest/download/repo.json";
 
     public IpcCallerStagehand(ILogger<IpcCallerStagehand> logger, IDalamudPluginInterface dalamudPluginInterface)
     {

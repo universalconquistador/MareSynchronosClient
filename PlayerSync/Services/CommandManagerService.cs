@@ -4,9 +4,10 @@ using MareSynchronos.FileCache;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI;
 using MareSynchronos.WebAPI;
+using PlayerSync.PlayerData.Pairs;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using MareSynchronos.Utils;
@@ -25,7 +26,8 @@ public sealed class CommandManagerService : IDisposable
     private readonly PerformanceCollectorService _performanceCollectorService;
     private readonly CacheMonitor _cacheMonitor;
     private readonly ServerConfigurationManager _serverConfigurationManager;
-    private readonly ZoneSyncConfigService _zoneSyncConfigService;
+    private readonly GroupZoneSyncManager _zoneSyncManager;
+    private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
 
     private readonly IChatGui _chat;
     private readonly IPluginLog _log;
@@ -43,7 +45,8 @@ public sealed class CommandManagerService : IDisposable
         ApiController apiController,
         MareMediator mediator,
         MareConfigService mareConfigService,
-        ZoneSyncConfigService zoneSyncConfigService,
+        GroupZoneSyncManager zoneSyncManager,
+        PlayerPerformanceConfigService playerPerformanceConfigService,
         IChatGui chat,
         IPluginLog log)
     {
@@ -54,7 +57,8 @@ public sealed class CommandManagerService : IDisposable
         _apiController = apiController;
         _mediator = mediator;
         _mareConfigService = mareConfigService;
-        _zoneSyncConfigService = zoneSyncConfigService;
+        _zoneSyncManager = zoneSyncManager;
+        _playerPerformanceConfigService = playerPerformanceConfigService;
         _chat = chat;
         _log = log;
 
@@ -116,6 +120,8 @@ public sealed class CommandManagerService : IDisposable
         $"\t {alias} broadcast on|off - Enables or disables the Syncshell Broadcast feature" + Environment.NewLine +
         $"\t {alias} zonesync - Toggles the ZoneSync feature" + Environment.NewLine +
         $"\t {alias} zonesync on|off - Enables or disables the ZoneSync feature" + Environment.NewLine +
+        $"\t {alias} apv - Toggles Adaptive Pair Visibility" + Environment.NewLine +
+        $"\t {alias} apv on|off - Enables or disables Adaptive Pair Visibility" + Environment.NewLine +
         $"\t {alias} settings - Opens the PlayerSync Settings window";
 
     // Build the help string for the secondary if both commands are available
@@ -210,7 +216,7 @@ public sealed class CommandManagerService : IDisposable
         }
         else if (string.Equals(splitArgs[0], "pav", StringComparison.OrdinalIgnoreCase))
         {
-            _mediator.Publish(new UiToggleMessage(typeof(PairAnalysisViewerUI)));
+            _mediator.Publish(new UiOpenMessage(typeof(PairAnalysisViewerUI)));
         }
         else if (string.Equals(splitArgs[0], "gpose", StringComparison.OrdinalIgnoreCase))
         {
@@ -266,30 +272,27 @@ public sealed class CommandManagerService : IDisposable
 
         else if (string.Equals(splitArgs[0], "zonesync", StringComparison.OrdinalIgnoreCase))
         {
-            bool originalStatus = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining;
-            _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining = !_zoneSyncConfigService.Current.EnableGroupZoneSyncJoining;
-
-            var joinZoneSync = splitArgs.Length > 1 ? splitArgs[1] : "";
-            if (!string.IsNullOrWhiteSpace(joinZoneSync))
+            bool originalStatus = _zoneSyncManager.ZoneSyncEnabled;
+            bool enabled = splitArgs.ElementAtOrDefault(1) switch
             {
-                if (string.Equals(joinZoneSync, "on", StringComparison.OrdinalIgnoreCase))
-                    _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining = true;
-                else if (string.Equals(joinZoneSync, "off", StringComparison.OrdinalIgnoreCase))
-                    _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining = false;
+                "on" => true,
+                "off" => false,
+                _ => !originalStatus,
+            };
+
+            if (!_zoneSyncManager.SetZoneSyncEnabled(enabled))
+            {
+                return;
             }
 
-            string status = "";
-            if (originalStatus != _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining)
+            string status;
+            if (originalStatus != enabled)
             {
-                var character = _serverConfigurationManager.CurrentPlayerName;
-                _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter[character] = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining;
-                _zoneSyncConfigService.Save();
-                _mediator.Publish(new GroupZoneSetEnableState(_zoneSyncConfigService.Current.EnableGroupZoneSyncJoining));
-                status = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining ? "on (waiting a moment before sending a join...)" : "off (leaving Zone Syncshell...)";
+                status = enabled ? "on (waiting a moment before sending a join...)" : "off (leaving Zone Syncshell...)";
             }
             else
             {
-                status = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining ? "on." : "off.";
+                status = enabled ? "on." : "off.";
             }
 
             string chatMsg = $"[PlayerSync] ZoneSync feature is {status}";
@@ -298,6 +301,24 @@ public sealed class CommandManagerService : IDisposable
         }
 
 
+        else if (string.Equals(splitArgs[0], "apv", StringComparison.OrdinalIgnoreCase))
+        {
+            var config = _playerPerformanceConfigService.Current;
+            bool enabled = splitArgs.ElementAtOrDefault(1) switch
+            {
+                "on" => true,
+                "off" => false,
+                _ => !config.EnableAdaptivePairVisibility,
+            };
+            if (enabled != config.EnableAdaptivePairVisibility)
+            {
+                config.EnableAdaptivePairVisibility = enabled;
+                _playerPerformanceConfigService.Save();
+                _mediator.Publish(new AdaptiveVisibilityChangedMessage());
+            }
+
+            _chat.Print($"[PlayerSync] Adaptive Pair Visibility is {(enabled ? "on" : "off")}");
+        }
         else if (string.Equals(splitArgs[0], "settings", StringComparison.OrdinalIgnoreCase))
         {
             _mediator.Publish(new UiToggleMessage(typeof(SettingsUi)));

@@ -6,7 +6,8 @@ using MareSynchronos.PlayerData.Services;
 using MareSynchronos.Services;
 using MareSynchronos.Services.EmoteSync;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
+using MareSynchronos.WebAPI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -87,15 +88,24 @@ public class MarePlugin : MediatorSubscriberBase, IHostedService
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private IServiceScope? _runtimeServiceScope;
-    private Task? _launchTask = null;
+    private CacheMonitor? _cacheMonitor;
+    private readonly ApiController _apiController;
+    private readonly PairDataApplicationManager _pairApplications;
+    private readonly CharaDataManager _charaData;
+    private readonly Lock _launchLock = new();
+    private Task _launchTask = Task.CompletedTask;
 
     public MarePlugin(ILogger<MarePlugin> logger, MareConfigService mareConfigService, ServerConfigurationManager serverConfigurationManager, 
-        DalamudUtilService dalamudUtil, IServiceScopeFactory serviceScopeFactory, MareMediator mediator) : base(logger, mediator)
+        DalamudUtilService dalamudUtil, IServiceScopeFactory serviceScopeFactory, MareMediator mediator,
+        ApiController apiController, PairDataApplicationManager pairApplications, CharaDataManager charaData) : base(logger, mediator)
     {
         _mareConfigService = mareConfigService;
         _serverConfigurationManager = serverConfigurationManager;
         _dalamudUtil = dalamudUtil;
         _serviceScopeFactory = serviceScopeFactory;
+        _apiController = apiController;
+        _pairApplications = pairApplications;
+        _charaData = charaData;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -106,7 +116,7 @@ public class MarePlugin : MediatorSubscriberBase, IHostedService
             $"Starting PlayerSync {version.Major}.{version.Minor}.{version.Build}")));
 
         Mediator.Subscribe<SwitchToMainUiMessage>(this, (msg) => {
-            if (_launchTask == null || _launchTask.IsCompleted) _launchTask = Task.Run(WaitForPlayerAndLaunchCharacterManager);
+            StartLaunch();
             if (!_mareConfigService.Current.HasValidSetup())
             {
                 Logger.LogInformation("Setup not valid: AcceptedAgreement={Agreement}, InitialScanComplete={Scan}, CacheFolder='{Cache}'",
@@ -123,43 +133,76 @@ public class MarePlugin : MediatorSubscriberBase, IHostedService
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
         UnsubscribeAll();
+        Task launch;
+        lock (_launchLock)
+        {
+            launch = _launchTask;
+        }
 
-        DalamudUtilOnLogOut();
+        try
+        {
+            await Task.WhenAll(StopCacheMonitorAsync(launch, cancellationToken), _apiController.StopAsync(cancellationToken), 
+                _pairApplications.StopAsync(cancellationToken), _charaData.StopAsync(cancellationToken)).ConfigureAwait(false);
+        }
+        finally
+        {
+            await _dalamudUtil.RunCleanupAsync(DalamudUtilOnLogOut, cancellationToken).ConfigureAwait(false);
+        }
 
         Logger.LogDebug("Halting PlayerSync Plugin");
+    }
 
-        return Task.CompletedTask;
+    private async Task StopCacheMonitorAsync(Task launch, CancellationToken cancellationToken)
+    {
+        await launch.ConfigureAwait(false);
+        if (_cacheMonitor != null)
+        {
+            await _cacheMonitor.StopAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private void DalamudUtilOnLogIn()
     {
         Logger?.LogDebug("Client login");
-        if (_launchTask == null || _launchTask.IsCompleted) _launchTask = Task.Run(WaitForPlayerAndLaunchCharacterManager);
+        StartLaunch();
+    }
+
+    private void StartLaunch()
+    {
+        lock (_launchLock)
+        {
+            if (_launchTask.IsCompleted && !_dalamudUtil.ApplicationStopping.IsCancellationRequested)
+            {
+                _launchTask = Task.Run(WaitForPlayerAndLaunchCharacterManager);
+            }
+        }
     }
 
     private void DalamudUtilOnLogOut()
     {
         Logger?.LogDebug("Client logout");
-
-        _runtimeServiceScope?.Dispose();
+        Interlocked.Exchange(ref _runtimeServiceScope, null)?.Dispose();
     }
 
     private async Task WaitForPlayerAndLaunchCharacterManager()
     {
-        while (!await _dalamudUtil.GetIsPlayerPresentAsync().ConfigureAwait(false))
-        {
-            await Task.Delay(100).ConfigureAwait(false);
-        }
-
+        var token = _dalamudUtil.ApplicationStopping;
         try
         {
+            while (!await _dalamudUtil.RunOnFrameworkThread(_dalamudUtil.GetIsPlayerPresent, token).ConfigureAwait(false))
+            {
+                await Task.Delay(100, token).ConfigureAwait(false);
+            }
+
+            token.ThrowIfCancellationRequested();
             Logger?.LogDebug("Launching Managers");
 
             _runtimeServiceScope?.Dispose();
             _runtimeServiceScope = _serviceScopeFactory.CreateScope();
+            _cacheMonitor = _runtimeServiceScope.ServiceProvider.GetRequiredService<CacheMonitor>();
             _runtimeServiceScope.ServiceProvider.GetRequiredService<UiService>();
             _runtimeServiceScope.ServiceProvider.GetRequiredService<CommandManagerService>();
             if (!_mareConfigService.Current.HasValidSetup() || !_serverConfigurationManager.HasValidConfig())
@@ -172,7 +215,9 @@ public class MarePlugin : MediatorSubscriberBase, IHostedService
                 _mareConfigService.Current.FirstTimeSetupComplete = true;
                 _mareConfigService.Save();
             }
-            _runtimeServiceScope.ServiceProvider.GetRequiredService<CacheCreationService>();
+            // cache creation resolves the local game objects synchronously
+            await _dalamudUtil.RunOnFrameworkThread(() => _runtimeServiceScope.ServiceProvider.GetRequiredService<CacheCreationService>(), token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             _runtimeServiceScope.ServiceProvider.GetRequiredService<TransientResourceManager>();
             _runtimeServiceScope.ServiceProvider.GetRequiredService<VisibleUserDataDistributorService>();
             _runtimeServiceScope.ServiceProvider.GetRequiredService<VersionUpdateCheckService>();
@@ -193,6 +238,10 @@ public class MarePlugin : MediatorSubscriberBase, IHostedService
                     MareConfiguration.Models.NotificationType.Error, TimeSpan.FromSeconds(15000)));
             }
 #endif
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || _dalamudUtil.IsGameUnloading)
+        {
+            Logger?.LogDebug("Cancelled launch during shutdown");
         }
         catch (Exception ex)
         {

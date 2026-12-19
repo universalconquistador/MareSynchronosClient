@@ -1,4 +1,5 @@
 ﻿using MareSynchronos.Services.Mediator;
+using MareSynchronos.Services.Models;
 using MareSynchronos.Utils;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -7,6 +8,9 @@ namespace MareSynchronos.Services.Events;
 
 public class EventAggregator : MediatorSubscriberBase, IHostedService
 {
+    public const int LatestResourceLimit = 20;
+    public readonly record struct PairResourceLoad(DateTimeOffset Timestamp, string Uid, string? PlayerName, string GamePath);
+
     private sealed class AggregatedEvent<TEvent> where TEvent : Event
     {
         private readonly SemaphoreSlim _lock = new(1, 1);
@@ -75,6 +79,9 @@ public class EventAggregator : MediatorSubscriberBase, IHostedService
         }
     }
 
+    private readonly Lock _resourceHistoryLock = new();
+    private readonly List<PairResourceLoad> _latestVfx = new(LatestResourceLimit);
+    private readonly List<PairResourceLoad> _latestSounds = new(LatestResourceLimit);
     private readonly AggregatedEvent<Event> _events = new(500);
     private readonly Dictionary<string, AggregatedEvent<DataApplicationEvent>> _dataApplicationEvents = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _lock = new(1);
@@ -96,6 +103,55 @@ public class EventAggregator : MediatorSubscriberBase, IHostedService
         _currentTime = DateTime.Now - TimeSpan.FromDays(1);
 
         Mediator.Subscribe<EventMessage>(this, ProcessEventMessage);
+    }
+
+    public void RecordResourceLoad(ResourceFileType fileType, PairResourceLoad entry)
+    {
+        var loadedResourceType = fileType switch
+        {
+            ResourceFileType.Avfx => _latestVfx,
+            ResourceFileType.Scd => _latestSounds,
+            _ => null
+        };
+
+        if (loadedResourceType == null)
+        {
+            return;
+        }
+
+        lock (_resourceHistoryLock)
+        {
+            for (int index = loadedResourceType.Count - 1; index >= 0; index--)
+            {
+                // basically dedup the data
+                var previous = loadedResourceType[index];
+                if (string.Equals(previous.Uid, entry.Uid, StringComparison.Ordinal) && string.Equals(previous.GamePath, entry.GamePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    loadedResourceType.RemoveAt(index);
+
+                    break;
+                }
+            }
+
+            if (loadedResourceType.Count == LatestResourceLimit)
+            {
+                loadedResourceType.RemoveAt(0);
+            }
+
+            loadedResourceType.Add(entry);
+        }
+    }
+
+    // for UI
+    public (int VfxCount, int SoundCount) CopyLatestResources(PairResourceLoad[] vfx, PairResourceLoad[] sounds)
+    {
+        lock (_resourceHistoryLock)
+        {
+            _latestVfx.CopyTo(vfx, 0);
+            _latestSounds.CopyTo(sounds, 0);
+
+            return (_latestVfx.Count, _latestSounds.Count);
+        }
     }
 
     public List<DataApplicationEvent> GetAllDataEventsByUid(string uid)

@@ -40,24 +40,32 @@ public class PlayerPerformanceConfig : IMareConfiguration
 
     public int Version { get; set; } = 1;
     public CompressedAlternateUsage? TextureCompressionMode { get; set; } = null;
+    public bool EnableAdaptivePairVisibility { get; set; } = false;
+    public bool ApplyAdaptiveFilteringToDirectPairs { get; set; } = false;
+    public bool IncludeTriangleCountInAdaptiveVisibility { get; set; } = true;
+    public bool EnableAdaptivePairVisibilityDuringInstancedContent { get; set; } = true;
+    public string[] AdditionalDjSoundFiles { get; set; } = ["dam.scd", "lolo.scd"];
+    public int MaxLoadedPairs { get; set; }
+    public int PairVisibilityUpdateFrequencySeconds { get; set; } = 15;
+    public int MaxPairLoadingVramPercent { get; set; } = 95;
+    public int? MaxPairLoadingSharedMemoryPercent { get; set; }
+    public int? MinPairLoadingFreeMemoryPercent { get; set; }
     public bool ShowPerformanceIndicator { get; set; } = true;
     public bool WarnOnExceedingThresholds { get; set; } = true;
     public bool WarnOnPreferredPermissionsExceedingThresholds { get; set; } = false;
     public int VRAMSizeWarningThresholdMiB { get; set; } = 375;
     public int TrisWarningThresholdThousands { get; set; } = 165;
     public bool AutoPausePlayersExceedingThresholds { get; set; } = false;
+    public bool FilterPairDataExceedingThresholds { get; set; } = true;
     public bool AutoPausePlayersWithPreferredPermissionsExceedingThresholds { get; set; } = false;
     public int VRAMSizeAutoPauseThresholdMiB { get; set; } = 550;
     public int TrisAutoPauseThresholdThousands { get; set; } = 250;
-    public List<string> UIDsToIgnore { get; set; } = new();
     public bool AutoPausePlayersExceedingHeightThresholds { get; set; } = false;
     public bool NoAutoPauseDirectPairs { get; set; } = true;
     public bool WarnOnAutoHeightExceedingThreshold {  get; set; } = false;
     public float MaxHeightMultiplier { get; set; } = 200f;
     public bool MaxHeightManual { get; set; } = false;
     public int MaxHeightAbsolute { get; set; } = 366;
-    public List<string> UIDsToIgnoreForHeightPausing { get; set; } = new();
-    public List<string> UIDsToOverride { get; set; } = new();
     public PauseDuration PauseDurationAutoPauseExceedingThresholds { get; set; } = PauseDuration.Indefinitely;
     public PauseDuration PauseDurationAutoPauseExceedingHeightThresholds { get; set; } = PauseDuration.Indefinitely;
     public bool WarnOnPausedExceedingThresholds { get; set; } = true;

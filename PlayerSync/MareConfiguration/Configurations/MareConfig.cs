@@ -1,8 +1,9 @@
-﻿using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.UI;
 using Microsoft.Extensions.Logging;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.Services.Models;
+using System.Text.Json.Serialization;
 
 namespace MareSynchronos.MareConfiguration.Configurations;
 
@@ -12,6 +13,21 @@ public class MareConfig : IMareConfiguration
     public bool AcceptedAgreement { get; set; } = false;
     public string CacheFolder { get; set; } = string.Empty;
     public bool DisableOptionalPluginWarnings { get; set; } = false;
+    public bool SendCharacterSelectNameNotifications { get; set; } = false;
+    public bool DisableCharacterSelectNameNotifications { get; set; } = false;
+    public bool UseExperimentalRedrawHandler { get; set; } = true;
+    public bool UseExperimentalAudio { get; set; } = true;
+    public bool DebugDisableExperimentalAudioHooks { get; set; } = false;
+    public bool DebugDisableExperimentalRedrawHooks { get; set; } = false;
+    [JsonIgnore]
+    public bool ExperimentalRedrawEnabled => UseExperimentalRedrawHandler && !DebugDisableExperimentalRedrawHooks;
+    [JsonIgnore]
+    public bool ExperimentalAudioEnabled => UseExperimentalAudio && ExperimentalRedrawEnabled && !DebugDisableExperimentalAudioHooks;
+    [JsonIgnore]
+    public bool ExperimentalAudioHooksDisabled => DebugDisableExperimentalAudioHooks || DebugDisableExperimentalRedrawHooks;
+    public bool AutoPlaySongOnTrackSelection { get; set; } = false;
+    public bool DisableDjVisualEffects { get; set; } = false;
+    public bool MuteSyncDjAudio { get; set; } = false;
     public bool ShowPairingRequestNotification { get; set; } = true;
     public bool ShowAvailableBroadcastsNotification { get; set; } = true;
     public bool EnableDtrEntry { get; set; } = false;
@@ -33,6 +49,8 @@ public class MareConfig : IMareConfiguration
     public double MaxLocalCacheInGiB { get; set; } = 40;
     public bool OpenGposeImportOnGposeStart { get; set; } = false;
     public bool OpenPopupOnAdd { get; set; } = true;
+    public bool OpenPopupOnPause { get; set; } = true;
+    public bool AddNotesForTimedPauses { get; set; } = false;
     public int ParallelDownloads { get; set; } = 15;
     public int DownloadSpeedLimitInBytes { get; set; } = 0;
     public DownloadSpeeds DownloadSpeedType { get; set; } = DownloadSpeeds.MBps;
@@ -61,6 +79,10 @@ public class MareConfig : IMareConfiguration
     public bool TransferBarsShowText { get; set; } = true;
     public int TransferBarsWidth { get; set; } = 250;
     public bool UseCompactor { get; set; } = false;
+    public bool EnableSkeletonMappingFix { get; set; } = true;
+    public bool EnableAnimationBindGuard { get; set; } = true;
+    public bool EnableShaderBufferGuard { get; set; } = true;
+    public bool EnableVfxPoolGuard { get; set; } = true;
     public bool DebugStopWhining { get; set; } = false;
     public bool DebugThrottleUploads { get; set; } = false;
     public bool AutoPopulateEmptyNotesFromCharaName { get; set; } = false;
@@ -77,13 +99,13 @@ public class MareConfig : IMareConfiguration
     public bool ShowAnalysisCompactUiColor {  get; set; } = true;
     public bool ShowCompactStats { get; set; } = true;
     public bool FilterAnimations { get; set; } = false;
+    public bool FilterModdedTeleports { get; set; } = false;
     public bool FilterSounds { get; set; } = false;
     public bool FilterVfx { get; set; } = false;
     public bool FilterMods { get; set; } = false;
     public bool FilterMinionsAndMounts { get; set; } = false;
     public bool FilterPets { get; set; } = false;
     public bool DoFilteringBidirectionDirectPairs { get; set; } = true;
-    public List<string> UIDsToOverrideFilter { get; set; } = new();
     public bool OverrideCdnTimeZone { get; set; } = false;
     public string OverrideCdnTimeZoneId { get; set; } = string.Empty;
     public bool IgnoreWarningOverrideCdnTimeZone { get; set; } = false;
@@ -113,6 +135,8 @@ public class MareConfig : IMareConfiguration
     };
     public bool[] SPriority { get; set; } = new bool[5];
     public bool ShowProfileIconByNames { get; set; } = true;
+    public bool ShowVfxIconInUiList { get; set; } = true;
+    public bool ShowSfxIconInUiList { get; set; } = true;
     public bool TargetPairsOnHover { get; set; } = true;
     public TargetType OnHoverTargetType { get; set; } = TargetType.FocusTarget;
     public bool EnableValidationChecks { get; set; } = true;
@@ -128,4 +152,6 @@ public class MareConfig : IMareConfiguration
     public bool AutoPauseDataApplicationWhenPerforming {  get; set; } = true;
     public int MaxUploadTimeMinutes { get; set; } = 10;
     public bool DataHasBeenMigratedToNewDb { get; set; } = false;
+    public bool ColorCodeDirectPairNames { get; set; } = true;
+    public SeStringTextColors DirectPairNameColor { get; set; } = new(Foreground: 0x00AA00FFu);
 }

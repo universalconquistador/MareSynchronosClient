@@ -1,47 +1,51 @@
-﻿using Dalamud.Game.ClientState.Objects.Types;
+﻿using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin;
-using Dalamud.Plugin.Ipc;
+using MareSynchronos.MareConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.PlayerData.Handlers;
+using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.WebAPI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Api;
+using PlayerSync.PlayerData.Pairs;
 using System.Collections.Concurrent;
 
 namespace MareSynchronos.Interop.Ipc;
 
-public class IpcProvider : IHostedService, IMediatorSubscriber
+public partial class IpcProvider : IHostedService, IMediatorSubscriber
 {
-    private static (uint, uint) Version = (1u, 1u);
-
     private readonly ILogger<IpcProvider> _logger;
     private readonly IDalamudPluginInterface _pi;
     private readonly CharaDataManager _charaDataManager;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly ApiController _apiController;
-
-    private ICallGateProvider<(uint, uint)>? _version;
-    private ICallGateProvider<string, IGameObject, bool>? _loadFileProvider;
-    private ICallGateProvider<string, IGameObject, bool>? _loadFilePSProvider;
-    private ICallGateProvider<string, IGameObject, Task<bool>>? _loadFileAsyncProvider;
-    private ICallGateProvider<string, IGameObject, Task<bool>>? _loadFileAsyncPSProvider;
-    private ICallGateProvider<List<nint>>? _handledGameAddresses;
-    private ICallGateProvider<List<nint>>? _handledGameAddressesPS;
-    private ICallGateProvider<string>? _currentCharacterUid;
-    private ICallGateProvider<bool>? _isServiceConnected;
-
+    private readonly MareConfigService _configService;
+    private readonly GroupZoneSyncManager _zoneSyncManager;
+    private readonly PairManager _pairManager;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ConcurrentDictionary<GameObjectHandler, byte> _activeGameObjectHandlers = [];
+    private readonly List<Action> _unregisterIpcs = [];
 
     public MareMediator Mediator { get; init; }
 
-    public IpcProvider(ILogger<IpcProvider> logger, IDalamudPluginInterface pi, CharaDataManager charaDataManager, MareMediator mareMediator, DalamudUtilService dalamudUtil, ApiController apiController)
+    public IpcProvider(ILogger<IpcProvider> logger, IDalamudPluginInterface pi,
+        CharaDataManager charaDataManager, MareMediator mareMediator, DalamudUtilService dalamudUtil,
+        ApiController apiController, PairManager pairManager, PerformanceConfigurationManager performanceConfigurationManager,
+        MareConfigService configService, GroupZoneSyncManager zoneSyncManager)
     {
         _logger = logger;
         _pi = pi;
         _charaDataManager = charaDataManager;
         _dalamudUtil = dalamudUtil;
         _apiController = apiController;
+        _configService = configService;
+        _zoneSyncManager = zoneSyncManager;
+        _pairManager = pairManager;
+        _performanceConfigurationManager = performanceConfigurationManager;
         Mediator = mareMediator;
 
         Mediator.Subscribe<GameObjectHandlerCreatedMessage>(this, (msg) =>
@@ -60,95 +64,140 @@ public class IpcProvider : IHostedService, IMediatorSubscriber
     {
         _logger.LogInformation("Starting IpcProviderService");
 
-        _version = _pi.GetIpcProvider<(uint, uint)>("PlayerSync.Version");
-        _version.RegisterFunc(() => Version);
-        _loadFileProvider = _pi.GetIpcProvider<string, IGameObject, bool>("MareSynchronos.LoadMcdf");
-        _loadFileProvider.RegisterFunc(LoadMcdf);
-        _loadFilePSProvider = _pi.GetIpcProvider<string, IGameObject, bool>("PlayerSync.LoadMcdf");
-        _loadFilePSProvider.RegisterFunc(LoadMcdf);
-        _loadFileAsyncProvider = _pi.GetIpcProvider<string, IGameObject, Task<bool>>("MareSynchronos.LoadMcdfAsync");
-        _loadFileAsyncProvider.RegisterFunc(LoadMcdfAsync);
-        _loadFileAsyncPSProvider = _pi.GetIpcProvider<string, IGameObject, Task<bool>>("PlayerSync.LoadMcdfAsync");
-        _loadFileAsyncPSProvider.RegisterFunc(LoadMcdfAsync);
-        _handledGameAddresses = _pi.GetIpcProvider<List<nint>>("MareSynchronos.GetHandledAddresses");
-        _handledGameAddresses.RegisterFunc(GetHandledAddresses);
-        _handledGameAddressesPS = _pi.GetIpcProvider<List<nint>>("PlayerSync.GetHandledAddresses");
-        _handledGameAddressesPS.RegisterFunc(GetHandledAddresses);
-        _currentCharacterUid = _pi.GetIpcProvider<string>("PlayerSync.GetCurrentCharacterUid");
-        _currentCharacterUid.RegisterFunc(() => _apiController.UID);
-        _isServiceConnected = _pi.GetIpcProvider<bool>("PlayerSync.IsServiceConnected");
-        _isServiceConnected.RegisterFunc(() => _apiController.IsConnected);
+        var version = _pi.GetIpcProvider<(uint, uint)>($"PlayerSync.{nameof(IPlayerSyncApi.Version)}");
+        version.RegisterFunc(() => PlayerSyncApi.LibraryApiVersion);
+        _unregisterIpcs.Add(version.UnregisterFunc);
+
+        RegisterMcdfIpcs("MareSynchronos");
+        var mareHandledAddresses = _pi.GetIpcProvider<List<nint>>("MareSynchronos.GetHandledAddresses");
+        mareHandledAddresses.RegisterFunc(GetHandledAddresses);
+        _unregisterIpcs.Add(mareHandledAddresses.UnregisterFunc);
+
+        RegisterMcdfIpcs("PlayerSync");
+        var playerSyncHandledAddresses = _pi.GetIpcProvider<List<nint>>($"PlayerSync.{nameof(IPlayerSyncApi.GetHandledAddresses)}");
+        playerSyncHandledAddresses.RegisterFunc(GetHandledAddresses);
+        _unregisterIpcs.Add(playerSyncHandledAddresses.UnregisterFunc);
+
+        var currentCharacterUid = _pi.GetIpcProvider<string>($"PlayerSync.{nameof(IPlayerSyncApi.GetCurrentCharacterUid)}");
+        currentCharacterUid.RegisterFunc(() => _apiController.UID);
+        _unregisterIpcs.Add(currentCharacterUid.UnregisterFunc);
+
+        var isServiceConnected = _pi.GetIpcProvider<bool>($"PlayerSync.{nameof(IPlayerSyncApi.IsServiceConnected)}");
+        isServiceConnected.RegisterFunc(() => _apiController.IsConnected);
+        _unregisterIpcs.Add(isServiceConnected.UnregisterFunc);
+
+        var getSendNames = _pi.GetIpcProvider<bool>($"PlayerSync.{nameof(IPlayerSyncApi.GetSendCharacterSelectNameNotifications)}");
+        getSendNames.RegisterFunc(() => _configService.Current.SendCharacterSelectNameNotifications);
+        _unregisterIpcs.Add(getSendNames.UnregisterFunc);
+
+        var setSendNames = _pi.GetIpcProvider<bool, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.SetSendCharacterSelectNameNotifications)}");
+        setSendNames.RegisterFunc(SetSendCharacterSelectNameNotifications);
+        _unregisterIpcs.Add(setSendNames.UnregisterFunc);
+
+        var sendNamesChanged = _pi.GetIpcProvider<bool, object>($"PlayerSync.{nameof(IPlayerSyncApi.SendCharacterSelectNameNotificationsChanged)}");
+        Mediator.Subscribe<SendCharacterSelectNameNotificationsChangedMessage>(this, msg => sendNamesChanged.SendMessage(msg.Enabled));
+
+        var getZoneSyncEnabled = _pi.GetIpcProvider<bool>($"PlayerSync.{nameof(IPlayerSyncApi.GetZoneSyncEnabled)}");
+        getZoneSyncEnabled.RegisterFunc(() => _zoneSyncManager.ZoneSyncEnabled);
+        _unregisterIpcs.Add(getZoneSyncEnabled.UnregisterFunc);
+
+        var setZoneSyncEnabled = _pi.GetIpcProvider<bool, Task<bool>>($"PlayerSync.{nameof(IPlayerSyncApi.SetZoneSyncEnabled)}");
+        setZoneSyncEnabled.RegisterFunc(SetZoneSyncEnabled);
+        _unregisterIpcs.Add(setZoneSyncEnabled.UnregisterFunc);
+
+        var zoneSyncEnabledChanged = _pi.GetIpcProvider<bool, object>($"PlayerSync.{nameof(IPlayerSyncApi.ZoneSyncEnabledChanged)}");
+        Mediator.Subscribe<GroupZoneSetEnableState>(this, msg => zoneSyncEnabledChanged.SendMessage(msg.isEnabled));
+
+        RegisterBlocklistIpcs();
+        RegisterOverrideListIpcs();
+        RegisterPairFilteringIpcs();
 
         _logger.LogInformation("Started IpcProviderService");
-
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
         _logger.LogDebug("Stopping IpcProvider Service");
-        _loadFileProvider?.UnregisterFunc();
-        _loadFilePSProvider?.UnregisterFunc();
-        _loadFileAsyncProvider?.UnregisterFunc();
-        _loadFileAsyncPSProvider?.UnregisterFunc();
-        _handledGameAddresses?.UnregisterFunc();
-        _handledGameAddressesPS?.UnregisterFunc();
-        _currentCharacterUid?.UnregisterFunc();
-        _isServiceConnected?.UnregisterFunc();
-        _version?.UnregisterFunc();
+
+        foreach (var unregister in _unregisterIpcs)
+        {
+            unregister();
+        }
+        _unregisterIpcs.Clear();
         Mediator.UnsubscribeAll(this);
         return Task.CompletedTask;
     }
 
-    private Task<bool> LoadMcdfAsync(string path, IGameObject chara)
+    private Task<bool> SetSendCharacterSelectNameNotifications(bool enabled)
     {
-        if (!_dalamudUtil.IsOnFrameworkThread || chara is not ICharacter character || !character.IsValid())
+        if (_configService.Current.SendCharacterSelectNameNotifications == enabled)
         {
-            return Task.FromResult(false);
+            return Task.FromResult(true);
         }
-        var actor = _dalamudUtil.GetCharacterFromObjectTableByIndex(character.ObjectIndex);
 
-        if (actor == null)
+        _configService.Current.SendCharacterSelectNameNotifications = enabled;
+        Mediator.Publish(new SendCharacterSelectNameNotificationsChangedMessage(enabled));
+
+        // incase this was sent on a framework thread, keep disk I/O off of it
+        return Task.Run(() =>
         {
-            return Task.FromResult(false);
-        }
-        string name = actor.Name.ToString();
+            _configService.Save();
 
-        return Task.Run(() => ApplyFileAsync(path, name));
+            return true;
+        });
     }
 
-    private bool LoadMcdf(string path, IGameObject chara)
+    private Task<bool> SetZoneSyncEnabled(bool enabled)
     {
-        if (!_dalamudUtil.IsOnFrameworkThread || chara is not ICharacter character || !character.IsValid())
+        return _dalamudUtil.RunOnFrameworkThread(() =>
+        {
+            if (enabled && !_zoneSyncManager.ZoneSyncEnabled && !_zoneSyncManager.UserHasConfirmedWarning)
+            {
+                return false;
+            }
+
+            return _zoneSyncManager.SetZoneSyncEnabled(enabled);
+        });
+    }
+
+    private string? GetPlayerUidByIndex(int index)
+    {
+        _dalamudUtil.EnsureIsOnFramework();
+        if (!_apiController.IsConnected || _dalamudUtil.IsZoning)
+        {
+            return null;
+        }
+
+        return GetPlayerUid(_dalamudUtil.GetCharacterFromObjectTableByIndex(index));
+    }
+
+    private async Task<bool> RunForPlayerByName(string playerName, string? world, Func<string, Task<bool>> action)
+    {
+        if (!_apiController.IsConnected || string.IsNullOrWhiteSpace(playerName))
         {
             return false;
         }
-        var actor = _dalamudUtil.GetCharacterFromObjectTableByIndex(character.ObjectIndex);
-        if (actor == null)
-        {
-            return false;
-        }
-        string name = actor.Name.ToString();
-        _ = Task.Run(() => ApplyFileAsync(path, name));
 
-        return true;
+        string? uid = await _dalamudUtil.RunOnFrameworkThread(() => GetPlayerUid(_dalamudUtil.FindUniquePlayerByNameOnFramework(playerName.Trim(), world?.Trim()))).ConfigureAwait(false);
+
+        return uid != null && await action(uid).ConfigureAwait(false);
     }
 
-    private async Task<bool> ApplyFileAsync(string path, string name)
+    private string? GetPlayerUid(ICharacter? character)
     {
-        var header = await _charaDataManager.LoadMcdf(path).ConfigureAwait(false);
-        _charaDataManager.McdfApplyToTarget(name, header);
+        if (character is not IPlayerCharacter || character.Address == nint.Zero)
+        {
+            return null;
+        }
 
-        return true;
+        string ident = _dalamudUtil.GetHashedCIDFromPlayerPointer(character.Address);
+
+        return _pairManager.TryGetPairByIdent(ident, out var pair) && pair is { IsOnline: true } ? pair.UserData.UID : null;
     }
 
     private List<nint> GetHandledAddresses()
     {
-        if (!_dalamudUtil.IsOnFrameworkThread)
-        {
-            return [];
-        }
-
-        return _activeGameObjectHandlers.Keys.Select(g => g.GetAddressFromFramework()).Where(address => address != nint.Zero).Distinct().ToList();
+        return _dalamudUtil.GetPlayerAddressesOnFramework(_activeGameObjectHandlers.Select(entry => entry.Key.ContentId));
     }
 }

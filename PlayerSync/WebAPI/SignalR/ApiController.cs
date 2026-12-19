@@ -11,7 +11,7 @@ using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI.SignalR;
 using MareSynchronos.WebAPI.SignalR.Utils;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -38,10 +38,14 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
     private readonly HttpClientProvider _httpClientProvider;
     private readonly FileCacheManager _fileCacheManager;
     private readonly CancellationToken _applicationStopping;
-    private CancellationTokenSource _connectionCancellationTokenSource;
+    private readonly Lock _connectionLock = new();
+    private readonly HashSet<Task> _connectionTasks = [];
+    private CancellationTokenSource? _connectionAttempt;
+    private CancellationTokenSource? _hubLifetime;
     private ConnectionDto? _connectionDto;
     private bool _doNotNotifyOnNextInfo = false;
     private CancellationTokenSource? _healthCheckTokenSource = new();
+    private Task _healthCheckTask = Task.CompletedTask;
     private bool _initialized;
     private string? _lastUsedToken;
     private HubConnection? _mareHub;
@@ -58,7 +62,6 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         _serverManager = serverManager;
         _tokenProvider = tokenProvider;
         _mareConfigService = mareConfigService;
-        _connectionCancellationTokenSource = new CancellationTokenSource();
         _gatewayUtils = new(logger);
         _httpClientProvider = httpClientProvider;
         _fileCacheManager = fileCacheManager;
@@ -70,11 +73,11 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         Mediator.Subscribe<HubReconnectedMessage>(this, (msg) => _ = MareHubOnReconnectedAsync());
         Mediator.Subscribe<HubReconnectingMessage>(this, (msg) => MareHubOnReconnecting(msg.Exception));
         Mediator.Subscribe<CyclePauseMessage>(this, (msg) => _ = CyclePauseAsync(msg.UserData));
-        Mediator.Subscribe<PauseMessage>(this, (msg) => _ = PauseAsync(msg.UserData, msg.Reason, msg.PauseDuration));
+        Mediator.Subscribe<PauseMessage>(this, RequestPause);
         Mediator.Subscribe<UnPauseMessage>(this, (msg) => _ = UnPauseAsync(msg.UserData, msg.Notification));
-        Mediator.Subscribe<UserPairStickyPauseAndRemoveMessage>(this, (msg) => _ = UserPairStickyPauseAndRemove(msg.UserData));
         Mediator.Subscribe<ZoneSwitchEndMessage>(this, (msg) => _ = PauseServerConnection());
         Mediator.Subscribe<ResumeSyncMessage>(this, (msg) => _ = ResumeServerConnection());
+        Mediator.Subscribe<MoodlesRemoteMessage>(this, (msg) => _ = SendMoodlesRemoteApply(msg.Address, msg.Data));
 
         ServerState = ServerState.Offline;
 
@@ -85,6 +88,8 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
     }
 
     public string AuthFailureMessage { get; private set; } = string.Empty;
+
+    public DateTime? AuthTokenValidUntilUtc => _tokenProvider.CurrentTokenValidUntilUtc;
 
     public Version CurrentClientVersion => _connectionDto?.CurrentClientVersion ?? new Version(0, 0, 0);
 
@@ -118,10 +123,9 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
     public string UID => _connectionDto?.User.UID ?? string.Empty;
     
-    public async Task<bool> CheckClientHealth()
-    {
-        return await _mareHub!.InvokeAsync<bool>(nameof(CheckClientHealth)).ConfigureAwait(false);
-    }
+    public Task<bool> CheckClientHealth() => CheckClientHealth(_mareHub!, _applicationStopping);
+
+    private static Task<bool> CheckClientHealth(HubConnection hub, CancellationToken token) => hub.InvokeAsync<bool>(nameof(IMareHub.CheckClientHealth), token);
 
     public bool UserRequestedFullPause { get; set; }
     
@@ -145,29 +149,83 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         await CreateConnectionsAsync().ConfigureAwait(false);
     }
 
-    public async Task CreateConnectionsAsync()
+    public Task CreateConnectionsAsync() => RunConnectionTaskAsync(ConnectAsync, replace: true);
+
+    public Task RenewOAuthAsync(ServerStorage server) => RunConnectionTaskAsync(async ct =>
     {
-        if (_applicationStopping.IsCancellationRequested)
+        if (await _tokenProvider.TryUpdateOAuth2LoginTokenAsync(server, ct, forced: true).ConfigureAwait(false))
         {
-            return;
+            await CreateConnectionsAsync().ConfigureAwait(false);
+        }
+        else
+        {
+            Logger.LogWarning("Manual OAuth2 login token renewal was rejected");
+        }
+    });
+
+    private async Task RunConnectionTaskAsync(Func<CancellationToken, Task> action, bool replace = false)
+    {
+        Task work;
+        Task superseded = Task.CompletedTask;
+        CancellationTokenSource? attempt = null;
+        lock (_connectionLock)
+        {
+            if (_applicationStopping.IsCancellationRequested) return;
+            if (replace)
+            {
+                superseded = _connectionAttempt?.CancelAsync() ?? Task.CompletedTask;
+                _connectionAttempt = attempt = CancellationTokenSource.CreateLinkedTokenSource(_applicationStopping);
+            }
+
+            var token = attempt?.Token ?? _applicationStopping;
+            work = Task.WhenAll(superseded, Task.Run(() => action(token), token));
+            _connectionTasks.Add(work);
         }
 
+        try
+        {
+            await work.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_applicationStopping.IsCancellationRequested || attempt?.IsCancellationRequested == true)
+        {
+            //
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Connection operation failed");
+        }
+        finally
+        {
+            lock (_connectionLock)
+            {
+                _connectionTasks.Remove(work);
+                if (_connectionAttempt == attempt)
+                {
+                    _connectionAttempt = null;
+                }
+            }
+
+            attempt?.Dispose();
+        }
+    }
+
+    private async Task ConnectAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         Logger.LogDebug("CreateConnections called");
 
-        // Check if the server is "paused", meaning we're manually disconnected from the service
         if (_serverManager.CurrentServer?.FullPause ?? true)
         {
             Logger.LogInformation("Not recreating Connection, paused");
-            _connectionDto = null;
-            await StopConnectionAsync(ServerState.Disconnected).ConfigureAwait(false);
-            _connectionCancellationTokenSource?.Cancel();
+            await StopConnectionAsync(ServerState.Disconnected, token).ConfigureAwait(false);
+
             return;
         }
 
-        ServerState previosState = ServerState;
+        ServerState previousState = ServerState;
         try
         {
-            while (!_applicationStopping.IsCancellationRequested)
+            while (!token.IsCancellationRequested)
             {
                 var databaseStatus = _fileCacheManager.DatabaseStatus;
                 if (databaseStatus.State is DatabaseState.Stopping or DatabaseState.Stopped)
@@ -195,25 +253,29 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                     Logger.LogTrace("Database is not ready yet, waiting to create server connection...");
                 }
 
-                await Task.Delay(250, _applicationStopping).ConfigureAwait(false);
+                await Task.Delay(250, token).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (_applicationStopping.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             return;
         }
 
-        if (_applicationStopping.IsCancellationRequested)
+        if (token.IsCancellationRequested)
         {
             return;
         }
 
-        ServerState = previosState;
+        ServerState = previousState;
 
         var proxyServer = _serverManager.UseServiceGatewayProxy ? !string.IsNullOrWhiteSpace(_serverManager.ServiceGatewayProxyHost) ? _serverManager.CurrentProxyServer : null : null;
         if (proxyServer != null)
         {
-            bool isGatewayAvailable = await _gatewayUtils.TryValidateServiceGateway(_serverManager.ServiceGatewayProxyHost, _serverManager.ServiceDomain).ConfigureAwait(false);
+            bool isGatewayAvailable = await _gatewayUtils.TryValidateServiceGateway(_serverManager.ServiceGatewayProxyHost, _serverManager.ServiceDomain, token).ConfigureAwait(false);
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
             if (!isGatewayAvailable)
             {
                 Logger.LogWarning("Auth/files service gateway configured but unavailable! {proxy}", proxyServer);
@@ -229,78 +291,60 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         }
         _httpClientProvider.RecreateHttpClient(proxyServer);
 
-        if (!_serverManager.CurrentServer.UseOAuth2)
+        var server = _serverManager.CurrentServer;
+        var (configured, multi) = await _dalamudUtil.RunOnFrameworkThread(() =>
         {
-            var secretKey = _serverManager.GetSecretKey(out bool multi);
-            if (multi)
-            {
-                Logger.LogWarning("Multiple secret keys for current character");
-                _connectionDto = null;
-                Mediator.Publish(new NotificationMessage("Multiple Identical Characters detected", "Your Service configuration has multiple characters with the same name and world set up. Delete the duplicates in the character management to be able to connect to PlayerSync.",
-                    NotificationType.Error));
-                await StopConnectionAsync(ServerState.MultiChara).ConfigureAwait(false);
-                _connectionCancellationTokenSource?.Cancel();
-                return;
-            }
+            bool multiple;
+            var valid = server.UseOAuth2 ? _serverManager.GetOAuth2(out multiple).HasValue : !_serverManager.GetSecretKey(out multiple).IsNullOrEmpty();
 
-            if (secretKey.IsNullOrEmpty())
-            {
-                Logger.LogWarning("No secret key set for current character");
-                _connectionDto = null;
-                await StopConnectionAsync(ServerState.NoSecretKey).ConfigureAwait(false);
-                _connectionCancellationTokenSource?.Cancel();
-                return;
-            }
-        }
-        else
+            return (valid, multiple);
+        }, token).ConfigureAwait(false);
+
+        token.ThrowIfCancellationRequested();
+
+        if (server != _serverManager.CurrentServer)
         {
-            var oauth2 = _serverManager.GetOAuth2(out bool multi);
-            if (multi)
-            {
-                Logger.LogWarning("Multiple secret keys for current character");
-                _connectionDto = null;
-                Mediator.Publish(new NotificationMessage("Multiple Identical Characters detected", "Your Service configuration has multiple characters with the same name and world set up. Delete the duplicates in the character management to be able to connect to PlayerSync.",
-                    NotificationType.Error));
-                await StopConnectionAsync(ServerState.MultiChara).ConfigureAwait(false);
-                _connectionCancellationTokenSource?.Cancel();
-                return;
-            }
-
-            if (!oauth2.HasValue)
-            {
-                Logger.LogWarning("No UID/OAuth set for current character");
-                _connectionDto = null;
-                await StopConnectionAsync(ServerState.OAuthMisconfigured).ConfigureAwait(false);
-                _connectionCancellationTokenSource?.Cancel();
-                return;
-            }
-
-            if (!await _tokenProvider.TryUpdateOAuth2LoginTokenAsync(_serverManager.CurrentServer).ConfigureAwait(false))
-            {
-                Logger.LogWarning("OAuth2 login token could not be updated");
-                _connectionDto = null;
-                await StopConnectionAsync(ServerState.OAuthLoginTokenStale).ConfigureAwait(false);
-                _connectionCancellationTokenSource?.Cancel();
-                return;
-            }
+            return;
         }
 
-        await StopConnectionAsync(ServerState.Disconnected).ConfigureAwait(false);
+        if (multi)
+        {
+            Logger.LogWarning("Multiple logins for current character");
+            Mediator.Publish(new NotificationMessage("Multiple Identical Characters detected", "Your Service configuration has multiple characters with the same name and world set up. Delete the duplicates in the character management to be able to connect to PlayerSync.",
+                NotificationType.Error));
+            await StopConnectionAsync(ServerState.MultiChara, token).ConfigureAwait(false);
 
+            return;
+        }
+
+        if (!configured)
+        {
+            Logger.LogWarning("No login configured for current character");
+            await StopConnectionAsync(server.UseOAuth2 ? ServerState.OAuthMisconfigured : ServerState.NoSecretKey, token).ConfigureAwait(false);
+
+            return;
+        }
+
+        if (server.UseOAuth2 && !await _tokenProvider.TryUpdateOAuth2LoginTokenAsync(server, token).ConfigureAwait(false))
+        {
+            Logger.LogWarning("OAuth2 login token could not be updated");
+            await StopConnectionAsync(ServerState.OAuthLoginTokenStale, token).ConfigureAwait(false);
+
+            return;
+        }
+
+        await StopConnectionAsync(ServerState.Disconnected, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
         Logger.LogInformation("Recreating Connection");
-        Mediator.Publish(new EventMessage(new Services.Events.Event(nameof(ApiController), Services.Events.EventSeverity.Informational,
-            $"Starting Connection to {_serverManager.CurrentServer.ServerName}")));
-
-        _connectionCancellationTokenSource?.Cancel();
-        _connectionCancellationTokenSource?.Dispose();
-        _connectionCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_applicationStopping);
-        var token = _connectionCancellationTokenSource.Token;
+        Mediator.Publish(new EventMessage(new Services.Events.Event(nameof(ApiController), Services.Events.EventSeverity.Informational, $"Starting Connection to {server.ServerName}")));
         while (ServerState is not ServerState.Connected && !token.IsCancellationRequested)
         {
             AuthFailureMessage = string.Empty;
 
-            await StopConnectionAsync(ServerState.Disconnected).ConfigureAwait(false);
+            await StopConnectionAsync(ServerState.Disconnected, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             ServerState = ServerState.Connecting;
+            int? pairLoad = null;
 
             try
             {
@@ -308,7 +352,9 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
                 try
                 {
-                    _lastUsedToken = await _tokenProvider.GetOrUpdateToken(token).ConfigureAwait(false);
+                    var authToken = await _tokenProvider.GetOrUpdateToken(token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    _lastUsedToken = authToken;
                 }
                 catch (MareAuthFailureException ex)
                 {
@@ -316,7 +362,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                     throw new HttpRequestException("Error during authentication", ex, System.Net.HttpStatusCode.Unauthorized);
                 }
 
-                while (!await _dalamudUtil.GetIsPlayerPresentAsync().ConfigureAwait(false) && !token.IsCancellationRequested)
+                while (!await _dalamudUtil.RunOnFrameworkThread(_dalamudUtil.GetIsPlayerPresent, token).ConfigureAwait(false))
                 {
                     Logger.LogDebug("Player not loaded in yet, waiting");
                     await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
@@ -347,6 +393,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                             Logger.LogError(ex, "Failed to resolve gateways!");
                         }
 
+                        token.ThrowIfCancellationRequested();
                         if (resolvedGateway is null)
                             Logger.LogWarning("Failed to resolve a valid gateway, defaulting to main service URI.");
 
@@ -358,36 +405,41 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                     ServerState = ServerState.Connecting;
                 }
 
-                _mareHub = _hubFactory.GetOrCreate(token);
-                InitializeApiHooks();
+                pairLoad = await _pairManager.BeginPairLoadAsync().ConfigureAwait(false);
+                HubConnection hub;
+                lock (_connectionLock)
+                {
+                    token.ThrowIfCancellationRequested();
+                    _hubLifetime = CancellationTokenSource.CreateLinkedTokenSource(_applicationStopping);
+                    hub = _mareHub = _hubFactory.GetOrCreate(_hubLifetime.Token);
+                    InitializeApiHooks();
+                }
 
-                await _mareHub.StartAsync(token).ConfigureAwait(false);
-
-                _connectionDto = await GetConnectionDto().ConfigureAwait(false);
-
-                ServerState = ServerState.Connected;
+                await hub.StartAsync(token).ConfigureAwait(false);
+                var dto = await GetConnectionDtoAsync(hub, token, publishConnected: true).ConfigureAwait(false);
 
                 var currentClientVer = Assembly.GetExecutingAssembly().GetName().Version!;
 
-                if (_connectionDto.ServerVersion != IMareHub.ApiVersion)
+                if (dto.ServerVersion != IMareHub.ApiVersion)
                 {
-                    if (_connectionDto.CurrentClientVersion > currentClientVer)
+                    if (dto.CurrentClientVersion > currentClientVer)
                     {
                         Mediator.Publish(new NotificationMessage("Client incompatible",
                             $"Your client is outdated ({currentClientVer.Major}.{currentClientVer.Minor}.{currentClientVer.Build}), current is: " +
-                            $"{_connectionDto.CurrentClientVersion.Major}.{_connectionDto.CurrentClientVersion.Minor}.{_connectionDto.CurrentClientVersion.Build}. " +
+                            $"{dto.CurrentClientVersion.Major}.{dto.CurrentClientVersion.Minor}.{dto.CurrentClientVersion.Build}. " +
                             $"This client version is incompatible and will not be able to connect. Please update your PlayerSync client.",
                             NotificationType.Error));
                     }
-                    await StopConnectionAsync(ServerState.VersionMisMatch).ConfigureAwait(false);
+                    await StopConnectionAsync(ServerState.VersionMisMatch, token).ConfigureAwait(false);
+
                     return;
                 }
 
-                //if (_connectionDto.CurrentClientVersion > currentClientVer)
+                //if (dto.CurrentClientVersion > currentClientVer)
                 //{
                 //    Mediator.Publish(new NotificationMessage("Client outdated",
                 //        $"There is a new PlayerSync client available: " +
-                //        $"{_connectionDto.CurrentClientVersion.Major}.{_connectionDto.CurrentClientVersion.Minor}.{_connectionDto.CurrentClientVersion.Build}.",
+                //        $"{dto.CurrentClientVersion.Major}.{dto.CurrentClientVersion.Minor}.{dto.CurrentClientVersion.Build}.",
                 //        NotificationType.Warning));
                 //}
 
@@ -441,22 +493,30 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                            NotificationType.Warning));
                 }
 
-                await LoadIninitialPairsAsync().ConfigureAwait(false);
-                await LoadOnlinePairsAsync().ConfigureAwait(false);
+                if (!await LoadPairsAsync(pairLoad.Value, token).ConfigureAwait(false))
+                {
+                    return;
+                }
+
+                pairLoad = null;
+                EnsureCurrentHub(hub, token);
                 Mediator.Publish(new GroupZoneSyncUpdateMessage());
             }
             catch (OperationCanceledException)
             {
                 Logger.LogWarning("Connection attempt cancelled");
+
                 return;
             }
             catch (HttpRequestException ex)
             {
+                token.ThrowIfCancellationRequested();
                 Logger.LogWarning(ex, "HttpRequestException on Connection");
 
                 if (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 {
-                    await StopConnectionAsync(ServerState.Unauthorized).ConfigureAwait(false);
+                    await StopConnectionAsync(ServerState.Unauthorized, token).ConfigureAwait(false);
+
                     return;
                 }
 
@@ -466,16 +526,30 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             }
             catch (InvalidOperationException ex)
             {
+                token.ThrowIfCancellationRequested();
                 Logger.LogWarning(ex, "InvalidOperationException on connection");
-                await StopConnectionAsync(ServerState.Disconnected).ConfigureAwait(false);
+                await StopConnectionAsync(ServerState.Disconnected, token).ConfigureAwait(false);
+
                 return;
             }
             catch (Exception ex)
             {
+                token.ThrowIfCancellationRequested();
                 Logger.LogWarning(ex, "Exception on Connection");
+                if (pairLoad.HasValue && ServerState == ServerState.Connected)
+                {
+                    ServerState = ServerState.Reconnecting;
+                }
 
                 Logger.LogInformation("Failed to establish connection, retrying");
                 await Task.Delay(TimeSpan.FromSeconds(new Random().Next(5, 20)), token).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (pairLoad.HasValue)
+                {
+                    await _pairManager.CancelPairLoadAsync(pairLoad.Value).ConfigureAwait(false);
+                }
             }
         }
     }
@@ -486,12 +560,16 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
     public Task CyclePauseAsync(UserData userData)
     {
-        CancellationTokenSource cts = new();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_applicationStopping);
         cts.CancelAfter(TimeSpan.FromSeconds(5));
         _ = Task.Run(async () =>
         {
-            var pair = _pairManager.GetOnlineUserPairs().Single(p => p.UserPair != null && p.UserData == userData);
-            var perm = pair.UserPair!.OwnPermissions;
+            if (!_pairManager.TryGetPairByUserData(userData, out var pair) || pair is not { IsOnline: true } || pair.UserData != userData)
+            {
+                return;
+            }
+
+            var perm = pair.UserPair.OwnPermissions;
             perm.SetPaused(paused: true);
             await UserSetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
             // wait until it's changed
@@ -510,28 +588,64 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         return Task.CompletedTask;
     }
 
-    public async Task PauseAsync(UserData userData, PauseReason reason, PauseDuration? pauseDuration)
+    private void RequestPause(PauseMessage request)
     {
+        var isTimed = request.PauseDuration != null && request.PauseDuration != PauseDuration.Indefinitely;
+        if ((request.Reason is PauseReason.Manual or PauseReason.Permanent) && _mareConfigService.Current.OpenPopupOnPause && (!isTimed || _mareConfigService.Current.AddNotesForTimedPauses))
+        {
+            Mediator.Publish(new OpenPauseUserPopupMessage(request));
+
+            return;
+        }
+
+        _ = PauseAsync(request);
+    }
+
+    public async Task PauseAsync(PauseMessage request, string pauseNote = "")
+    {
+        var userData = request.UserData;
+        var reason = request.Reason;
+        var pauseDuration = request.PauseDuration;
         Logger.LogTrace("{methodName} {userData} {reason} {pauseDuration}", nameof(PauseAsync), userData, reason, pauseDuration);
 
         var uid = userData.UID;
         var pair = _pairManager.GetPairByUID(userData.UID);
-        if (pair == null)
+        if (pair == null) // we don't actually have a pair for this user
         {
             Logger.LogWarning("Called to pause pair but UID not found: {uid}", uid);
 
             return;
         }
 
-        var perm = pair.UserPair!.OwnPermissions;
+        var perm = request.Permissions ?? pair.UserPair!.OwnPermissions;
         perm.SetPaused(paused: true);
+        // Sticky permissions preserve the pause across Syncshell permission changes.
+        if (reason == PauseReason.Permanent || request.SetSticky)
+        {
+            perm.SetSticky(sticky: true);
+        }
+
         await UserSetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
 
-        _serverManager.SetPauseReasonForUid(uid, reason);
-        if (pauseDuration != null && pauseDuration != PauseDuration.Indefinitely)
+        lock (_blockedPairsLock)
         {
-            _serverManager.SetPauseTimeoutForUid(uid, pauseDuration.Value);
+            if (_pairManager.GetPairByUID(uid) != pair)
+            {
+                return;
+            }
+
+            _serverManager.SetPauseReasonForUid(uid, reason, pauseNote: pauseNote);
+            if (reason != PauseReason.Permanent && pauseDuration != null && pauseDuration != PauseDuration.Indefinitely)
+            {
+                _serverManager.SetPauseTimeoutForUid(uid, pauseDuration.Value);
+            }
+            else if (reason is PauseReason.Manual or PauseReason.Permanent)
+            {
+                _serverManager.RemovePendingPauseForUid(uid);
+            }
         }
+
+        request.OnPaused?.Invoke();
     }
 
     public async Task UnPauseAsync(UserData userData, bool notification = false)
@@ -539,6 +653,11 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         Logger.LogTrace("{methodName} {userData} {notification}", nameof(UnPauseAsync), userData, notification);
 
         var uid = userData.UID;
+        if (notification && (!_serverManager.GetPendingPausedPairUIDs().TryGetValue(uid, out var pausedUntil) || pausedUntil > DateTimeOffset.UtcNow))
+        {
+            return;
+        }
+
         var pair = _pairManager.GetPairByUID(uid);
         if (pair == null)
         {
@@ -559,48 +678,97 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         }
     }
 
-    // Perma pause is basically like blacklisting a user on sync
-    public async Task UserPairStickyPauseAndRemove(UserData userData)
+    public Task<ConnectionDto> GetConnectionDto() => GetConnectionDtoAsync(_mareHub!, _applicationStopping, publishConnected: true);
+
+    private async Task<ConnectionDto> GetConnectionDtoAsync(HubConnection hub, CancellationToken token, bool publishConnected)
     {
-        var pair = _pairManager.GetPairByUID(userData.UID);
-        if (pair is null) // we don't actually have a pair for this user
+        var serviceUrl = _serverManager.RealApiUrl;
+        var dto = await hub.InvokeAsync<ConnectionDto>(nameof(IMareHub.GetConnectionDto), token).ConfigureAwait(false);
+        lock (_connectionLock)
         {
-            UserPermissions newPerms = new();
-            newPerms.SetSticky(true);
-            newPerms.SetPaused(true);
-            newPerms.SetDisableAnimations(true);
-            newPerms.SetDisableSounds(true);
-            newPerms.SetDisableVFX(true);
-            await UserSetPairPermissions(new UserPermissionsDto(userData, newPerms)).ConfigureAwait(false);
-            return;
+            EnsureCurrentHub(hub, token);
+            lock (_blockedPairsLock)
+            {
+                _blockedPairs = null;
+                _blockedPairsUnavailable = false;
+                _blockedPairsListTask = null;
+            }
+
+            _termsOfServiceRequest = FetchTermsOfServiceAsync(serviceUrl, _hubLifetime!.Token);
+            _motdRequest = FetchMotdAsync(serviceUrl, _hubLifetime.Token);
+            _connectionDto = dto;
+            if (publishConnected && dto.ServerVersion == IMareHub.ApiVersion)
+            {
+                ServerState = ServerState.Connected;
+                Mediator.Publish(new ConnectedMessage(dto));
+            }
         }
-        var perm = pair.UserPair!.OwnPermissions;
-        perm.SetPaused(paused: true);
-        perm.SetSticky(sticky: true);
-        await UserSetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
-        await UserRemovePair(new(userData)).ConfigureAwait(false);
-        _serverManager.SetPauseReasonForUid(userData.UID, PauseReason.Permanent);
+
+        return dto;
     }
 
-    public Task<ConnectionDto> GetConnectionDto() => GetConnectionDtoAsync(true);
-
-    public async Task<ConnectionDto> GetConnectionDtoAsync(bool publishConnected)
+    private void EnsureCurrentHub(HubConnection hub, CancellationToken token)
     {
-        var dto = await _mareHub!.InvokeAsync<ConnectionDto>(nameof(GetConnectionDto)).ConfigureAwait(false);
-        if (publishConnected) Mediator.Publish(new ConnectedMessage(dto));
-        return dto;
+        token.ThrowIfCancellationRequested();
+        _applicationStopping.ThrowIfCancellationRequested();
+        if (_mareHub != hub || _hubLifetime?.IsCancellationRequested != false)
+        {
+            throw new OperationCanceledException("Connection was replaced", token);
+        }
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        UnsubscribeAll();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        Task work;
+        lock (_connectionLock)
+        {
+            work = Task.WhenAll(Task.WhenAll(_connectionTasks), _healthCheckTask, _termsOfServiceRequest ?? Task.CompletedTask, _motdRequest ?? Task.CompletedTask);
+        }
+
+        await StopConnectionAsync(ServerState.Disconnected, default, timeout.Token).ConfigureAwait(false);
+        try
+        {
+            await work.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_applicationStopping.IsCancellationRequested)
+        {
+            if (!work.IsCompleted)
+            {
+                Logger.LogWarning("Stopped waiting for pending connection, health check or service document requests during shutdown");
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Connection work failed during shutdown");
+        }
     }
 
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-
-        _healthCheckTokenSource?.Cancel();
-        _ = Task.Run(async () => await StopConnectionAsync(ServerState.Disconnected).ConfigureAwait(false));
-        _connectionCancellationTokenSource?.Cancel();
+        _healthCheckTokenSource?.Dispose();
+        _hubLifetime?.Dispose();
     }
 
-    private async Task ClientHealthCheckAsync(CancellationToken ct)
+    private static Uri GetServiceDocumentUri(string serviceUrl, string documentPath)
+    {
+        var endpoint = new UriBuilder(serviceUrl);
+        endpoint.Scheme = endpoint.Scheme switch
+        {
+            "ws" => Uri.UriSchemeHttp,
+            "wss" => Uri.UriSchemeHttps,
+            _ => endpoint.Scheme,
+        };
+        endpoint.Path = endpoint.Path.TrimEnd('/') + "/" + documentPath;
+        endpoint.Query = string.Empty;
+        endpoint.Fragment = string.Empty;
+        return endpoint.Uri;
+    }
+
+    private async Task ClientHealthCheckAsync(HubConnection hub, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && _mareHub != null)
         {
@@ -608,35 +776,33 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             Logger.LogDebug("Checking Client Health State");
 
             bool requireReconnect = await RefreshTokenAsync(ct).ConfigureAwait(false);
+            if (requireReconnect)
+            {
+                continue;
+            }
 
-            if (requireReconnect) break;
-
-            _ = await CheckClientHealth().ConfigureAwait(false);
+            _ = await CheckClientHealth(hub, ct).ConfigureAwait(false);
         }
     }
 
-    private void DalamudUtilOnLogIn()
+    private void DalamudUtilOnLogIn() => _ = RunConnectionTaskAsync(async token =>
     {
-        var charaName = _dalamudUtil.GetPlayerNameAsync().GetAwaiter().GetResult();
-        var worldId = _dalamudUtil.GetHomeWorldIdAsync().GetAwaiter().GetResult();
+        var (charaName, worldId) = await _dalamudUtil.RunOnFrameworkThread(() => (_dalamudUtil.GetPlayerName(), _dalamudUtil.GetHomeWorldId()), token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
         var auth = _serverManager.CurrentServer.Authentications.Find(f => string.Equals(f.CharacterName, charaName, StringComparison.Ordinal) && f.WorldId == worldId);
         if (auth?.AutoLogin ?? false)
         {
             Logger.LogInformation("Logging into {chara}", charaName);
-            _ = Task.Run(CreateConnectionsAsync);
+            await ConnectAsync(token).ConfigureAwait(false);
         }
         else
         {
             Logger.LogInformation("Not logging into {chara}, auto login disabled", charaName);
-            _ = Task.Run(async () => await StopConnectionAsync(ServerState.NoAutoLogon).ConfigureAwait(false));
+            await StopConnectionAsync(ServerState.NoAutoLogon, token).ConfigureAwait(false);
         }
-    }
+    }, replace: true);
 
-    private void DalamudUtilOnLogOut()
-    {
-        _ = Task.Run(async () => await StopConnectionAsync(ServerState.Disconnected).ConfigureAwait(false));
-        ServerState = ServerState.Offline;
-    }
+    private void DalamudUtilOnLogOut() => _ = RunConnectionTaskAsync(token => StopConnectionAsync(ServerState.Offline, token), replace: true);
 
     private void InitializeApiHooks()
     {
@@ -688,42 +854,37 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
         _healthCheckTokenSource?.Cancel();
         _healthCheckTokenSource?.Dispose();
-        _healthCheckTokenSource = new CancellationTokenSource();
-        _ = ClientHealthCheckAsync(_healthCheckTokenSource.Token);
+        _healthCheckTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_applicationStopping);
+        _healthCheckTask = ClientHealthCheckAsync(_mareHub, _healthCheckTokenSource.Token);
 
         _initialized = true;
     }
 
-    private async Task LoadIninitialPairsAsync()
+    private async Task<bool> LoadPairsAsync(int version, CancellationToken token)
     {
-        foreach (var entry in await GroupsGetAll().ConfigureAwait(false))
+        token.ThrowIfCancellationRequested();
+        var groups = await GroupsGetAll(token).ConfigureAwait(false);
+        var pairs = await UserGetPairedClients(token).ConfigureAwait(false);
+        await RefreshBlockedPairsAsync(token: token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (!await _pairManager.BeginOnlinePairLoadAsync(version).ConfigureAwait(false))
         {
-            Logger.LogDebug("Group: {entry}", entry);
-            _pairManager.AddGroup(entry);
+            return false;
         }
 
-        foreach (var userPair in await UserGetPairedClients().ConfigureAwait(false))
-        {
-            Logger.LogDebug("Individual Pair: {userPair}", userPair);
-            _pairManager.AddUserPair(userPair);
-        }
-    }
-
-    private async Task LoadOnlinePairsAsync()
-    {
-        _pairManager.DeferRecreate = true;
-        foreach (var entry in await UserGetOnlinePairs(null).ConfigureAwait(false))
-        {
-            Logger.LogDebug("Pair online: {pair}", entry);
-            _pairManager.MarkPairOnline(entry, sendNotif: false);
-        }
-        _pairManager.DeferRecreate = false;
-        _pairManager.RecreateLazy();
+        var online = await UserGetOnlinePairs(null, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return await _pairManager.CompletePairLoadAsync(version, groups, pairs, online).ConfigureAwait(false);
     }
 
     private void MareHubOnClosed(Exception? arg)
     {
+        if (_applicationStopping.IsCancellationRequested || _mareHub == null)
+        {
+            return;
+        }
         _healthCheckTokenSource?.Cancel();
+        _hubLifetime?.Cancel();
         Mediator.Publish(new DisconnectedMessage());
         ServerState = ServerState.Offline;
         if (arg != null)
@@ -736,34 +897,80 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         }
     }
 
-    private async Task MareHubOnReconnectedAsync()
+    private Task MareHubOnReconnectedAsync()
     {
-        ServerState = ServerState.Reconnecting;
+        lock (_connectionLock)
+        {
+            if (_mareHub is not { } hub || _hubLifetime == null) return Task.CompletedTask;
+            var token = _hubLifetime.Token;
+
+            return RunConnectionTaskAsync(_ => ReconnectAsync(hub, token));
+        }
+    }
+
+    private async Task ReconnectAsync(HubConnection hub, CancellationToken token)
+    {
+        int? pairLoad = null;
         try
         {
-            InitializeApiHooks();
-            _connectionDto = await GetConnectionDtoAsync(publishConnected: false).ConfigureAwait(false);
-            if (_connectionDto.ServerVersion != IMareHub.ApiVersion)
+            lock (_connectionLock)
             {
-                await StopConnectionAsync(ServerState.VersionMisMatch).ConfigureAwait(false);
+                EnsureCurrentHub(hub, token);
+                ServerState = ServerState.Reconnecting;
+            }
+
+            pairLoad = await _pairManager.BeginPairLoadAsync().ConfigureAwait(false);
+            lock (_connectionLock)
+            {
+                EnsureCurrentHub(hub, token);
+                InitializeApiHooks();
+            }
+
+            var dto = await GetConnectionDtoAsync(hub, token, publishConnected: false).ConfigureAwait(false);
+            if (dto.ServerVersion != IMareHub.ApiVersion)
+            {
+                await StopConnectionAsync(ServerState.VersionMisMatch, token).ConfigureAwait(false);
+
                 return;
             }
-            ServerState = ServerState.Connected;
-            await LoadIninitialPairsAsync().ConfigureAwait(false);
-            await LoadOnlinePairsAsync().ConfigureAwait(false);
-            Mediator.Publish(new GroupZoneSyncUpdateMessage());
-            Mediator.Publish(new ConnectedMessage(_connectionDto));
+
+            lock (_connectionLock)
+            {
+                EnsureCurrentHub(hub, token);
+                ServerState = ServerState.Connected;
+            }
+            if (!await LoadPairsAsync(pairLoad.Value, token).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            pairLoad = null;
+            lock (_connectionLock)
+            {
+                EnsureCurrentHub(hub, token);
+                Mediator.Publish(new GroupZoneSyncUpdateMessage());
+                Mediator.Publish(new ConnectedMessage(dto));
+            }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!token.IsCancellationRequested)
         {
             Logger.LogCritical(ex, "Failure to obtain data after reconnection");
-            await StopConnectionAsync(ServerState.Disconnected).ConfigureAwait(false);
+            await StopConnectionAsync(ServerState.Disconnected, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (pairLoad.HasValue)
+            {
+                await _pairManager.CancelPairLoadAsync(pairLoad.Value).ConfigureAwait(false);
+            }
         }
     }
 
     private void MareHubOnReconnecting(Exception? arg)
     {
+        if (_applicationStopping.IsCancellationRequested || _mareHub == null) return;
         _doNotNotifyOnNextInfo = true;
+        _ = _pairManager.CancelPairLoadAsync();
         _healthCheckTokenSource?.Cancel();
         ServerState = ServerState.Reconnecting;
         Logger.LogWarning(arg, "Connection closed... Reconnecting");
@@ -778,6 +985,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         try
         {
             var token = await _tokenProvider.GetOrUpdateToken(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             if (!string.Equals(token, _lastUsedToken, StringComparison.Ordinal))
             {
                 Logger.LogDebug("Reconnecting due to updated token");
@@ -791,11 +999,16 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         catch (MareAuthFailureException ex)
         {
             AuthFailureMessage = ex.Reason;
-            await StopConnectionAsync(ServerState.Unauthorized).ConfigureAwait(false);
+            await StopConnectionAsync(ServerState.Unauthorized, ct).ConfigureAwait(false);
             requireReconnect = true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return true;
         }
         catch (Exception ex)
         {
+            ct.ThrowIfCancellationRequested();
             Logger.LogWarning(ex, "Could not refresh token, forcing reconnect");
             _doNotNotifyOnNextInfo = true;
             await CreateConnectionsAsync().ConfigureAwait(false);
@@ -805,26 +1018,51 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         return requireReconnect;
     }
 
-    private async Task StopConnectionAsync(ServerState state)
+    private async Task StopConnectionAsync(ServerState state, CancellationToken owner, CancellationToken cancellationToken = default)
     {
-        ServerState = ServerState.Disconnecting;
+        Task disposal;
+        CancellationTokenSource? lifetime;
+        bool disconnected;
+        lock (_connectionLock)
+        {
+            owner.ThrowIfCancellationRequested();
+            ServerState = ServerState.Disconnecting;
+            disconnected = _mareHub != null;
+            _mareHub = null;
+            _connectionDto = null;
+            _initialized = false;
+            lifetime = _hubLifetime;
+            _hubLifetime = null;
+            disposal = Task.WhenAll(_healthCheckTokenSource?.CancelAsync() ?? Task.CompletedTask, lifetime?.CancelAsync() ?? Task.CompletedTask, _hubFactory.DisposeHubAsync(cancellationToken));
+        }
 
-        Logger.LogInformation("Stopping existing connection");
-        await _hubFactory.DisposeHubAsync().ConfigureAwait(false);
-
-        if (_mareHub is not null)
+        if (disconnected && !_applicationStopping.IsCancellationRequested)
         {
             Mediator.Publish(new EventMessage(new Services.Events.Event(nameof(ApiController), Services.Events.EventSeverity.Informational,
                 $"Stopping existing connection to {_serverManager.CurrentServer.ServerName}")));
-
-            _initialized = false;
-            _healthCheckTokenSource?.Cancel();
             Mediator.Publish(new DisconnectedMessage());
-            _mareHub = null;
-            _connectionDto = null;
         }
 
-        ServerState = state;
+        try
+        {
+            await disposal.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (_applicationStopping.IsCancellationRequested)
+        {
+            Logger.LogWarning(ex, "SignalR connection did not stop cleanly during shutdown");
+        }
+        finally
+        {
+            lifetime?.Dispose();
+        }
+
+        lock (_connectionLock)
+        {
+            if (_mareHub == null && ServerState == ServerState.Disconnecting)
+            {
+                ServerState = _applicationStopping.IsCancellationRequested ? ServerState.Disconnected : state;
+            }
+        }
     }
 }
 #pragma warning restore MA0040

@@ -1,13 +1,18 @@
-﻿using Dalamud.Game.Gui.ContextMenu;
+﻿using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
+using Dalamud.Game.Gui.ContextMenu;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.System.Input;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI;
@@ -51,26 +56,26 @@ namespace MareSynchronos.PlayerData.Handlers
         private readonly DalamudUtilService _dalamudUtilService;
         private readonly PairManager _pairManager;
         private readonly ApiController _apiController;
-        private readonly ServerConfigurationManager _serverConfigurationManager;
         private readonly PairInviteManager _inviteManager;
-        private readonly PlayerPerformanceConfigService _performanceConfigService;
+        private readonly PerformanceConfigurationManager _performanceConfigurationManager;
         private readonly IpcManager _ipcManager;
+        private readonly IAddonLifecycle _addonLifecycle;
+        private (string Title, int Y)? _pendingSubmenu;
 
         public PairContextMenuHandler(ILogger<PairContextMenuHandler> logger, MareMediator mediator, IContextMenu dalamudContextMenu,
             MareConfigService mareConfigService, DalamudUtilService dalamudUtilService, PairManager pairManager,
-            ApiController apiController, ServerConfigurationManager serverConfigurationManager,
-            PairInviteManager pairInviteManager, PlayerPerformanceConfigService playerPerformanceConfigService,
-            IpcManager ipcManager) : base(logger, mediator)
+            ApiController apiController, PairInviteManager pairInviteManager, PerformanceConfigurationManager performanceConfigurationManager, IpcManager ipcManager, IAddonLifecycle addonLifecycle)
+            : base(logger, mediator)
         {
             _dalamudContextMenu = dalamudContextMenu;
             _dalamudUtilService = dalamudUtilService;
             _configurationService = mareConfigService;
             _pairManager = pairManager;
             _apiController = apiController;
-            _serverConfigurationManager = serverConfigurationManager;
             _inviteManager = pairInviteManager;
-            _performanceConfigService = playerPerformanceConfigService;
+            _performanceConfigurationManager = performanceConfigurationManager;
             _ipcManager = ipcManager;
+            _addonLifecycle = addonLifecycle;
         }
 
         private string SelfUID => _apiController.UID;
@@ -79,6 +84,7 @@ namespace MareSynchronos.PlayerData.Handlers
         {
             Logger.LogDebug("Context Menu Handler started.");
             _dalamudContextMenu.OnMenuOpened += DalamudContextMenuOnOnOpenGameObjectContextMenu;
+            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, "AddonContextSub", OnSubmenuRefreshed);
 
             return Task.CompletedTask;
         }
@@ -87,6 +93,7 @@ namespace MareSynchronos.PlayerData.Handlers
         {
             Logger.LogDebug("Context Menu Handler stopped.");
             _dalamudContextMenu.OnMenuOpened -= DalamudContextMenuOnOnOpenGameObjectContextMenu;
+            _addonLifecycle.UnregisterListener(OnSubmenuRefreshed);
             UnsubscribeAll();
 
             return Task.CompletedTask;
@@ -94,6 +101,7 @@ namespace MareSynchronos.PlayerData.Handlers
 
         private void DalamudContextMenuOnOnOpenGameObjectContextMenu(IMenuOpenedArgs args)
         {
+            _pendingSubmenu = null;
             if (args.MenuType == ContextMenuType.Inventory) return;
             if (!_configurationService.Current.EnableRightClickMenus) return;
 
@@ -102,17 +110,78 @@ namespace MareSynchronos.PlayerData.Handlers
             if (string.Equals(args.AddonName, "ChatLog", StringComparison.OrdinalIgnoreCase))
                 AddUserPairChatContextMenu(args);
 
-            var target = _dalamudUtilService.SoftTargetAddress != nint.Zero ? _dalamudUtilService.SoftTargetAddress : _dalamudUtilService.TargetAddress;
-            if (target == nint.Zero) return;
-            var pairs = _pairManager.GetVisiblePairs();
-            var currentTargetPair = pairs.SingleOrDefault(u => u.Address == target);
+            if (args.Target is not MenuTargetDefault target || target.TargetObjectId == 0)
+            {
+
+                return;
+            }
+
+            ulong targetId = target.TargetObjectId;
+            var targetAddress = target.TargetObject?.Address ?? nint.Zero;
+            var currentTargetPair = _pairManager.EnumerateVisiblePairs().SingleOrDefault(pair => targetAddress != nint.Zero ? pair.Address == targetAddress : pair.PlayerCharacterId == targetId);
             if (currentTargetPair != null)
+            {
                 AddContextMenu(currentTargetPair, args);
+            }
+        }
+
+        private unsafe void OpenSubmenu(IMenuItemClickedArgs args, string title, IReadOnlyList<IMenuItem> items)
+        {
+            var input = UIInputData.Instance();
+            _pendingSubmenu = input != null && !input->IsInputIdPressed(InputId.OK) && !input->IsInputIdPressed(InputId.PAD_OK) ? (title, input->CursorInputs.PositionY) : null;
+            args.OpenSubmenu(title, items);
+        }
+
+        // this is all so we can reposition the submenu to where it makes more sense, perhaps we should PR Dalamud to add an override for positioning
+        private unsafe void OnSubmenuRefreshed(AddonEvent type, AddonArgs args)
+        {
+            if (_pendingSubmenu is not { } pending || args is not AddonRefreshArgs { AtkValueCount: >= 9 } refresh || args.Addon.IsNull)
+            {
+                return;
+            }
+
+            var values = (AtkValue*)refresh.AtkValues;
+            if (values == null || values[1].Type is not (AtkValueType.String or AtkValueType.ManagedString) || !string.Equals(values[1].String.ToString(), pending.Title, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _pendingSubmenu = null;
+            // The game sets the submenu position and size during refresh
+            var stage = AtkStage.Instance();
+            if (stage != null && stage->ScreenSize.Height > 0)
+            {
+                var addon = (AtkUnitBase*)args.Addon.Address;
+                var list = addon->GetComponentListById(4);
+                int targetY = pending.Y;
+                if (list != null && list->OwnerNode != null && list->ItemHeight > 0)
+                {
+                    targetY -= (int)MathF.Round((list->OwnerNode->Y + list->ItemHeight / 2f) * addon->Scale);
+                }
+
+                int maxY = Math.Max(0, stage->ScreenSize.Height - (int)MathF.Ceiling(args.Addon.ScaledHeight));
+                addon->SetY((short)Math.Clamp(targetY, 0, maxY));
+            }
         }
 
         private void AddContextMenu(Pair pair, IMenuOpenedArgs args)
         {
-            if (!pair.HasCachedPlayer || (args.Target is not MenuTargetDefault target) || target.TargetObjectId != pair.PlayerCharacterId || pair.IsPaused) return;
+            if (!pair.HasCachedPlayer || pair.IsPaused)
+            {
+                return;
+            }
+
+            if (pair.CanForceLoadAppearance)
+            {
+                args.AddMenuItem(new MenuItem()
+                {
+                    Name = new SeStringBuilder().AddText("Force load").Build(),
+                    OnClicked = _ => pair.ForceLoadAppearance(),
+                    UseDefaultPrefix = false,
+                    PrefixChar = 'P',
+                    PrefixColor = 530,
+                });
+            }
 
             for (int ss = 0; ss < _configurationService.Current.ContextMenuOrder.Length; ss++)
             {
@@ -165,7 +234,7 @@ namespace MareSynchronos.PlayerData.Handlers
                         args.AddMenuItem(new MenuItem()
                         {
                             Name = new SeStringBuilder().AddText("Add to Overrides").Build(),
-                            OnClicked = (args) => DrawAddToOverridesContenxtSubmenu(pair, args),
+                            OnClicked = (args) => DrawAddToOverridesContextSubmenu(pair, args),
                             IsSubmenu = true,
                             UseDefaultPrefix = false,
                             PrefixChar = 'P',
@@ -230,6 +299,15 @@ namespace MareSynchronos.PlayerData.Handlers
         {
             var menuItems = new List<MenuItem>();
 
+            if (_pairManager.CanUpdateSyncDj)
+            {
+                menuItems.Add(new MenuItem()
+                {
+                    Name = new SeStringBuilder().AddText(_pairManager.ActiveDj == pair ? "Clear active DJ" : "Set as active DJ").Build(),
+                    OnClicked = _ => _pairManager.ToggleActiveDj(pair)
+                });
+            }
+
             menuItems.Add(new MenuItem()
             {
                 Name = new SeStringBuilder().AddText("Reapply Last Data").Build(),
@@ -255,7 +333,7 @@ namespace MareSynchronos.PlayerData.Handlers
                 OnClicked = _ => _dalamudUtilService.OpenContextMenu(clickedArgs.AgentPtr)
             });
 
-            clickedArgs.OpenSubmenu(new SeStringBuilder().AddText("PlayerSync Pair Data").Build(), menuItems);
+            OpenSubmenu(clickedArgs, "PlayerSync Pair Data", menuItems);
         }
 
         private void DrawSyncshellInviteContenxtSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
@@ -319,70 +397,22 @@ namespace MareSynchronos.PlayerData.Handlers
                     OnClicked = _ => _dalamudUtilService.OpenContextMenu(clickedArgs.AgentPtr)
                 });
 
-            clickedArgs.OpenSubmenu(new SeStringBuilder().AddText("Invite to Syncshell").Build(), menuItems);
+            OpenSubmenu(clickedArgs, "Invite to Syncshell", menuItems);
         }
 
-        private void DrawAddToOverridesContenxtSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
+        private void DrawAddToOverridesContextSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
         {
-            var pairUID = pair.UserData.UID;
-
+            var user = pair.UserData;
             var menuItems = new List<MenuItem>();
-
-            menuItems.Add(new MenuItem()
+            foreach (var (list, label) in PerformanceConfigurationManager.OverrideMenuItems)
             {
-                Name = new SeStringBuilder().AddText("Mod Filtering").Build(),
-                OnClicked = _ =>
+                menuItems.Add(new MenuItem
                 {
-                    if (!_configurationService.Current.UIDsToOverrideFilter.Contains(pairUID, StringComparer.Ordinal))
-                    {
-                        _configurationService.Current.UIDsToOverrideFilter.Add(pairUID);
-                        _configurationService.Save();
-                        Mediator.Publish(new CyclePauseMessage(pair.UserData));
-                    }
-                }
-            });
-
-            menuItems.Add(new MenuItem()
-            {
-                Name = new SeStringBuilder().AddText("Auto Compression").Build(),
-                OnClicked = _ =>
-                {
-                    if (!_performanceConfigService.Current.UIDsToOverride.Contains(pairUID, StringComparer.Ordinal))
-                    {
-                        _performanceConfigService.Current.UIDsToOverride.Add(pairUID);
-                        _performanceConfigService.Save();
-                        Mediator.Publish(new CyclePauseMessage(pair.UserData));
-                    }
-                }
-            });
-
-            menuItems.Add(new MenuItem()
-            {
-                Name = new SeStringBuilder().AddText("Auto Threshold Pausing").Build(),
-                OnClicked = _ =>
-                {
-                    if (!_performanceConfigService.Current.UIDsToIgnore.Contains(pairUID, StringComparer.Ordinal))
-                    {
-                        _performanceConfigService.Current.UIDsToIgnore.Add(pairUID);
-                        _performanceConfigService.Save();
-                        Mediator.Publish(new CyclePauseMessage(pair.UserData));
-                    }
-                }
-            });
-
-            menuItems.Add(new MenuItem()
-            {
-                Name = new SeStringBuilder().AddText("Auto Height Pausing").Build(),
-                OnClicked = _ =>
-                {
-                    if (!_performanceConfigService.Current.UIDsToIgnoreForHeightPausing.Contains(pairUID, StringComparer.Ordinal))
-                    {
-                        _performanceConfigService.Current.UIDsToIgnoreForHeightPausing.Add(pairUID);
-                        _performanceConfigService.Save();
-                        Mediator.Publish(new CyclePauseMessage(pair.UserData));
-                    }
-                }
-            });
+                    Name = new SeStringBuilder().AddText(label).Build(),
+                    IsEnabled = !_performanceConfigurationManager.HasOverride(list, user),
+                    OnClicked = _ => _performanceConfigurationManager.AddOverrideFromMenu(list, pair)
+                });
+            }
 
             menuItems.Add(new MenuItem()
             {
@@ -391,7 +421,7 @@ namespace MareSynchronos.PlayerData.Handlers
                 OnClicked = _ => _dalamudUtilService.OpenContextMenu(clickedArgs.AgentPtr)
             });
 
-            clickedArgs.OpenSubmenu(new SeStringBuilder().AddText("Add to Overrides").Build(), menuItems);
+            OpenSubmenu(clickedArgs, "Add to Overrides", menuItems);
         }
 
         private void DrawPairPauseSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
@@ -403,8 +433,6 @@ namespace MareSynchronos.PlayerData.Handlers
                 Name = new SeStringBuilder().AddText("Pause").Build(),
                 OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Manual, PauseDuration.Indefinitely)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
-                PrefixColor = 17,
             });
 
             menuItems.Add(new MenuItem()
@@ -412,8 +440,6 @@ namespace MareSynchronos.PlayerData.Handlers
                 Name = new SeStringBuilder().AddText("Pause for 30 minutes").Build(),
                 OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Manual, PauseDuration.ThirtyMinutes)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
-                PrefixColor = 17,
             });
 
             menuItems.Add(new MenuItem()
@@ -421,8 +447,6 @@ namespace MareSynchronos.PlayerData.Handlers
                 Name = new SeStringBuilder().AddText("Pause for 4 hours").Build(),
                 OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Manual, PauseDuration.FourHours)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
-                PrefixColor = 17,
             });
 
             menuItems.Add(new MenuItem()
@@ -430,16 +454,21 @@ namespace MareSynchronos.PlayerData.Handlers
                 Name = new SeStringBuilder().AddText("Pause for 8 hours").Build(),
                 OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Manual, PauseDuration.EightHours)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
-                PrefixColor = 17,
             });
 
             menuItems.Add(new MenuItem()
             {
-                Name = new SeStringBuilder().AddText("Block Pairing").Build(),
-                OnClicked = (a) => Mediator.Publish(new UserPairStickyPauseAndRemoveMessage(pair.UserData)),
+                Name = new SeStringBuilder().AddText("Keep paused (set sticky)").Build(),
+                OnClicked = (a) => Mediator.Publish(new PauseMessage(pair.UserData, PauseReason.Permanent, PauseDuration.Indefinitely)),
                 UseDefaultPrefix = false,
-                PrefixChar = 'P',
+            });
+
+            menuItems.Add(new MenuItem()
+            {
+                Name = new SeStringBuilder().AddText("Add to Blocklist").Build(),
+                OnClicked = (a) => Mediator.Publish(new OpenBlockUserPopupMessage(pair.UserData)),
+                UseDefaultPrefix = false,
+                PrefixChar = 'X',
                 PrefixColor = 17,
             });
 
@@ -450,7 +479,7 @@ namespace MareSynchronos.PlayerData.Handlers
                 OnClicked = _ => _dalamudUtilService.OpenContextMenu(clickedArgs.AgentPtr)
             });
 
-            clickedArgs.OpenSubmenu(new SeStringBuilder().AddText($"Pair {pair.UserData.AliasOrUID}").Build(), menuItems);
+            OpenSubmenu(clickedArgs, $"Pair {pair.UserData.AliasOrUID}", menuItems);
         }
 
         private void AddUserPairChatContextMenu(IMenuOpenedArgs args)
@@ -460,8 +489,7 @@ namespace MareSynchronos.PlayerData.Handlers
 
             var cid = target.TargetContentId.ToString().GetHash256();
 
-            var pair = _pairManager.GetPairByCID(cid);
-            if (pair == null || pair.IsPaused) return;
+            if (!_pairManager.TryGetPairByIdent(cid, out var pair) || pair == null || pair.IsPaused) return;
 
             args.AddMenuItem(new MenuItem()
             {
@@ -477,6 +505,12 @@ namespace MareSynchronos.PlayerData.Handlers
         private void DrawLifestreamInviteSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
         {
             var menuItems = new List<MenuItem>();
+
+            menuItems.Add(new MenuItem()
+            {
+                Name = new SeStringBuilder().AddText("Use Current Location").Build(),
+                OnClicked = _ => _apiController.SendLifestreamInviteToPair(pair)
+            });
 
             var folders = _ipcManager.Lifestream.GetAddressBookEntriesWithFolders();
 
@@ -544,15 +578,9 @@ namespace MareSynchronos.PlayerData.Handlers
                 {
                     Name = new SeStringBuilder().AddText(folder.Key).Build(),
                     IsSubmenu = true,
-                    OnClicked = args => args.OpenSubmenu(new SeStringBuilder().AddText(folder.Key).Build(),folderItems)
+                    OnClicked = args => OpenSubmenu(args, folder.Key, folderItems)
                 });
             }
-
-            menuItems.Add(new MenuItem()
-            {
-                Name = new SeStringBuilder().AddText("Use Current Location").Build(),
-                OnClicked = _ => _apiController.SendLifestreamInviteToPair(pair)
-            });
 
             menuItems.Add(new MenuItem()
             {
@@ -561,7 +589,7 @@ namespace MareSynchronos.PlayerData.Handlers
                 OnClicked = _ => _dalamudUtilService.OpenContextMenu(clickedArgs.AgentPtr)
             });
 
-            clickedArgs.OpenSubmenu(new SeStringBuilder().AddText("Lifestream Address Book").Build(), menuItems);
+            OpenSubmenu(clickedArgs, "Lifestream Address Book", menuItems);
         }
     }
 }

@@ -11,7 +11,7 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.Components;
 using MareSynchronos.UI.Handlers;
 using MareSynchronos.WebAPI;
@@ -20,6 +20,7 @@ using MareSynchronos.WebAPI.Files.Models;
 using MareSynchronos.WebAPI.SignalR.Utils;
 using MareSynchronos.API.Data;
 using Microsoft.Extensions.Logging;
+using PlayerSync.PlayerData.Pairs;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -33,7 +34,6 @@ public class CompactUi : WindowMediatorSubscriberBase
     private readonly ApiController _apiController;
     private readonly MareConfigService _configService;
     private readonly StageConfigService _stageConfigService;
-    private readonly ZoneSyncConfigService _zoneSyncConfigService;
     private readonly PlayerPerformanceConfigService _playerPerformanceConfig;
     private readonly ConcurrentDictionary<DownloadBatchInfo, ConcurrentDictionary<string, FileDownloadStatus>> _currentDownloads = new();
     private readonly DrawEntityFactory _drawEntityFactory;
@@ -63,7 +63,7 @@ public class CompactUi : WindowMediatorSubscriberBase
     private bool _wasOpen;
     private float _windowContentWidth;
 
-    public CompactUi(ILogger<CompactUi> logger, UiSharedService uiShared, MareConfigService configService, StageConfigService stageConfigService, ZoneSyncConfigService zoneSyncConfigService,
+    public CompactUi(ILogger<CompactUi> logger, UiSharedService uiShared, MareConfigService configService, StageConfigService stageConfigService, GroupZoneSyncManager zoneSyncManager,
         ApiController apiController, PairManager pairManager, IBroadcastManager broadcastManager,
         ServerConfigurationManager serverManager, MareMediator mediator, FileUploadManager fileTransferManager,
         TagHandler tagHandler, DrawEntityFactory drawEntityFactory, SelectTagForPairUi selectTagForPairUi, SelectPairForTagUi selectPairForTagUi,
@@ -76,7 +76,6 @@ public class CompactUi : WindowMediatorSubscriberBase
         _stageConfigService = stageConfigService;
         _apiController = apiController;
         _pairManager = pairManager;
-        _zoneSyncConfigService = zoneSyncConfigService;
         _playerPerformanceConfig = playerPerformanceConfig;
         _broadcastManager = broadcastManager;
         _serverManager = serverManager;
@@ -89,7 +88,7 @@ public class CompactUi : WindowMediatorSubscriberBase
         _characterAnalyzer = characterAnalyzer;
         _serverConfigurationManager = serverConfigurationManager;
         _pairRequestManager = pairRequestManager;
-        _tabMenu = new TopTabMenu(Mediator, _apiController, _pairManager, _broadcastManager, _uiSharedService, _configService, _stageConfigService, _serverConfigurationManager, _zoneSyncConfigService, _pairRequestManager, _ipcManager);
+        _tabMenu = new TopTabMenu(Mediator, _apiController, _pairManager, _broadcastManager, _uiSharedService, _configService, _stageConfigService, _serverConfigurationManager, zoneSyncManager, _pairRequestManager, _ipcManager);
 
         AllowClickthrough = false;
         TitleBarButtons = new()
@@ -126,7 +125,7 @@ public class CompactUi : WindowMediatorSubscriberBase
             }
         };
 
-        _drawFolders = GetDrawFolders().ToList();
+        _drawFolders = GetDrawFolders();
         _stagesFolder = _drawEntityFactory.CreateDrawFolderStages();
 
         string ver = _uiSharedService.Version;
@@ -148,7 +147,7 @@ public class CompactUi : WindowMediatorSubscriberBase
         Mediator.Subscribe<DownloadFinishedMessage>(this, (msg) => _currentDownloads.TryRemove(msg.BatchInfo, out _));
         Mediator.Subscribe<RefreshUiMessage>(this, (msg) =>
         {
-            _drawFolders = GetDrawFolders().ToList();
+            _drawFolders = GetDrawFolders();
             _broadcastsFolder = GetBroadcastsFolder();
         });
 
@@ -357,7 +356,7 @@ public class CompactUi : WindowMediatorSubscriberBase
         {
             if (_uiSharedService.IconButton(FontAwesomeIcon.Eye))
             {
-                Mediator.Publish(new UiToggleMessage(typeof(PairAnalysisViewerUI)));
+                Mediator.Publish(new UiOpenMessage(typeof(PairAnalysisViewerUI)));
             }
         }
         UiSharedService.AttachToolTip("Open Pair Analysis Viewer");
@@ -428,18 +427,29 @@ public class CompactUi : WindowMediatorSubscriberBase
             ImGui.TextUnformatted("No uploads in progress");
         }
 
-        var currentDownloads = _currentDownloads.SelectMany(d => d.Value.Values).ToList();
+        bool hasDownloads = false;
+        int totalDownloads = 0;
+        int doneDownloads = 0;
+        long totalDownloaded = 0;
+        long totalToDownload = 0;
+        foreach (var (_, batch) in _currentDownloads)
+        {
+            foreach (var (_, download) in batch)
+            {
+                hasDownloads = true;
+                totalDownloads += download.TotalFiles;
+                doneDownloads += download.TransferredFiles;
+                totalDownloaded += download.TransferredBytes;
+                totalToDownload += download.TotalBytes;
+            }
+        }
+
         ImGui.AlignTextToFramePadding();
         _uiSharedService.IconText(FontAwesomeIcon.Download);
         ImGui.SameLine(35 * ImGuiHelpers.GlobalScale);
 
-        if (currentDownloads.Any())
+        if (hasDownloads)
         {
-            var totalDownloads = currentDownloads.Sum(c => c.TotalFiles);
-            var doneDownloads = currentDownloads.Sum(c => c.TransferredFiles);
-            var totalDownloaded = currentDownloads.Sum(c => c.TransferredBytes);
-            var totalToDownload = currentDownloads.Sum(c => c.TotalBytes);
-
             ImGui.TextUnformatted($"{doneDownloads}/{totalDownloads}");
             var downloadText =
                 $"({UiSharedService.ByteToString(totalDownloaded)}/{UiSharedService.ByteToString(totalToDownload)})";
@@ -604,20 +614,16 @@ public class CompactUi : WindowMediatorSubscriberBase
         ImGui.Separator();
     }
 
-    private IEnumerable<IDrawFolder> GetDrawFolders()
+    private List<IDrawFolder> GetDrawFolders()
     {
         List<IDrawFolder> drawFolders = [];
 
-        var allPairs = _pairManager.PairsWithGroups
-            .ToDictionary(k => k.Key, k => k.Value);
-        var filteredPairs = allPairs
-            .Where(p =>
-            {
-                if (_tabMenu.Filter.IsNullOrEmpty()) return true;
-                return p.Key.UserData.AliasOrUID.Contains(_tabMenu.Filter, StringComparison.OrdinalIgnoreCase) ||
-                       (p.Key.GetNote()?.Contains(_tabMenu.Filter, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                       (p.Key.PlayerName?.Contains(_tabMenu.Filter, StringComparison.OrdinalIgnoreCase) ?? false);
-            })
+        var allPairs = _pairManager.PairsWithGroups;
+        var filter = _tabMenu.Filter.Trim();
+        var filteredPairs = filter.IsNullOrEmpty() ? allPairs : allPairs
+            .Where(p => p.Key.UserData.AliasOrUID.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        (p.Key.GetNote()?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        (p.Key.PlayerName?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
             .ToDictionary(k => k.Key, k => k.Value);
 
         string? AlphabeticalSort(KeyValuePair<Pair, List<GroupFullInfoDto>> u)
@@ -628,7 +634,8 @@ public class CompactUi : WindowMediatorSubscriberBase
             => (u.Key.IsOnline || (!u.Key.IsOnline && !_configService.Current.ShowOfflineUsersSeparately)
                     || u.Key.UserPair.OwnPermissions.IsPaused());
         Dictionary<Pair, List<GroupFullInfoDto>> BasicSortedDictionary(IEnumerable<KeyValuePair<Pair, List<GroupFullInfoDto>>> u)
-            => u.OrderByDescending(u => u.Key.IsVisible)
+            => u.OrderByDescending(u => _pairManager.IsDj(u.Key))
+                .ThenByDescending(u => u.Key.IsVisible)
                 .ThenByDescending(u => u.Key.IsOnline)
                 .ThenBy(AlphabeticalSort, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(u => u.Key, u => u.Value);
@@ -669,7 +676,8 @@ public class CompactUi : WindowMediatorSubscriberBase
 
             var filteredGroupPairs = filteredPairs
                 .Where(u => FilterGroupUsers(u, group) && FilterOnlineOrPausedSelf(u))
-                .OrderByDescending(u => u.Key.IsOnline)
+                .OrderByDescending(u => _pairManager.IsDj(u.Key))
+                .ThenByDescending(u => u.Key.IsOnline)
                 .ThenBy(u =>
                 {
                     if (string.Equals(u.Key.UserData.UID, group.OwnerUID, StringComparison.Ordinal)) return 0;
@@ -683,13 +691,14 @@ public class CompactUi : WindowMediatorSubscriberBase
                 .ThenBy(AlphabeticalSort, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(k => k.Key, k => k.Value);
 
+            var groupFolder = _drawEntityFactory.CreateDrawGroupFolder(group, filteredGroupPairs, allGroupPairs, _tabMenu);
             if (group.GID.StartsWith(Constants.GroupZoneSyncPrefix, StringComparison.Ordinal))
             {
-                groupFolders.Insert(0, _drawEntityFactory.CreateDrawGroupFolder(group, filteredGroupPairs, allGroupPairs));
+                groupFolders.Insert(0, groupFolder);
             }
             else
             {
-                groupFolders.Add(_drawEntityFactory.CreateDrawGroupFolder(group, filteredGroupPairs, allGroupPairs));
+                groupFolders.Add(groupFolder);
             }
         }
         var totalGroupsNoZoneSync = _pairManager.Groups.Count(g => !g.Value.PublicData.IsZoneSync);

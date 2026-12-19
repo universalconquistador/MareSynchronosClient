@@ -1,5 +1,6 @@
 ﻿using PlayerSync.Validation;
 using PlayerSync.Validation.Avfx;
+using PlayerSync.Validation.Mdl;
 using PlayerSync.Validation.Tmb;
 
 namespace PlayerSync.ValidationTest;
@@ -32,6 +33,9 @@ public sealed class ValidationTests
         new("AVFX\\AVFX100D_expac_dawntrail.avfx", null, 0b111111),
         new("AVFX\\AVFX100_Valid_limsa.avfx", null, 0b1),
         new("AVFX\\AVFX100_Valid_amon.avfx", null, 0b1),
+
+        new("MDL\\MDL001A_3f19f998c1b7d454f406ae31c66e4c32d72c1d85.mdl", MdlValidation.MDL001A),
+        new("MDL\\MDL001_Valid_0398ed0821055cc7911f4d8f1f3938f20711bed7.mdl", null),
     };
 
     public static IEnumerable<object[]> GetTestData()

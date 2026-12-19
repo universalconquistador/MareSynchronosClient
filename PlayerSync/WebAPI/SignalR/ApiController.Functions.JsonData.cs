@@ -10,6 +10,7 @@ using PlayerSync.Api;
 using System.Collections.Concurrent;
 using System.Text.Json;
 
+
 namespace MareSynchronos.WebAPI;
 
 public partial class ApiController
@@ -19,7 +20,6 @@ public partial class ApiController
     public async Task<JsonDataResponseDto> UserSendJsonData(JsonDataTypeDto dto)
     {
         CheckConnection();
-
         return await _mareHub!.InvokeAsync<JsonDataResponseDto>(nameof(UserSendJsonData), dto).ConfigureAwait(false);
     }
 
@@ -29,7 +29,7 @@ public partial class ApiController
         // https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.configureawaitoptions?view=net-10.0
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
-        var visiblePairUids = targetUids == null ? _pairManager.GetVisiblePairs().Where(pair => pair.PairStateVisibility(visibility)).Select(pair => pair.UserData.UID).ToArray() 
+        var visiblePairUids = targetUids == null ? _pairManager.EnumerateVisiblePairs().Where(pair => pair.PairStateVisibility(visibility)).Select(pair => pair.UserData.UID).ToArray()
             : targetUids.Where(uid => _pairManager.TryGetPairByUserData(new(uid), out var pair) && pair != null && pair.IsVisible && pair.PairStateVisibility(visibility)).ToArray();
 
         return await SendGenericPluginDataAsync(pluginId, id, payload, visiblePairUids, pairsArePlayerNames: false, isState: true).ConfigureAwait(false);
@@ -58,7 +58,7 @@ public partial class ApiController
             if (pairsArePlayerNames)
             {
                 var playerNames = pairs.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                pairUids = _pairManager.GetOnlineUserPairs()
+                pairUids = _pairManager.EnumerateOnlinePairs()
                     .Where(pair =>
                     {
                         var playerNameWorld = pair.PlayerNameWorld;
@@ -69,7 +69,7 @@ public partial class ApiController
             }
             else
             {
-                pairUids = pairs.Distinct(StringComparer.Ordinal).Where(uid => !string.IsNullOrWhiteSpace(uid) && _pairManager.TryGetPairByUserData(new(uid), out var pair) 
+                pairUids = pairs.Distinct(StringComparer.Ordinal).Where(uid => !string.IsNullOrWhiteSpace(uid) && _pairManager.TryGetPairByUserData(new(uid), out var pair)
                     && pair != null && pair.IsPaired && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused()).ToArray();
             }
 
@@ -204,6 +204,31 @@ public partial class ApiController
         if (!response.WasSuccessful && response.ResponseMessage != null)
         {
             Mediator.Publish(new NotificationMessage("Lifestream Invite", response.ResponseMessage, MareConfiguration.Models.NotificationType.Error));
+        }
+    }
+
+    public async Task SendCharacterSelectNameToPair(Pair pair, string name)
+    {
+        var jsonData = System.Text.Json.JsonSerializer.Serialize(name);
+        var response = await UserSendJsonData(new(pair.UserData, JsonDataType.CharacterSelect, jsonData)).ConfigureAwait(false);
+        if (!response.WasSuccessful)
+        {
+            Logger.LogDebug("CharacterSelect+ name notification rejected: {response}", response.ResponseMessage);
+        }
+    }
+
+    public async Task SendMoodlesRemoteApply(nint address, string data)
+    {
+        var pair = await _dalamudUtil.RunOnFrameworkThread(() => _pairManager.GetPairByPtr(address)).ConfigureAwait(false);
+        if (pair == null)
+        {
+            return;
+        }
+
+        var response = await UserSendJsonData(new(pair.UserData, JsonDataType.MoodlesRemote, data)).ConfigureAwait(false);
+        if (!response.WasSuccessful && response.ResponseMessage != null)
+        {
+            Mediator.Publish(new NotificationMessage("Moodles Apply to Target", response.ResponseMessage, MareConfiguration.Models.NotificationType.Error));
         }
     }
 }

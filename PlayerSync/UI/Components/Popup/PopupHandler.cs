@@ -18,7 +18,7 @@ public class PopupHandler : WindowMediatorSubscriberBase
     private readonly UiSharedService _uiSharedService;
     private readonly IpcGenericPluginProvider _genericPluginProvider;
     private readonly UiTheme _theme;
-    private (string InternalName, string DisplayName)? _onlineDirectPairAccessRequest;
+    private (string InternalName, string DisplayName, Task Completion)? _onlineDirectPairAccessRequest;
     private IPopupHandler? _currentHandler = null;
 
     public PopupHandler(ILogger<PopupHandler> logger, MareMediator mediator, IEnumerable<IPopupHandler> popupHandlers,
@@ -44,6 +44,24 @@ public class PopupHandler : WindowMediatorSubscriberBase
             _openPopup = true;
             _currentHandler = _handlers.OfType<BanUserPopupHandler>().Single();
             ((BanUserPopupHandler)_currentHandler).Open(msg);
+            IsOpen = true;
+        });
+
+        Mediator.Subscribe<OpenBlockUserPopupMessage>(this, msg =>
+        {
+            var handler = _handlers.OfType<BlockUserPopupHandler>().Single();
+            handler.Open(msg);
+            _currentHandler = handler;
+            _openPopup = true;
+            IsOpen = true;
+        });
+
+        Mediator.Subscribe<OpenPauseUserPopupMessage>(this, msg =>
+        {
+            var handler = _handlers.OfType<PauseUserPopupHandler>().Single();
+            handler.Open(msg);
+            _currentHandler = handler;
+            _openPopup = true;
             IsOpen = true;
         });
 
@@ -75,7 +93,7 @@ public class PopupHandler : WindowMediatorSubscriberBase
             if (ImGui.BeginPopupModal(accessPopupName, UiSharedService.PopupWindowFlags | ImGuiWindowFlags.AlwaysAutoResize))
             {
                 UiSharedService.TextWrapped($"Allow {request.DisplayName} ({request.InternalName}) to access your Direct Pair UIDs?");
-                UiSharedService.TextWrapped("You can revoke access in Service Settings under Plugin Access.");
+                UiSharedService.TextWrapped("You can revoke access in Settings > Service > Privacy & Access > Plugin Access.");
                 ImGui.Separator();
 
                 var allow = _uiSharedService.IconTextButton(FontAwesomeIcon.Check, "Allow");
@@ -83,7 +101,11 @@ public class PopupHandler : WindowMediatorSubscriberBase
                 var deny = _uiSharedService.IconTextButton(FontAwesomeIcon.Times, "Deny");
                 if (allow || deny)
                 {
-                    _genericPluginProvider.ResolveOnlineDirectPairAccess(request.InternalName, allow);
+                    _genericPluginProvider.ResolveOnlineDirectPairAccess(request, allow);
+                }
+
+                if (request.Completion.IsCompleted)
+                {
                     _onlineDirectPairAccessRequest = null;
                     ImGui.CloseCurrentPopup();
                 }
@@ -92,7 +114,7 @@ public class PopupHandler : WindowMediatorSubscriberBase
             }
             else if (!ImGui.IsPopupOpen(accessPopupName))
             {
-                _genericPluginProvider.ResolveOnlineDirectPairAccess(request.InternalName, false);
+                _genericPluginProvider.ResolveOnlineDirectPairAccess(request, false);
                 _onlineDirectPairAccessRequest = null;
             }
 
@@ -106,6 +128,8 @@ public class PopupHandler : WindowMediatorSubscriberBase
             ImGui.OpenPopup(WindowName);
             _openPopup = false;
         }
+
+        if (!ImGui.IsPopupOpen(WindowName)) return;
 
         var viewportSize = ImGui.GetWindowViewport().Size;
         ImGui.SetNextWindowSize(_currentHandler!.PopupSize * ImGuiHelpers.GlobalScale);

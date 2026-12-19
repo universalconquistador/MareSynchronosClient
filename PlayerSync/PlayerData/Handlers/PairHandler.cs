@@ -1,12 +1,12 @@
 ﻿using MareSynchronos.API.Data.Enum;
 using MareSynchronos.MareConfiguration;
-using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.PlayerData.Factories;
 using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Models;
+using MareSynchronos.Services.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace MareSynchronos.PlayerData.Pairs;
@@ -16,6 +16,8 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
     private readonly DalamudUtilService _dalamudUtil;
     private readonly GameObjectHandlerFactory _gameObjectHandlerFactory;
     private readonly ServerConfigurationManager _serverConfigManager;
+    private readonly EventAggregator _eventAggregator;
+    private readonly MareConfigService _configService;
 
     private GameObjectHandler? _charaHandler;
     private volatile bool _isVisible;
@@ -23,18 +25,17 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
     public PairHandler(ILogger<PairHandler> logger, Pair pair,
         GameObjectHandlerFactory gameObjectHandlerFactory,
         DalamudUtilService dalamudUtil, MareMediator mediator,
-        ServerConfigurationManager serverConfigManager, MareConfigService configService
+        ServerConfigurationManager serverConfigManager, MareConfigService configService, EventAggregator eventAggregator
         ) : base(logger, mediator)
     {
         Pair = pair;
         _gameObjectHandlerFactory = gameObjectHandlerFactory;
         _dalamudUtil = dalamudUtil;
         _serverConfigManager = serverConfigManager;
+        _eventAggregator = eventAggregator;
+        _configService = configService;
 
-        if (!configService.Current.DebugDisableSoundIndicators)
-        {
-            Mediator.Subscribe<PenumbraSoundResourceLoadMessage>(this, OnPenumbraResourceLoaded);
-        }
+        Mediator.Subscribe<PenumbraPairResourceLoadMessage>(this, OnPenumbraResourceLoaded);
     }
 
     public bool IsVisible
@@ -44,6 +45,7 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         {
             if (_isVisible != value)
             {
+                VisibleSinceTick = value ? Environment.TickCount64 : 0;
                 _isVisible = value;
                 string text = "User Visibility Changed, now: " + (_isVisible ? "Is Visible" : "Is not Visible");
                 Mediator.Publish(new EventMessage(new Event(PlayerName, Pair.UserData, nameof(PairHandler), EventSeverity.Informational, text)));
@@ -51,6 +53,7 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
             }
         }
     }
+    public long VisibleSinceTick { get; private set; }
     public bool IsModelReady => IsVisible && (_charaHandler?.ModelReady ?? false);
     public Pair Pair { get; private set; }
     public GameObjectHandler? CharacterHandler => _charaHandler;
@@ -66,14 +69,21 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         return Pair == null ? base.ToString() ?? string.Empty : Pair.UserData.AliasOrUID + ":" + PlayerName + ":" + (IsVisible ? "HasChar" : "NoChar");
     }
 
-    public async Task Initialize(string name, uint homeWorldId, ulong contendId)
+    public async Task Initialize(string name, uint homeWorldId, ulong contendId, CancellationToken cancellationToken)
     {
         _charaHandler = await _gameObjectHandlerFactory.Create(ObjectKind.Player, () =>
         {
             _dalamudUtil.TryGetPlayerAddressAndIndexOnFrameworkByContentId(contendId, out var address, out _);
 
             return address;
-        }, contendId, isOwnObject: false).ConfigureAwait(false);
+        }, contendId, cancellationToken).ConfigureAwait(false);
+        if (Pair.CachedPlayer != this || cancellationToken.IsCancellationRequested)
+        {
+            // a disconnect can detach this player while the framework creates its handler
+            Interlocked.Exchange(ref _charaHandler, null)?.Dispose();
+            return;
+        }
+
         PlayerName = name;
         PlayerHomeWorld = _dalamudUtil.GetWorldName((int)homeWorldId);
         _serverConfigManager.AutoPopulateNoteForUid(Pair.UserData.UID, name);
@@ -84,15 +94,30 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         IsVisible = visible;
     }
 
-    private void OnPenumbraResourceLoaded(PenumbraSoundResourceLoadMessage resourceLoad)
+    private void OnPenumbraResourceLoaded(PenumbraPairResourceLoadMessage resourceLoad)
     {
-        if (!_dalamudUtil.IsOnFrameworkThread || !IsVisible || resourceLoad.ContentId != Pair.ContendId)
+        if (_configService.Current.DebugDisableSoundIndicators || !_dalamudUtil.IsOnFrameworkThread || !IsVisible || resourceLoad.ContentId != Pair.ContendId)
         {
             return;
         }
 
-        Pair.LastLoadedSoundSinceRedrawTime = DateTimeOffset.UtcNow;
-        Pair.LastLoadedSoundSinceRedraw = resourceLoad.FilePath;
+        var loadedAt = DateTimeOffset.UtcNow;
+        _eventAggregator.RecordResourceLoad(resourceLoad.FileType, new(loadedAt, Pair.UserData.UID, PlayerName, resourceLoad.GamePath));
+
+        switch (resourceLoad.FileType)
+        {
+            case ResourceFileType.Scd:
+                Pair.LastLoadedSoundSinceRedrawTime = loadedAt;
+                Pair.LastLoadedSoundSinceRedraw = resourceLoad.FilePath;
+
+                break;
+
+            case ResourceFileType.Avfx:
+                Pair.LastLoadedVFXSinceRedrawTime = loadedAt;
+                Pair.LastLoadedVFXSinceRedraw = resourceLoad.FilePath;
+
+                break;
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -105,8 +130,7 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
         Logger.LogDebug("Disposing {name} ({user})", name, Pair);
         try
         {
-            _charaHandler?.Dispose();
-            _charaHandler = null;
+            Interlocked.Exchange(ref _charaHandler, null)?.Dispose();
         }
         catch (Exception ex)
         {

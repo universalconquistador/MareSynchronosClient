@@ -11,8 +11,9 @@ using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI;
+using PlayerSync.PlayerData.Pairs;
 using System.Numerics;
 
 namespace MareSynchronos.UI;
@@ -27,7 +28,7 @@ public class TopTabMenu : IMediatorSubscriber
     private readonly MareConfigService _mareConfigService;
     private readonly StageConfigService _stageConfigService;
     private readonly ServerConfigurationManager _serverConfigurationManager;
-    private readonly ZoneSyncConfigService _zoneSyncConfigService;
+    private readonly GroupZoneSyncManager _zoneSyncManager;
     private readonly PairInviteManager _pairRequestManager;
     private readonly IpcManager _ipcManager;
     private string _filter = string.Empty;
@@ -38,7 +39,7 @@ public class TopTabMenu : IMediatorSubscriber
 
     private SelectedTab _selectedTab = SelectedTab.None;
     public TopTabMenu(MareMediator mareMediator, ApiController apiController, PairManager pairManager, IBroadcastManager broadcastManager, UiSharedService uiSharedService,
-        MareConfigService mareConfigService, StageConfigService stageConfigService, ServerConfigurationManager serverConfigurationManager, ZoneSyncConfigService zoneSyncConfigService, PairInviteManager pairRequestManager,
+        MareConfigService mareConfigService, StageConfigService stageConfigService, ServerConfigurationManager serverConfigurationManager, GroupZoneSyncManager zoneSyncManager, PairInviteManager pairRequestManager,
         IpcManager ipcManager)
     {
         _mareMediator = mareMediator;
@@ -49,12 +50,13 @@ public class TopTabMenu : IMediatorSubscriber
         _mareConfigService = mareConfigService;
         _stageConfigService = stageConfigService;
         _serverConfigurationManager = serverConfigurationManager;
-        _zoneSyncConfigService = zoneSyncConfigService;
+        _zoneSyncManager = zoneSyncManager;
         _pairRequestManager = pairRequestManager;
         _ipcManager = ipcManager;
     }
 
-    private string PlayerName => _uiSharedService.PlayerName;
+    public bool CanToggleZoneSync => _zoneSyncManager.HasCharacter && _zoneSyncManager.UserHasConfirmedWarning && _globalControlCountdown <= 0;
+    public bool ZoneSyncEnabled => _zoneSyncManager.ZoneSyncEnabled;
 
     private enum SelectedTab
     {
@@ -273,18 +275,19 @@ public class TopTabMenu : IMediatorSubscriber
         ImGui.SetNextItemWidth(availableXWidth - buttonSize - spacingX);
         ImGui.InputTextWithHint("##otheruid", "Other players UID/Alias", ref _pairToAdd, 20);
         ImGui.SameLine();
-        var alreadyExistingUid = _pairManager.DirectPairs.Exists(p => string.Equals(p.UserData.UID, _pairToAdd, StringComparison.Ordinal) && p.IndividualPairStatus == IndividualPairStatus.Bidirectional);
-        var alreadyExistingAlias = _pairManager.DirectPairs.Exists(p => string.Equals(p.UserData.Alias, _pairToAdd, StringComparison.Ordinal) && p.IndividualPairStatus == IndividualPairStatus.Bidirectional);
+        var pairToAdd = _pairToAdd.Trim();
+        var alreadyExistingUid = _pairManager.DirectPairs.Exists(p => string.Equals(p.UserData.UID, pairToAdd, StringComparison.Ordinal) && p.IndividualPairStatus == IndividualPairStatus.Bidirectional);
+        var alreadyExistingAlias = _pairManager.DirectPairs.Exists(p => string.Equals(p.UserData.Alias, pairToAdd, StringComparison.Ordinal) && p.IndividualPairStatus == IndividualPairStatus.Bidirectional);
         bool alreadyExisting = alreadyExistingUid || alreadyExistingAlias;
-        using (ImRaii.Disabled(alreadyExisting || string.IsNullOrEmpty(_pairToAdd)))
+        using (ImRaii.Disabled(alreadyExisting || string.IsNullOrEmpty(pairToAdd)))
         {
             if (_uiSharedService.IconTextButton(FontAwesomeIcon.UserPlus, "Add"))
             {
-                _ = _apiController.UserMakePairRequest(new(UserData: new(_pairToAdd)));
+                _ = _apiController.UserMakePairRequest(new(UserData: new(pairToAdd)));
                 _pairToAdd = string.Empty;
             }
         }
-        UiSharedService.AttachToolTip("Pair with " + (_pairToAdd.IsNullOrEmpty() ? "other user" : _pairToAdd));
+        UiSharedService.AttachToolTip("Pair with " + (pairToAdd.IsNullOrEmpty() ? "other user" : pairToAdd));
     }
 
     private void DrawFilter(float availableWidth, float spacingX)
@@ -328,25 +331,16 @@ public class TopTabMenu : IMediatorSubscriber
         );
 
         // Button for ZoneSync
-        bool warningAccepted = _zoneSyncConfigService.Current.UserHasConfirmedWarning;
-        bool zoneSyncEnabledConfig = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining;
-        bool zoneSyncPerChara = _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter.ContainsKey(PlayerName);
-        bool zoneSyncEnabled = zoneSyncPerChara ? _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter[PlayerName] : zoneSyncEnabledConfig;
+        bool warningAccepted = _zoneSyncManager.UserHasConfirmedWarning;
+        bool zoneSyncEnabled = ZoneSyncEnabled;
 
-        using (ImRaii.Disabled(!warningAccepted))
+        using (ImRaii.Disabled(!CanToggleZoneSync))
         {
-            using (ImRaii.Disabled(_globalControlCountdown > 0))
+            if (_uiSharedService.IconTextButton(zoneSyncEnabled ? FontAwesomeIcon.TimesCircle : FontAwesomeIcon.Globe,
+                zoneSyncEnabled ? "Disable ZoneSync" : "Enable ZoneSync", buttonSize))
             {
-                if (_uiSharedService.IconTextButton(zoneSyncEnabled ? FontAwesomeIcon.TimesCircle : FontAwesomeIcon.Globe,
-                    zoneSyncEnabled ? "Disable ZoneSync" : "Enable ZoneSync", buttonSize))
-                {
-                    zoneSyncEnabled = !zoneSyncEnabled;
-                    _mareMediator.Publish(new GroupZoneSetEnableState(zoneSyncEnabled));
-                    _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining = zoneSyncEnabled;
-                    _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter[PlayerName] = zoneSyncEnabled;
-                    _zoneSyncConfigService.Save();
-                    _ = GlobalControlCountdown(5);
-                }
+                zoneSyncEnabled = !zoneSyncEnabled;
+                SetZoneSyncEnabled(zoneSyncEnabled);
             }
         }
         string zoneSyncText = zoneSyncEnabled
@@ -356,6 +350,11 @@ public class TopTabMenu : IMediatorSubscriber
             UiSharedService.TooltipSeparator + (_globalControlCountdown > 0 ? UiSharedService.TooltipSeparator + "Available again in " + _globalControlCountdown + " seconds." : string.Empty);
         string warningText = "You must go to Pairing Settings first in the Settings to enable this feature.";
         UiSharedService.AttachToolTip(warningAccepted ? zoneSyncText : warningText);
+
+        if (_pairManager.CanUpdateSyncDj)
+        {
+            _uiSharedService.DrawClearSyncDjButton(_pairManager, availableXWidth);
+        }
 
         if (showBroadcastingSyncshells)
         {
@@ -730,6 +729,14 @@ public class TopTabMenu : IMediatorSubscriber
         if (_uiSharedService.IconTextButton(FontAwesomeIcon.Running, "Character Data Hub", availableWidth))
         {
             _mareMediator.Publish(new UiToggleMessage(typeof(CharaDataHubUi)));
+        }
+    }
+
+    public void SetZoneSyncEnabled(bool enabled)
+    {
+        if (_zoneSyncManager.SetZoneSyncEnabled(enabled))
+        {
+            _ = GlobalControlCountdown(5);
         }
     }
 

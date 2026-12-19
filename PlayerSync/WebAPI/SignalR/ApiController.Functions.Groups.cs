@@ -1,4 +1,5 @@
 ﻿using MareSynchronos.API.Data;
+using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Dto.CharaData;
 using MareSynchronos.API.Dto.Group;
 using MareSynchronos.WebAPI.SignalR.Utils;
@@ -77,10 +78,26 @@ public partial class ApiController
         return await _mareHub!.InvokeAsync<List<BannedGroupUserDto>>(nameof(GroupGetBannedUsers), group).ConfigureAwait(false);
     }
 
+    private bool UseGroupJoinV2 => Uri.TryCreate(_serverManager.RealApiUrl, UriKind.Absolute, out var serviceUri) && serviceUri.Host.EndsWith(".dev", StringComparison.OrdinalIgnoreCase);
+
     public async Task<GroupJoinInfoDto> GroupJoin(GroupPasswordDto passwordedGroup)
     {
         CheckConnection();
         return await _mareHub!.InvokeAsync<GroupJoinInfoDto>(nameof(GroupJoin), passwordedGroup).ConfigureAwait(false);
+    }
+
+    public async Task<(GroupJoinResult Result, GroupJoinInfoDto? JoinInfo)> GroupJoinV2(GroupPasswordDto passwordedGroup)
+    {
+        if (UseGroupJoinV2)
+        {
+            CheckConnection();
+
+            return await _mareHub!.InvokeAsync<(GroupJoinResult Result, GroupJoinInfoDto? JoinInfo)>(nameof(GroupJoinV2), passwordedGroup).ConfigureAwait(false);
+        }
+
+        var joinInfo = await GroupJoin(passwordedGroup).ConfigureAwait(false);
+
+        return joinInfo is { Success: true } ? (GroupJoinResult.Success, joinInfo) : (GroupJoinResult.Unknown, null);
     }
 
     public async Task<bool> GroupJoinFinalize(GroupJoinDto passwordedGroup)
@@ -89,10 +106,31 @@ public partial class ApiController
         return await _mareHub!.InvokeAsync<bool>(nameof(GroupJoinFinalize), passwordedGroup).ConfigureAwait(false);
     }
 
+    public async Task<GroupJoinResult> GroupJoinFinalizeV2(GroupJoinDto passwordedGroup)
+    {
+        if (UseGroupJoinV2)
+        {
+            CheckConnection();
+
+            return await _mareHub!.InvokeAsync<GroupJoinResult>(nameof(GroupJoinFinalizeV2), passwordedGroup).ConfigureAwait(false);
+        }
+
+        bool success = await GroupJoinFinalize(passwordedGroup).ConfigureAwait(false);
+
+        return success ? GroupJoinResult.Success : GroupJoinResult.Unknown;
+    }
+
     public async Task<bool> GroupZoneJoin(GroupZoneJoinDto groupZoneJoin)
     {
         CheckConnection();
         return await _mareHub!.InvokeAsync<bool>(nameof(GroupZoneJoin), groupZoneJoin).ConfigureAwait(false);
+    }
+
+    public async Task<GroupJoinResult> GroupZoneJoinV2(GroupZoneJoinDto groupZoneJoin)
+    {
+        CheckConnection();
+
+        return await _mareHub!.InvokeAsync<GroupJoinResult>(nameof(GroupZoneJoinV2), groupZoneJoin).ConfigureAwait(false);
     }
 
     public async Task GroupLeave(GroupDto group)
@@ -119,10 +157,13 @@ public partial class ApiController
         return await _mareHub!.InvokeAsync<int>(nameof(GroupPrune), group, days, execute).ConfigureAwait(false);
     }
 
-    public async Task<List<GroupFullInfoDto>> GroupsGetAll()
+    public Task<List<GroupFullInfoDto>> GroupsGetAll() => GroupsGetAll(_applicationStopping);
+
+    private async Task<List<GroupFullInfoDto>> GroupsGetAll(CancellationToken token)
     {
         CheckConnection();
-        return await _mareHub!.InvokeAsync<List<GroupFullInfoDto>>(nameof(GroupsGetAll)).ConfigureAwait(false);
+
+        return await _mareHub!.InvokeAsync<List<GroupFullInfoDto>>(nameof(GroupsGetAll), token).ConfigureAwait(false);
     }
 
     public async Task GroupUnbanUser(GroupPairDto groupPair)

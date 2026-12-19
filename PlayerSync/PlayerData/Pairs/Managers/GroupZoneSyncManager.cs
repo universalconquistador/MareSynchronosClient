@@ -3,6 +3,7 @@ using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto;
 using MareSynchronos.API.Dto.CharaData;
 using MareSynchronos.MareConfiguration;
+using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
@@ -11,6 +12,7 @@ using MareSynchronos.WebAPI;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using TerritoryTools;
 
 namespace PlayerSync.PlayerData.Pairs;
 
@@ -21,17 +23,18 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
     private readonly DalamudUtilService _dalamudUtilService;
     private readonly ZoneSyncConfigService _zoneSyncConfigService;
     private readonly PairManager _pairManager;
+    private readonly ConfigurationMigrator _configurationMigrator;
     private DefaultPermissionsDto _ownPermissions = null!;
     private readonly object _zoneSyncLock = new();
     private CancellationTokenSource? _zoneSyncCts;
-    private Task? _zoneSyncPendingTask;
-    private bool _waitingToJoinZoneGroup;
+    private long? _zoneJoinDueTick;
+    private volatile string? _characterKey;
 
     public GroupZoneSyncManager(ILogger<GroupZoneSyncManager> logger, MareMediator mediator,
             ApiController apiController,
             DalamudUtilService dalamudUtilService,
             ZoneSyncConfigService zoneSyncConfigService,
-            PairManager pairManager)
+            PairManager pairManager, ConfigurationMigrator configurationMigrator)
             : base(logger, mediator)
     {
         _logger = logger;
@@ -39,70 +42,129 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
         _dalamudUtilService = dalamudUtilService;
         _zoneSyncConfigService = zoneSyncConfigService;
         _pairManager = pairManager;
+        _configurationMigrator = configurationMigrator;
         _ownPermissions = _apiController.DefaultPermissions.DeepClone()!;
+    }
+
+    public bool HasCharacter => _characterKey != null;
+    public bool UserHasConfirmedWarning => _zoneSyncConfigService.Current.UserHasConfirmedWarning;
+    public bool ZoneSyncEnabled
+    {
+        get
+        {
+            var config = _zoneSyncConfigService.Current;
+
+            return _characterKey is { } key && config.ZoneSyncEnabledPerCharacter.GetValueOrDefault(key, config.EnableGroupZoneSyncJoining);
+        }
+    }
+
+    public bool SetZoneSyncEnabled(bool enabled, bool confirmWarning = false)
+    {
+        if (_characterKey is not { } key)
+        {
+            return false;
+        }
+
+        if (enabled == ZoneSyncEnabled)
+        {
+            return true;
+        }
+
+        var config = _zoneSyncConfigService.Current;
+        config.UserHasConfirmedWarning |= confirmWarning;
+        config.ZoneSyncEnabledPerCharacter[key] = enabled;
+        _zoneSyncConfigService.Save();
+        Mediator.Publish(new GroupZoneSetEnableState(enabled));
+
+        return true;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _logger.LogDebug("ZoneSync manger started.");
 
+        Mediator.Subscribe<DalamudLoginMessage>(this, (__) => _ = _dalamudUtilService.RunOnFrameworkThread(InitializeCharacter));
+        Mediator.Subscribe<DalamudLogoutMessage>(this, _ => _characterKey = null);
+        Mediator.Subscribe<DisconnectedMessage>(this, msg => _ = CancelPendingZoneSync());
+        Mediator.Subscribe<ZoneSwitchStartMessage>(this, msg => _ = CancelPendingZoneSync());
         Mediator.Subscribe<ZoneSwitchEndMessage>(this, (__) => ScheduleGroupZoneSync());
         Mediator.Subscribe<GroupZoneSetEnableState>(this, (msg) => _ = GroupZoneJoinEnabled(msg.isEnabled));
         Mediator.Subscribe<GroupZoneSyncUpdateMessage>(this, (__) => ScheduleGroupZoneSync());
 
-        return Task.CompletedTask;
+        return _dalamudUtilService.RunOnFrameworkThread(InitializeCharacter);
+    }
+
+    private void InitializeCharacter()
+    {
+        var cid = _dalamudUtilService.GetCID();
+        if (cid == 0)
+        {
+            return;
+        }
+
+        var key = $"cid:{cid}";
+        if (_characterKey == key)
+        {
+            return;
+        }
+
+        _configurationMigrator.MigrateZoneSyncCharacter(_dalamudUtilService.GetPlayerName(), _dalamudUtilService.GetHomeWorldId(), key);
+        _characterKey = key;
+        ScheduleGroupZoneSync();
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
         _logger.LogDebug("ZoneSync manger stopped.");
 
-        return Task.CompletedTask;
+        return CancelPendingZoneSync();
     }
 
-    /// <summary>
-    /// Debounce based scheduler for ZoneSync so we can add some delay before triggering.
-    /// Also resets in case the user is zoning quickly (teleporting between areas)
-    /// </summary>
-    public void ScheduleGroupZoneSync()
+    public void ScheduleGroupZoneSync(bool preferencesChanged = false)
     {
-        if (!_apiController.IsConnected) return;
+        if (!_apiController.IsConnected || !ZoneSyncEnabled)
+        {
+            return;
+        }
 
-        var playerName = _dalamudUtilService.PlayerName;
-
-        bool zoneSyncEnabledConfig = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining;
-        bool zoneSyncPerChara = _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter.ContainsKey(playerName);
-        bool zoneSyncEnabled = zoneSyncPerChara ? _zoneSyncConfigService.Current.ZoneSyncEnabledPerCharacter[playerName] : zoneSyncEnabledConfig;
-
-        //var enableGroupZoneSyncJoining = _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining;
-        if (!zoneSyncEnabled) return;
-
-        var delay = TimeSpan.FromSeconds(_zoneSyncConfigService.Current.ZoneJoinDelayTime);
-
-        var newCts = new CancellationTokenSource();
+        var newCts = CancellationTokenSource.CreateLinkedTokenSource(_dalamudUtilService.ApplicationStopping);
         CancellationTokenSource? oldCts;
 
         lock (_zoneSyncLock)
         {
-            _waitingToJoinZoneGroup = true;
+            long now = Environment.TickCount64;
+            if (!preferencesChanged)
+            {
+                _zoneJoinDueTick = now + _zoneSyncConfigService.Current.ZoneJoinDelayTime * 1000L;
+            }
+
+            long delayMs = Math.Max(_zoneJoinDueTick.GetValueOrDefault(now) - now, preferencesChanged ? 5000 : 0);
             oldCts = _zoneSyncCts;
             _zoneSyncCts = newCts;
-
-            _zoneSyncPendingTask = DebouncedSendAsync(delay, newCts.Token);
+            _ = DebouncedSendAsync(TimeSpan.FromMilliseconds(delayMs), _zoneJoinDueTick == null, newCts.Token);
         }
 
         oldCts?.Cancel();
         oldCts?.Dispose();
     }
 
-    private async Task DebouncedSendAsync(TimeSpan delay, CancellationToken token)
+    private Task CancelPendingZoneSync()
+    {
+        lock (_zoneSyncLock)
+        {
+            _zoneJoinDueTick = null;
+
+            return _zoneSyncCts?.CancelAsync() ?? Task.CompletedTask;
+        }
+    }
+
+    private async Task DebouncedSendAsync(TimeSpan delay, bool preferencesOnly, CancellationToken token)
     {
         try
         {
-            _logger.LogDebug("Sending ZoneSync join message in {sec}s.", delay);
+            _logger.LogDebug("Checking ZoneSync membership in {seconds}s.", delay.TotalSeconds);
             await Task.Delay(delay, token).ConfigureAwait(false);
-            _logger.LogDebug("Sending ZoneSync join message now.");
-            await SendGroupZoneSyncInfo().ConfigureAwait(false);
+            await SendGroupZoneSyncInfo(preferencesOnly, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -116,92 +178,117 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
                 {
                     _zoneSyncCts?.Dispose();
                     _zoneSyncCts = null;
-                    _waitingToJoinZoneGroup = false;
+                    _zoneJoinDueTick = null;
                 }
             }
         }
+    }
+
+    private bool IsZoneAllowed(ZoneSyncConfig config, LocationInfo location, (uint TerritoryId, uint IntendedUse, uint RegionId) area, bool isDuty, bool isPvp)
+    {
+        if (TerritoryStaticMap.IsTerritoryForbidden(location.TerritoryId) != false || config.DisabledWorldIds.Contains(location.ServerId)
+            || (!config.DisabledDataCenterIds.IsEmpty && config.DisabledDataCenterIds.Contains(_dalamudUtilService.GetZoneSyncDataCenterId(location.ServerId))))
+        {
+            return false;
+        }
+
+        if (!config.BlockedTerritoryIds.IsEmpty)
+        {
+            bool Blocked(uint id)
+            {
+                return config.BlockedTerritoryIds.Contains(id) || config.BlockedTerritoryIds.Overlaps(_dalamudUtilService.ZoneSyncZones[_dalamudUtilService.GetZoneSyncName(id)]);
+            }
+
+            if (Blocked(location.TerritoryId) || (area.TerritoryId != location.TerritoryId && Blocked(area.TerritoryId)))
+            {
+                return false;
+            }
+        }
+
+        if (TerritoryStaticMap.IsTown(location.TerritoryId))
+        {
+            return config.EnableTownSync && !config.DisabledTownIds.Contains(location.TerritoryId);
+        }
+
+        // Wards and their interiors share a region, even when the interior has its own territory ID
+        if (location.WardId != 0 || area.IntendedUse is 13 or 14)
+        {
+            return config.EnableResidentialSync && !config.DisabledResidentialRegionIds.Contains(area.RegionId);
+        }
+
+        // PvP also sets BoundByDuty, keep its settings independent of Dungeons
+        if (isPvp)
+        {
+            if (!config.EnablePvpSync)
+            {
+                return false;
+            }
+
+            return area.IntendedUse switch
+            {
+                18 => config.EnableFrontlineSync,
+                39 => config.EnableRivalWingsSync,
+                28 or 37 => location.TerritoryId == 149 || config.EnableCrystallineConflictSync, // The Feasting Grounds also uses 28
+                _ => true
+            };
+        }
+
+        return isDuty ? config.EnableDungeonSync : config.EnableFieldSync;
     }
 
     /// <summary>
     /// Send the users current world and location information to join a zone sync
     /// </summary>
     /// <returns></returns>
-    private async Task SendGroupZoneSyncInfo()
+    private async Task SendGroupZoneSyncInfo(bool preferencesOnly, CancellationToken token)
     {
-        if (!_apiController.IsConnected)
+        if (!_apiController.IsConnected || !ZoneSyncEnabled)
         {
-            _logger.LogDebug("Can't call SendGroupZoneSyncInfo when not connected.");
             return;
         }
-        LocationInfo ownLocation;
-        ushort instance;
-        (ownLocation, instance) = await _dalamudUtilService.RunOnFrameworkThread(() =>
-        {
-            ownLocation = _dalamudUtilService.GetMapData();
-            instance = _dalamudUtilService.GetZoneId();
-            return (ownLocation, instance);
-        }).ConfigureAwait(false);
-        uint? datacenter = _dalamudUtilService.GetDataCenterIdForWorld((ushort)ownLocation.ServerId);
 
-        var instanceBound = _dalamudUtilService.IsBoundByDuty/*PvE Duty */ || _dalamudUtilService.IsPvPExcludingDen/*PvP Duty*/;
-
-        //Exit if Forbidden zone
-        if (TerritoryTools.TerritoryStaticMap.IsTerritoryForbidden(ownLocation.TerritoryId) != false)
+        var (ownLocation, instance, area, isDuty, isPvp) = await _dalamudUtilService.RunOnFrameworkThread(() =>
         {
-            _logger.LogDebug("Cancelled ZoneSync, territory is forbidden.");
+            var location = _dalamudUtilService.GetMapData();
+
+            return (location, _dalamudUtilService.GetZoneId(), _dalamudUtilService.GetZoneSyncArea(location.TerritoryId), _dalamudUtilService.IsBoundByDuty, _dalamudUtilService.IsPvPExcludingDen);
+        }, token).ConfigureAwait(false);
+
+        token.ThrowIfCancellationRequested();
+        if (!IsZoneAllowed(_zoneSyncConfigService.Current, ownLocation, area, isDuty, isPvp))
+        {
+            _logger.LogDebug("ZoneSync is not allowed in territory {territory} on world {world}.", ownLocation.TerritoryId, ownLocation.ServerId);
             await GroupZoneLeaveAll().ConfigureAwait(false);
+
             return;
         }
-        
-        //DungeonSync Trace log data before modification
-        _logger.LogTrace("ZoneSync: DataCenter={instdata} ServerID={serverId} Instance={instance} RoomID={roomId}", 
-            datacenter, ownLocation.ServerId, instance, ownLocation.RoomId);
-        
-        //Sets Zonesync ServerId and RoomId to instance and datacenter depending on content and openworld instanced zones 
+
+        if (preferencesOnly && _pairManager.Groups.Values.Any(group => group.PublicData.IsZoneSync))
+        {
+            return;
+        }
+
+        // Check world preferences before replacing the current world with the duty data center.
+        bool instanceBound = isDuty || isPvp;
         if (instance > 0 || instanceBound)
+        {
             ownLocation.RoomId = instance;
+        }
+
         if (instanceBound)
-            ownLocation.ServerId = datacenter!.Value;
-        
-        var isResidential = ownLocation.WardId != 0;
-        var isTown = TerritoryTools.TerritoryStaticMap.IsTown(ownLocation.TerritoryId);
-        var isDungeon = _dalamudUtilService.IsBoundByDuty;
-        var isPvP = _dalamudUtilService.IsPvPExcludingDen;
-        
-        //Early Exits that checks against ZoneSync Allowed Areas user settings
-        if (!_zoneSyncConfigService.Current.EnableFieldSync && !(isResidential || isTown || isDungeon || isPvP))
         {
-            _logger.LogDebug("Cancelled ZoneSync, Field Sync is disabled.");
-            await GroupZoneLeaveAll().ConfigureAwait(false);
-            return; 
+            if (_dalamudUtilService.GetDataCenterIdForWorld((ushort)ownLocation.ServerId) is not uint datacenter)
+            {
+                await GroupZoneLeaveAll().ConfigureAwait(false);
+
+                return;
+            }
+
+            ownLocation.ServerId = datacenter;
         }
-        if (!_zoneSyncConfigService.Current.EnableResidentialSync && isResidential)
-        {
-            _logger.LogDebug("Cancelled ZoneSync, Residential Sync is disabled.");
-            await GroupZoneLeaveAll().ConfigureAwait(false);
-            return;
-        }
-        if (!_zoneSyncConfigService.Current.EnableTownSync && isTown)
-        {
-            _logger.LogDebug("Cancelled ZoneSync, Town Sync is disabled.");
-            await GroupZoneLeaveAll().ConfigureAwait(false);
-            return;
-        }
-        if (!_zoneSyncConfigService.Current.EnableDungeonSync && isDungeon)
-        {
-            _logger.LogDebug("Cancelled ZoneSync, Dungeon Sync is disabled.");
-            await GroupZoneLeaveAll().ConfigureAwait(false);
-            return;
-        }
-        if (!_zoneSyncConfigService.Current.EnablePvpSync && isPvP)
-        {
-            _logger.LogDebug("Cancelled ZoneSync, PvP Sync is disabled.");
-            await GroupZoneLeaveAll().ConfigureAwait(false);
-            return; 
-        }
-        
+
         //Zone sync debug log for what's being sent to server
-        _logger.LogDebug("Sending ZoneSync join for {world} {territory} {ward} {house} {room}", 
+        _logger.LogDebug("Sending ZoneSync join for {world} {territory} {ward} {house} {room}",
             ownLocation.ServerId, ownLocation.TerritoryId, ownLocation.WardId, ownLocation.HouseId, ownLocation.RoomId);
 
         var defaultPerms = _apiController.DefaultPermissions.DeepClone()!;
@@ -247,12 +334,11 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
         }
         else
         {
+            // Setting changes are immediate, but leaving a group should run off the framework thread
+            await CancelPendingZoneSync().ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
             // If they turned it off, look up if we have joined a zone sync so we can attempt to leave it
             await GroupZoneLeaveAll().ConfigureAwait(false);
-
-            // Ensure we've disabled ZoneSync
-            _zoneSyncConfigService.Current.EnableGroupZoneSyncJoining = false;
-            _zoneSyncConfigService.Save();
         }
     }
 
@@ -261,13 +347,15 @@ public class GroupZoneSyncManager : DisposableMediatorSubscriberBase, IHostedSer
         if (!_apiController.IsConnected)
         {
             _logger.LogWarning("Can't call GroupZoneLeaveAll when not connected.");
+
             return;
         }
-        var zoneSync = _pairManager.Groups.Where(g => g.Value.PublicData.IsZoneSync);
+
+        var zoneSync = _pairManager.Groups.Where(g => g.Value.PublicData.IsZoneSync).ToArray();
         foreach (var sync in zoneSync)
         {
             Logger.LogDebug("Leaving ZoneSync for zone: {zone}", sync.Value.GID);
-            _ = _apiController.GroupLeave(sync.Value);
+            await _apiController.GroupLeave(sync.Value).ConfigureAwait(false);
         }
     }
 }

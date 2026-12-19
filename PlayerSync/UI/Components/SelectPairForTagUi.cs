@@ -50,8 +50,9 @@ public class SelectPairForTagUi
             ImGui.TextUnformatted($"Select users for group {_tag}");
 
             ImGui.InputTextWithHint("##filter", "Filter", ref _filter, 255, ImGuiInputTextFlags.None);
+            var filter = _filter.Trim();
             foreach (var item in pairs
-                .Where(p => string.IsNullOrEmpty(_filter) || PairName(p).Contains(_filter, StringComparison.OrdinalIgnoreCase))
+                .Where(p => string.IsNullOrEmpty(filter) || PairName(p).Contains(filter, StringComparison.OrdinalIgnoreCase))
                 .OrderBy(p => PairName(p), StringComparer.OrdinalIgnoreCase)
                 .ToList())
             {

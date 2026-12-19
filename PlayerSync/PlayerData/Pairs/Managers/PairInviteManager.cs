@@ -2,13 +2,13 @@
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
 using MareSynchronos.API.Data;
+using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Dto.Group;
 using MareSynchronos.API.Dto.User;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
-using MareSynchronos.UI;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -79,11 +79,7 @@ namespace MareSynchronos.PlayerData.Pairs
             }
         }
 
-        public List<UserPairRequestFullDto> GetPendingRequests()
-        {
-            var tempPairRequestList = _pendingPairRequests;
-            return tempPairRequestList.ToList();
-        }
+        public IReadOnlyList<UserPairRequestFullDto> GetPendingRequests() => _pendingPairRequests;
 
         public void SendPairRequest(string targetIdent)
         {
@@ -269,11 +265,7 @@ namespace MareSynchronos.PlayerData.Pairs
             _ = SendGroupInviteJoinInternal(dto);
         }
 
-        public List<GroupJoinInviteDto> GetPendingGroupInvites()
-        {
-            var tempGroupInvitesList = _pendingGroupInvites;
-            return tempGroupInvitesList.ToList();
-        }
+        public IReadOnlyList<GroupJoinInviteDto> GetPendingGroupInvites() => _pendingGroupInvites;
 
         private async Task SendGroupInviteInternal(GroupPairDto dto)
         {
@@ -287,11 +279,16 @@ namespace MareSynchronos.PlayerData.Pairs
 
         private async Task SendGroupInviteJoinInternal(GroupPasswordDto dto)
         {
-            var result = await _apiController.GroupJoin(dto).ConfigureAwait(false);
-            if (result == null) return;
-
-            Mediator.Publish(new UiToggleMessage(typeof(JoinSyncshellUI)));
-            Mediator.Publish(new PreloadJoinSyncshellDtoMessage(result, dto.Password));
+            try
+            {
+                var (result, joinInfo) = await _apiController.GroupJoinV2(dto).ConfigureAwait(false);
+                Mediator.Publish(new PreloadJoinSyncshellDtoMessage(result, joinInfo, dto.Password));
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Failed to check Syncshell invite for {GroupId}", dto.Group.GID);
+                Mediator.Publish(new PreloadJoinSyncshellDtoMessage(GroupJoinResult.Unknown, null, string.Empty));
+            }
         }
 
         private GroupJoinInviteDto? GetGroupJoinInviteDto(string inviteId)

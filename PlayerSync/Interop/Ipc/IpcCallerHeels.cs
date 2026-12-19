@@ -35,6 +35,8 @@ public sealed class IpcCallerHeels : IIpcCaller
     }
 
     public bool APIAvailable { get; private set; } = false;
+    public string Description => "Adjust the position of your character model";
+    public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
 
     private void HeelsOffsetChange(string offset)
     {
@@ -59,22 +61,25 @@ public sealed class IpcCallerHeels : IIpcCaller
         }
     }
 
-    public void SetOffsetForPlayerOnFramework(ushort index, string data)
+    public bool SetOffsetForPlayerOnFramework(ushort index, string data)
     {
-        if (APIAvailable)
-        {
-            _heelsRegisterPlayer.InvokeAction(index, data);
-        }
+        if (!APIAvailable) return false;
+
+        _heelsRegisterPlayer.InvokeAction(index, data);
+
+        return true;
     }
 
-    public unsafe void RestoreOffsetForPlayerFromFramework(nint address)
+    public unsafe bool RestoreOffsetForPlayerFromFramework(nint address)
     {
         if (!APIAvailable)
         {
-            return;
+            return false;
         }
 
         _heelsUnregisterPlayer.InvokeAction(((BattleChara*)address)->ObjectIndex);
+
+        return true;
     }
 
     public void CheckAPI()

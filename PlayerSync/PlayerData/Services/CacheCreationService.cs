@@ -1,4 +1,6 @@
-﻿using MareSynchronos.API.Data.Enum;
+using MareSynchronos.API.Data.Enum;
+using MareSynchronos.Interop;
+using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Data;
 using MareSynchronos.PlayerData.Factories;
 using MareSynchronos.PlayerData.Handlers;
@@ -12,31 +14,36 @@ namespace MareSynchronos.PlayerData.Services;
 public sealed class CacheCreationService : DisposableMediatorSubscriberBase
 {
     private readonly PlayerDataFactory _characterDataFactory;
+    private readonly MareConfigService _configService;
     private readonly CharacterData _playerData = new();
 
-    private readonly SemaphoreSlim _cacheCreateLock = new(1);
+    private int _requestedCacheKinds;
+    private int _debouncedCacheKinds;
+    private long _cacheDueAt;
+    private Task _cacheCreationTask = Task.CompletedTask;
+    // Workers can still release this managed semaphore after the runtime scope closes.
     private readonly SemaphoreSlim _playerChangesLock = new(1);
     private readonly HashSet<ObjectKind> _cachesToCreate = [];
     private readonly HashSet<ObjectKind> _currentlyCreating = [];
-    private readonly HashSet<ObjectKind> _debouncedObjectCache = [];
     private readonly HashSet<PlayerChanges> _debouncedPlayerChanges = [];
     private readonly HashSet<PlayerChanges> _queuedPlayerChanges = [];
     private readonly HashSet<PlayerChanges> _currentlyProcessingPlayerChanges = [];
     private readonly Dictionary<ObjectKind, GameObjectHandler> _playerRelatedObjects = [];
-    private readonly CancellationTokenSource _runtimeCts = new();
+    private readonly CancellationTokenSource _runtimeCts;
     private readonly Queue<PlayerChanges> _playerChangesToUpdate = [];
 
     private CancellationTokenSource _creationCts = new();
-    private CancellationTokenSource _debounceCts = new();
     private CancellationTokenSource _playerChangesCts = new();
     private CancellationTokenSource _playerChangesDebounceCts = new();
     private bool _haltCharaDataCreation;
     private bool _isZoning = false;
 
     public CacheCreationService(ILogger<CacheCreationService> logger, MareMediator mediator, GameObjectHandlerFactory gameObjectHandlerFactory,
-        PlayerDataFactory characterDataFactory, DalamudUtilService dalamudUtil) : base(logger, mediator)
+        PlayerDataFactory characterDataFactory, DalamudUtilService dalamudUtil, MareConfigService configService) : base(logger, mediator)
     {
+        _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(dalamudUtil.ApplicationStopping);
         _characterDataFactory = characterDataFactory;
+        _configService = configService;
         _playerRelatedObjects[ObjectKind.Player] = gameObjectHandlerFactory.Create(ObjectKind.Player, dalamudUtil.GetPlayerPtr, isOwnObject: true)
             .GetAwaiter().GetResult();
         _playerRelatedObjects[ObjectKind.MinionOrMount] = gameObjectHandlerFactory.Create(ObjectKind.MinionOrMount, () => dalamudUtil.GetMinionOrMountPtrFromFramework(), isOwnObject: true)
@@ -56,12 +63,13 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
 
         Mediator.Subscribe<CreateCacheForObjectMessage>(this, (msg) =>
         {
-            Logger.LogDebug("Received CreateCacheForObject for {handler}, updating", msg.ObjectToCreateFor);
+            Logger.LogTrace("[REDRAW] sender Received CreateCacheForObject for {handler}, updating", msg.ObjectToCreateFor);
             AddCacheToCreate(msg.ObjectToCreateFor.ObjectKind);
         });
 
         Mediator.Subscribe<CreateCacheForEverythingMessage>(this, (msg) =>
         {
+            Logger.LogTrace("[REDRAW] sender CreateCacheForEverything");
             AddCacheToCreate(ObjectKind.Player);
             AddCacheToCreate(ObjectKind.Pet);
             AddCacheToCreate(ObjectKind.MinionOrMount);
@@ -92,7 +100,7 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
         // Penumbra
         Mediator.Subscribe<PenumbraModSettingChangedMessage>(this, (msg) =>
         {
-            Logger.LogDebug("Received Penumbra Mod settings change, updating everything");
+            Logger.LogTrace("[REDRAW] sender Received Penumbra Mod settings change, updating everything");
             AddCacheToCreate(ObjectKind.Player);
             AddCacheToCreate(ObjectKind.Pet);
             AddCacheToCreate(ObjectKind.MinionOrMount);
@@ -106,7 +114,7 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
             var changedType = msg.ObjectKind;
             if (changedType != null)
             {
-                Logger.LogDebug("Received GlamourerChangedMessage for {kind}", changedType);
+                Logger.LogTrace("[REDRAW] sender Received GlamourerChangedMessage for {kind}", changedType);
                 AddCacheToCreate(changedType.Value);
             }
         });
@@ -199,6 +207,7 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
 
         Mediator.Subscribe<FrameworkUpdateMessage>(this, (msg) =>
         {
+            if (_runtimeCts.IsCancellationRequested) return;
             ProcessCacheCreation();
             ProcessAddonPluginChanges();
         });
@@ -208,8 +217,8 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
     {
         base.Dispose(disposing);
 
-        _playerRelatedObjects.Values.ToList().ForEach(p => p.Dispose());
         _runtimeCts.Cancel();
+        _playerRelatedObjects.Values.ToList().ForEach(p => p.Dispose());
         _runtimeCts.Dispose();
         _creationCts.Cancel();
         _creationCts.Dispose();
@@ -218,39 +227,36 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
         _playerChangesCts.Dispose();
         _playerChangesDebounceCts.Cancel();
         _playerChangesDebounceCts.Dispose();
-        _playerChangesLock.Dispose();
     }
 
     private void AddCacheToCreate(ObjectKind kind = ObjectKind.Player)
     {
-        _debounceCts.Cancel();
-        _debounceCts.Dispose();
-        _debounceCts = new();
-        var token = _debounceCts.Token;
-        _cacheCreateLock.Wait();
-        _debouncedObjectCache.Add(kind);
-        _cacheCreateLock.Release();
-
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
-
-            Logger.LogTrace("Debounce complete, inserting objects to create for: {obj}", string.Join(", ", _debouncedObjectCache));
-
-            await _cacheCreateLock.WaitAsync(token).ConfigureAwait(false);
-
-            foreach (var item in _debouncedObjectCache)
-            {
-                _cachesToCreate.Add(item);
-            }
-
-            _debouncedObjectCache.Clear();
-            _cacheCreateLock.Release();
-        });
+        // Producers can be on the framework or mediator thread. Only the framework drains requests
+        Interlocked.Or(ref _requestedCacheKinds, 1 << (int)kind);
     }
 
     private void ProcessCacheCreation()
     {
+        var requested = Interlocked.Exchange(ref _requestedCacheKinds, 0);
+        if (requested != 0)
+        {
+            _debouncedCacheKinds |= requested;
+            _cacheDueAt = Environment.TickCount64 + 1000;
+        }
+
+        if (_debouncedCacheKinds != 0 && Environment.TickCount64 >= _cacheDueAt)
+        {
+            foreach (var kind in _playerRelatedObjects.Keys)
+            {
+                if ((_debouncedCacheKinds & (1 << (int)kind)) != 0)
+                {
+                    _cachesToCreate.Add(kind);
+                }
+            }
+
+            _debouncedCacheKinds = 0;
+        }
+
         if (_isZoning || _haltCharaDataCreation) return;
 
         if (_cachesToCreate.Count == 0) return;
@@ -262,38 +268,54 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
             return;
         }
 
-        _creationCts.Cancel();
-        _creationCts.Dispose();
-        _creationCts = new();
-        _cacheCreateLock.Wait(_creationCts.Token);
-
-        var objectKindsToCreate = _cachesToCreate.ToList();
-        foreach (var creationObj in objectKindsToCreate)
+        if (!_cacheCreationTask.IsCompleted)
         {
-            _currentlyCreating.Add(creationObj);
+            if (!_creationCts.IsCancellationRequested)
+            {
+                _cacheCreationTask = Task.WhenAll(_cacheCreationTask, _creationCts.CancelAsync());
+            }
+
+            return;
         }
 
+        _creationCts.Dispose();
+        _creationCts = new();
+        var creationToken = _creationCts.Token;
+        var runtimeToken = _runtimeCts.Token;
+        _currentlyCreating.UnionWith(_cachesToCreate);
         _cachesToCreate.Clear();
-        _cacheCreateLock.Release();
 
-        _ = Task.Run(async () =>
+        _cacheCreationTask = Task.Run(async () =>
         {
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_creationCts.Token, _runtimeCts.Token);
-
-            await Task.Delay(TimeSpan.FromSeconds(1), linkedCts.Token).ConfigureAwait(false);
-
-            Logger.LogDebug("Creating Caches for {objectKinds}", string.Join(", ", objectKindsToCreate));
-
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(creationToken, runtimeToken);
             try
             {
+                await Task.Delay(TimeSpan.FromSeconds(1), linkedCts.Token).ConfigureAwait(false);
+                if (Logger.IsEnabled(LogLevel.Trace)) // Avoid joining the object kinds being cached
+                {
+                    Logger.LogTrace("[REDRAW] sender Creating Caches for {objectKinds}", string.Join(", ", _currentlyCreating));
+                }
+
                 Dictionary<ObjectKind, CharacterDataFragment?> createdData = [];
                 foreach (var objectKind in _currentlyCreating)
                 {
                     createdData[objectKind] = await _characterDataFactory.BuildCharacterData(_playerRelatedObjects[objectKind], linkedCts.Token).ConfigureAwait(false);
                 }
 
+                // Keep metadata decompression, comparison and snapshot hashing off the framework callback
+                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                linkedCts.Token.ThrowIfCancellationRequested();
                 foreach (var kvp in createdData)
                 {
+                    if (_configService.Current.ExperimentalRedrawEnabled && kvp.Value is CharacterDataFragmentPlayer player
+                        && !string.Equals(player.ManipulationString, _playerData.ManipulationString, StringComparison.Ordinal)
+                        && PenumbraMetadata.AreEquivalent(_playerData.ManipulationString, player.ManipulationString))
+                    {
+                        // Keep the previous wire representation before computing the snapshot hash for all recipients
+                        player.ManipulationString = _playerData.ManipulationString;
+                        Logger.LogTrace("[REDRAW] sender retained equivalent metadata; record ordering or compression changed");
+                    }
+
                     _playerData.SetFragment(kvp.Key, kvp.Value);
                 }
 
@@ -302,7 +324,7 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
             }
             catch (OperationCanceledException)
             {
-                Logger.LogDebug("Cache Creation cancelled");
+                Logger.LogTrace("[REDRAW] sender Cache Creation cancelled");
             }
             catch (Exception ex)
             {
@@ -317,9 +339,13 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
 
     private void AddPlayerAddonPluginChangesToUpdate(PlayerChanges playerChanges)
     {
+        if (_runtimeCts.IsCancellationRequested)
+        {
+            return;
+        }
         _playerChangesDebounceCts.Cancel();
         _playerChangesDebounceCts.Dispose();
-        _playerChangesDebounceCts = new();
+        _playerChangesDebounceCts = CancellationTokenSource.CreateLinkedTokenSource(_runtimeCts.Token);
 
         var token = _playerChangesDebounceCts.Token;
 
@@ -378,7 +404,7 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
 
         bool fullPlayerUpdateQueued = false;
 
-        if (_debouncedObjectCache.Contains(ObjectKind.Player)) // our changes will get picked up by the full update
+        if (((_debouncedCacheKinds | Volatile.Read(ref _requestedCacheKinds)) & (1 << (int)ObjectKind.Player)) != 0) // our changes will get picked up by the full update
         {
             Logger.LogDebug("Object Cache already contains ObjectKind.Player, skipping update.");
             // If an addon plugin is ever not fully updated when ObjectKind == Player, this will need to be updated.
@@ -391,14 +417,16 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
             return;
         }
 
-        _playerChangesCts.Cancel();
-        _playerChangesCts.Dispose();
+        if (!_playerChangesLock.Wait(0))
+        {
+            return;
+        }
+
+        var previous = _playerChangesCts;
         _playerChangesCts = new();
-
         var processingToken = _playerChangesCts.Token;
+        _ = previous.CancelAsync().ContinueWith(_ => previous.Dispose(), TaskScheduler.Default);
         var playerChangesToProcess = new List<PlayerChanges>();
-
-        _playerChangesLock.Wait(processingToken);
         try
         {
             while (_playerChangesToUpdate.TryDequeue(out var playerChange))
@@ -423,21 +451,26 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
             return;
         }
 
+        var runtimeToken = _runtimeCts.Token;
         _ = Task.Run(async () =>
         {
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(processingToken, _runtimeCts.Token);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(processingToken, runtimeToken);
 
             try
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(100), linkedCts.Token).ConfigureAwait(false); // if this is too low, set higher, but updates take longer to propogate
 
-                Logger.LogDebug("Processing player changes: {changes}", string.Join(", ", playerChangesToProcess));
+                if (Logger.IsEnabled(LogLevel.Trace)) // Avoid joining the pending player changes
+                {
+                    Logger.LogTrace("[REDRAW] sender Processing player changes: {changes}", string.Join(", ", playerChangesToProcess));
+                }
 
                 foreach (var change in playerChangesToProcess)
                 {
                     linkedCts.Token.ThrowIfCancellationRequested();
 
-                    var data = await _characterDataFactory.GetAddonPluginPlayerData(change).ConfigureAwait(false);
+                    var data = await _characterDataFactory.GetAddonPluginPlayerData(change, linkedCts.Token).ConfigureAwait(false);
+                    linkedCts.Token.ThrowIfCancellationRequested();
 
                     _playerData.SetAddonPluginPlayerData(change, data); // update our own local data for each type so we can detect future changes
 
@@ -475,7 +508,11 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
 
     private bool HasPendingPlayerChanges()
     {
-        _playerChangesLock.Wait();
+        if (!_playerChangesLock.Wait(0))
+        {
+            return false;
+        }
+
         try
         {
             return _playerChangesToUpdate.Count != 0;

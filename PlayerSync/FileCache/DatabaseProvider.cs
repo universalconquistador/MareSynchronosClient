@@ -17,7 +17,7 @@ namespace PlayerSync.FileCache
         Task<bool> StartAsync(CancellationToken cancellationToken, bool rebuildIfMissing = false);
 
         /// <summary>
-        /// Stops the database, will attempt to close all open connections
+        /// Clears the connection pool for this database.
         /// </summary>
         Task StopAsync(CancellationToken cancellationToken);
 
@@ -49,6 +49,7 @@ namespace PlayerSync.FileCache
         private readonly DbContextOptions<TContext> _databaseOptions;
         private readonly Func<DbContextOptions<TContext>, TContext> _contextFactory;
         private readonly string _databasePath;
+        private readonly string _connectionString;
 
         public DatabaseProvider(ILogger<DatabaseProvider<TContext>> logger, string databaseDirectory, string databaseName, Func<DbContextOptions<TContext>, TContext> contextFactory)
         {
@@ -62,7 +63,7 @@ namespace PlayerSync.FileCache
             var dbFolder = Path.Combine(Path.GetFullPath(databaseDirectory), databaseName);
             _databasePath = Path.Combine(dbFolder, $"{databaseName}.db");
 
-            var connectionString = new SqliteConnectionStringBuilder
+            _connectionString = new SqliteConnectionStringBuilder
             {
                 DataSource = _databasePath,
                 Mode = SqliteOpenMode.ReadWriteCreate,
@@ -71,8 +72,7 @@ namespace PlayerSync.FileCache
             }
             .ToString();
 
-            _databaseOptions = new DbContextOptionsBuilder<TContext>()
-                .UseSqlite(connectionString, sqliteOptions => sqliteOptions.MigrationsAssembly(typeof(TContext).Assembly.GetName().Name)).Options;
+            _databaseOptions = new DbContextOptionsBuilder<TContext>().UseSqlite(_connectionString, sqliteOptions => sqliteOptions.MigrationsAssembly(typeof(TContext).Assembly.GetName().Name)).Options;
         }
 
         public string DatabaseFullFilePath => _databasePath;
@@ -119,6 +119,7 @@ namespace PlayerSync.FileCache
                     _logger.LogInformation(databaseExists ? "Opening existing file cache database db {db}" : "Creating new file cache database db {db}", _databasePath);
 
                     await MigrateDatabaseAsync(cancellationToken).ConfigureAwait(false);
+                    ValidateDatabase(_databasePath, cancellationToken);
 
                     return FileExists(RebuildPendingPath);
                 }
@@ -198,7 +199,8 @@ namespace PlayerSync.FileCache
 
         public Task StopAsync(CancellationToken cancellationToken)
         {
-            SqliteConnection.ClearAllPools();
+            using var connection = new SqliteConnection(_connectionString);
+            SqliteConnection.ClearPool(connection);
 
             return Task.CompletedTask;
         }
@@ -228,8 +230,9 @@ namespace PlayerSync.FileCache
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            ValidateDbBackup(tempPath, cancellationToken);
+            ValidateDatabase(tempPath, cancellationToken);
 
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(tempPath, GoodDatabasePath, overwrite: true);
             File.Delete(RebuildPendingPath);
 
@@ -252,7 +255,7 @@ namespace PlayerSync.FileCache
                 try
                 {
                     File.Copy(GoodDatabasePath, tempPath);
-                    ValidateDbBackup(tempPath, cancellationToken);
+                    ValidateDatabase(tempPath, cancellationToken);
                     await MigrateDatabaseAsync(cancellationToken, tempPath).ConfigureAwait(false);
                     if (FileExists(tempPath + "-wal") || FileExists(tempPath + "-journal"))
                     {
@@ -368,13 +371,13 @@ namespace PlayerSync.FileCache
             }
         }
         
-        private static void ValidateDbBackup(string path, CancellationToken cancellationToken)
+        private static void ValidateDatabase(string path, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             if (new FileInfo(path).Length == 0)
             {
-                throw new InvalidDataException($"File cache backup {path} is empty!");
+                throw new InvalidDataException($"File cache path {path} is empty!");
             }
 
             var connectionString = new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString();
@@ -385,7 +388,7 @@ namespace PlayerSync.FileCache
             var result = command.ExecuteScalar() as string;
             if (!string.Equals(result, "ok", StringComparison.Ordinal))
             {
-                throw new InvalidDataException($"File cache backup {path} check fail: {result}");
+                throw new InvalidDataException($"File cache {path} check fail: {result}");
             }
         }
 

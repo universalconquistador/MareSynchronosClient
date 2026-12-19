@@ -48,6 +48,8 @@ public sealed class IpcCallerLifestream : IIpcCaller
     }
 
     public bool APIAvailable { get; private set; }
+    public string Description => string.Empty;
+    public string RepoUrl => string.Empty;
 
     public void CheckAPI()
     {

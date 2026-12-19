@@ -5,7 +5,7 @@ using MareSynchronos.API.Routes;
 using MareSynchronos.FileCache;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI.Files.Models;
@@ -371,7 +371,9 @@ public sealed class FileUploadManager : DisposableMediatorSubscriberBase
     private HashSet<string> GetUnverifiedFiles(CharacterData data)
     {
         HashSet<string> unverifiedUploadHashes = new(StringComparer.Ordinal);
-        foreach (var item in data.FileReplacements.SelectMany(c => c.Value.Where(f => string.IsNullOrEmpty(f.FileSwapPath) && !string.IsNullOrWhiteSpace(f.Hash)).Select(v => v.Hash).Distinct(StringComparer.Ordinal)).Distinct(StringComparer.Ordinal).ToList())
+        foreach (var item in data.FileReplacements.SelectMany(c => c.Value)
+            .Where(f => string.IsNullOrEmpty(f.FileSwapPath) && !string.IsNullOrWhiteSpace(f.Hash))
+            .Select(f => f.Hash).Distinct(StringComparer.Ordinal))
         {
             if (_hashesThatAreReportedFileSizeTooLarge.ContainsKey(item))
             {
@@ -384,7 +386,7 @@ public sealed class FileUploadManager : DisposableMediatorSubscriberBase
                 verifiedTime = DateTime.MinValue;
             }
 
-            if (verifiedTime < DateTime.UtcNow.Subtract(TimeSpan.FromMinutes(10)))
+            if (verifiedTime < DateTime.UtcNow.Subtract(TimeSpan.FromMinutes(10)) && !_orchestrator.ForbiddenTransfers.Exists(f => string.Equals(f.Hash, item, StringComparison.OrdinalIgnoreCase)))
             {
                 Logger.LogTrace("Verifying {item}, last verified: {date}", item, verifiedTime);
                 unverifiedUploadHashes.Add(item);

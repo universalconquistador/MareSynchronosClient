@@ -4,7 +4,7 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.Components;
 using MareSynchronos.UI.Handlers;
 using MareSynchronos.WebAPI;
@@ -23,6 +23,7 @@ public class DrawEntityFactory
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly UiSharedService _uiSharedService;
     private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
+    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly MareConfigService _configService;
     private readonly StageConfigService _stageConfigService;
     private readonly CharaDataManager _charaDataManager;
@@ -38,7 +39,8 @@ public class DrawEntityFactory
         SelectTagForPairUi selectTagForPairUi, MareMediator mediator,
         TagHandler tagHandler, SelectPairForTagUi selectPairForTagUi,
         ServerConfigurationManager serverConfigurationManager, UiSharedService uiSharedService,
-        PlayerPerformanceConfigService playerPerformanceConfigService, MareConfigService mareConfigService,
+        PlayerPerformanceConfigService playerPerformanceConfigService, PerformanceConfigurationManager performanceConfigurationManager,
+        MareConfigService mareConfigService,
         StageConfigService stageConfigService, CharaDataManager charaDataManager, PairManager pairManager,
         IBroadcastManager broadcastManager, IpcManager ipcManager, IStageDisplayService stageDisplayService)
     {
@@ -52,6 +54,7 @@ public class DrawEntityFactory
         _serverConfigurationManager = serverConfigurationManager;
         _uiSharedService = uiSharedService;
         _playerPerformanceConfigService = playerPerformanceConfigService;
+        _performanceConfigurationManager = performanceConfigurationManager;
         _configService = mareConfigService;
         _stageConfigService = stageConfigService;
         _charaDataManager = charaDataManager;
@@ -63,11 +66,11 @@ public class DrawEntityFactory
 
     public DrawFolderGroup CreateDrawGroupFolder(GroupFullInfoDto groupFullInfoDto,
         Dictionary<Pair, List<GroupFullInfoDto>> filteredPairs,
-        IImmutableList<Pair> allPairs)
+        IImmutableList<Pair> allPairs, TopTabMenu tabMenu)
     {
         return new DrawFolderGroup(groupFullInfoDto.Group.GID, groupFullInfoDto, _apiController,
             filteredPairs.Select(p => CreateDrawPair(groupFullInfoDto.Group.GID + p.Key.UserData.UID, p.Key, p.Value, groupFullInfoDto)).ToImmutableList(),
-            allPairs, _tagHandler, _uidDisplayHandler, _mediator, _pairManager, _serverConfigurationManager, _uiSharedService, _stageConfigService, _broadcastManager);
+            allPairs, _tagHandler, _uidDisplayHandler, _mediator, _pairManager, _serverConfigurationManager, _uiSharedService, _stageConfigService, _broadcastManager, tabMenu);
     }
 
     public DrawFolderTag CreateDrawTagFolder(string tag,
@@ -81,8 +84,8 @@ public class DrawEntityFactory
     public DrawUserPair CreateDrawPair(string id, Pair user, List<GroupFullInfoDto> groups, GroupFullInfoDto? currentGroup)
     {
         return new DrawUserPair(id + user.UserData.UID, user, groups, currentGroup, _apiController, _uidDisplayHandler,
-            _mediator, _selectTagForPairUi, _serverConfigurationManager, _uiSharedService, _playerPerformanceConfigService, 
-            _configService, _stageConfigService, _charaDataManager, _ipcManager);
+            _mediator, _selectTagForPairUi, _pairManager, _serverConfigurationManager, _uiSharedService, _playerPerformanceConfigService,
+            _performanceConfigurationManager, _configService, _stageConfigService, _charaDataManager, _ipcManager);
     }
 
     public DrawBroadcastGroup CreateDrawBroadcastGroup(GroupBroadcastDto broadcast, IReadOnlyList<GroupFullInfoDto> groups)

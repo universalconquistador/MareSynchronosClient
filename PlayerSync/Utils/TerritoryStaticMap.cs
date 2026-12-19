@@ -5,75 +5,15 @@ namespace TerritoryTools
     public static class TerritoryStaticMap
     {
         public static List<uint> TownTerritoryIds { get; set; } = new List<uint>([128, 129, 130, 131, 132, 133, 144,
-            388, 418, 419, 478, 635, 628, 759, 819, 820, 962, 963, 1185, 1186]);
+            388, 418, 419, 478, 628, 635, 759, 819, 820, 962, 963, 1185, 1186, 1197, 1360]);
         public static bool IsTown(uint id) => TownTerritoryIds.Contains(id);
-        
-        /// <summary> true = instanced; false = open-world; null = unknown id </summary>
+
+        /// <summary>Returns true if ZoneSync is forbidden, false if allowed, or null for an unknown territory. Unknown territories are denied.</summary>
         public static bool? IsTerritoryForbidden(uint territoryId) => _map.TryGetValue(territoryId, out var v) ? v : (bool?)null;
         public static IReadOnlyDictionary<uint, bool> Map => _map;
-        
+
         private static readonly Dictionary<uint, bool> _map = new()
         {
-            // Territory #1
-            [1] = false,
-            // Territory #2
-            [2] = false,
-            // Territory #3
-            [3] = false,
-            // Territory #4
-            [4] = false,
-            // Territory #5
-            [5] = false,
-            // Territory #6
-            [6] = false,
-            // Territory #7
-            [7] = false,
-            // Territory #8
-            [8] = false,
-            // Territory #9
-            [9] = false,
-            // Territory #10
-            [10] = false,
-            // Territory #11
-            [11] = false,
-            // Territory #12
-            [12] = false,
-            // Territory #13
-            [13] = false,
-            // Territory #14
-            [14] = false,
-            // Territory #15
-            [15] = false,
-            // Territory #16
-            [16] = false,
-            // Territory #17
-            [17] = false,
-            // Territory #18
-            [18] = false,
-            // Territory #19
-            [19] = false,
-            // Territory #20
-            [20] = false,
-            // Territory #21
-            [21] = false,
-            // Territory #22
-            [22] = false,
-            // Territory #24
-            [24] = false,
-            // Territory #25
-            [25] = false,
-            // Territory #26
-            [26] = false,
-            // Territory #27
-            [27] = false,
-            // Territory #28
-            [28] = false,
-            // Territory #29
-            [29] = false,
-            // Territory #30
-            [30] = false,
-            // Territory #31
-            [31] = false,
             // Limsa Lominsa Upper Decks
             [128] = false,
             // Limsa Lominsa Lower Decks
@@ -104,8 +44,6 @@ namespace TerritoryTools
             [141] = false,
             // Halatali
             [142] = false,
-            // Territory #143
-            [143] = false,
             // The Gold Saucer
             [144] = false,
             // Eastern Thanalan
@@ -118,8 +56,6 @@ namespace TerritoryTools
             [148] = false,
             // The Feasting Grounds
             [149] = false,
-            // Territory #150
-            [150] = false,
             // The World of Darkness
             [151] = false,
             // East Shroud
@@ -132,40 +68,18 @@ namespace TerritoryTools
             [155] = false,
             // Mor Dhona
             [156] = false,
-            // Territory #157
-            [157] = false,
-            // Territory #158
-            [158] = false,
             // The Wanderer's Palace
             [159] = false,
             // Pharos Sirius
             [160] = false,
-            // Territory #161
-            [161] = false,
-            // Territory #162
-            [162] = false,
-            // Territory #163
-            [163] = false,
-            // Territory #164
-            [164] = false,
-            // Territory #166
-            [166] = false,
             // Amdapor Keep
             [167] = false,
-            // Territory #168
-            [168] = false,
-            // Territory #169
-            [169] = false,
-            // Territory #170
-            [170] = false,
             // Dzemael Darkhold
             [171] = false,
             // Aurum Vale
             [172] = false,
             // Labyrinth of the Ancients
             [174] = false,
-            // Territory #175
-            [175] = false,
             // Mordion Gaol
             [176] = true,
             // Mizzenmast Inn
@@ -182,14 +96,6 @@ namespace TerritoryTools
             [182] = false,
             // New Gridania
             [183] = false,
-            // Territory #184
-            [184] = false,
-            // Territory #185
-            [185] = false,
-            // Territory #186
-            [186] = false,
-            // Territory #187
-            [187] = false,
             // The Wanderer's Palace
             [188] = false,
             // Amdapor Keep
@@ -208,50 +114,22 @@ namespace TerritoryTools
             [195] = false,
             // The Burning Heart
             [196] = false,
-            // Territory #197
-            [197] = false,
             // Command Room
             [198] = false,
-            // Territory #199
-            [199] = false,
-            // Territory #200
-            [200] = false,
-            // Territory #201
-            [201] = false,
-            // Territory #202
-            [202] = false,
-            // Territory #203
-            [203] = false,
             // Seat of the First Bow
             [204] = false,
             // Lotus Stand
             [205] = false,
-            // Territory #206
-            [206] = false,
-            // Territory #207
-            [207] = false,
-            // Territory #208
-            [208] = false,
-            // Territory #209
-            [209] = false,
             // Heart of the Sworn
             [210] = false,
-            // Territory #211
-            [211] = false,
             // The Waking Sands
             [212] = false,
-            // Territory #213
-            [213] = false,
             // Middle La Noscea
             [214] = false,
             // Western Thanalan
             [215] = false,
             // Central Thanalan
             [216] = false,
-            // Territory #217
-            [217] = false,
-            // Territory #218
-            [218] = false,
             // Central Shroud
             [219] = false,
             // South Shroud
@@ -262,8 +140,6 @@ namespace TerritoryTools
             [222] = false,
             // Coerthas Central Highlands
             [223] = false,
-            // Territory #224
-            [224] = false,
             // Central Shroud
             [225] = true,
             // Central Shroud
@@ -478,18 +354,8 @@ namespace TerritoryTools
             [330] = true,
             // The Howling Eye
             [331] = false,
-            // Territory #332
-            [332] = false,
-            // Territory #333
-            [333] = false,
-            // Territory #334
-            [334] = false,
             // Mor Dhona
             [335] = false,
-            // Territory #336
-            [336] = false,
-            // Territory #337
-            [337] = false,
             // Eorzean Subterrane
             [338] = false,
             // Mist
@@ -518,8 +384,6 @@ namespace TerritoryTools
             [350] = false,
             // The Rising Stones
             [351] = false,
-            // Territory #352
-            [352] = false,
             // Kugane Ohashi
             [353] = false,
             // The Dancing Plague
@@ -556,8 +420,6 @@ namespace TerritoryTools
             [369] = false,
             // Main Bridge
             [370] = false,
-            // Territory #371
-            [371] = false,
             // Syrcus Tower
             [372] = false,
             // The Tam-Tara Deepcroft
@@ -600,7 +462,7 @@ namespace TerritoryTools
             [391] = true,
             // Sanctum of the Twelve
             [392] = false,
-            // Sanctum of the Twelve
+            // Sanctum of the Twelve (private)
             [393] = false,
             // South Shroud
             [394] = false,
@@ -646,8 +508,6 @@ namespace TerritoryTools
             [414] = true,
             // Lower La Noscea
             [415] = true,
-            // Territory #416
-            [416] = false,
             // Chocobo Square
             [417] = true,
             // Foundation
@@ -656,10 +516,6 @@ namespace TerritoryTools
             [419] = false,
             // Neverreap
             [420] = false,
-            // Territory #421
-            [421] = false,
-            // Territory #422
-            [422] = false,
             // Company Workshop - Mist
             [423] = true,
             // Company Workshop - The Goblet
@@ -682,22 +538,14 @@ namespace TerritoryTools
             [432] = false,
             // Fortemps Manor
             [433] = false,
-            // Dusk Vigil
-            [434] = true,
-            // Territory #435
-            [435] = false,
             // The Limitless Blue
             [436] = false,
             // Singularity Reactor
             [437] = false,
-            // Territory #438
-            [438] = false,
             // The Lightfeather Proving Grounds
             [439] = false,
             // Ruling Chamber
             [440] = false,
-            // Territory #441
-            [441] = false,
             // The Fist of the Father
             [442] = false,
             // The Cuff of the Father
@@ -846,12 +694,8 @@ namespace TerritoryTools
             [514] = false,
             // The Diadem
             [515] = false,
-            // Territory #516
-            [516] = false,
             // Containment Bay S1T7
             [517] = false,
-            // Territory #518
-            [518] = false,
             // The Lost City of Amdapor
             [519] = false,
             // The Fist of the Son
@@ -864,14 +708,6 @@ namespace TerritoryTools
             [523] = false,
             // Containment Bay S1T7
             [524] = false,
-            // Territory #525
-            [525] = false,
-            // Territory #526
-            [526] = false,
-            // Territory #527
-            [527] = false,
-            // Territory #528
-            [528] = false,
             // The Fist of the Son
             [529] = false,
             // The Cuff of the Son
@@ -882,12 +718,12 @@ namespace TerritoryTools
             [532] = false,
             // Coerthas Central Highlands
             [533] = true,
-            // Twin Adder Barracks
-            [534] = false,
-            // Flame Barracks
-            [535] = false,
-            // Maelstrom Barracks
-            [536] = false,
+            // Twin Adder Barracks (personal squadron)
+            [534] = true,
+            // Flame Barracks (personal squadron)
+            [535] = true,
+            // Maelstrom Barracks (personal squadron)
+            [536] = true,
             // The Fold
             [537] = true,
             // The Fold
@@ -924,8 +760,6 @@ namespace TerritoryTools
             [553] = false,
             // The Fields of Glory
             [554] = false,
-            // Territory #555
-            [555] = false,
             // The Weeping City of Mhach
             [556] = false,
             // Hullbreaker Isle
@@ -958,8 +792,6 @@ namespace TerritoryTools
             [570] = false,
             // Haunted Manor
             [571] = false,
-            // Territory #572
-            [572] = false,
             // Topmast Apartment Lobby
             [573] = false,
             // Lily Hills Apartment Lobby
@@ -1044,42 +876,24 @@ namespace TerritoryTools
             [613] = false,
             // Yanxia
             [614] = false,
-            // Territory #615
-            [615] = false,
-            // Shisui of the Violet Tides
-            [616] = true,
             // Sohm Al
             [617] = false,
-            // Territory #618
-            [618] = false,
-            // Territory #619
-            [619] = false,
             // The Peaks
             [620] = false,
             // The Lochs
             [621] = false,
             // The Azim Steppe
             [622] = false,
-            // Territory #623
-            [623] = false,
             // The Diadem
             [624] = false,
             // The Diadem
             [625] = false,
-            // Territory #626
-            [626] = false,
             // Dun Scaith
             [627] = false,
             // Kugane
             [628] = false,
             // Bokairo Inn
-            [629] = false,
-            // Territory #630
-            [630] = true,
-            // Territory #631
-            [631] = false,
-            // Territory #632
-            [632] = false,
+            [629] = true,
             // Carteneau Flats: Borderland Ruins
             [633] = true,
             // Yanxia
@@ -1098,16 +912,6 @@ namespace TerritoryTools
             [640] = true,
             // Shirogane
             [641] = false,
-            // Territory #642
-            [642] = false,
-            // Territory #643
-            [643] = false,
-            // Territory #644
-            [644] = false,
-            // Territory #645
-            [645] = false,
-            // Territory #646
-            [646] = false,
             // The Fringes
             [647] = true,
             // The Fringes
@@ -1134,10 +938,6 @@ namespace TerritoryTools
             [658] = true,
             // Rhalgr's Reach
             [659] = true,
-            // Territory #660
-            [660] = false,
-            // Territory #661
-            [661] = false,
             // Kugane Castle
             [662] = false,
             // The Temple of the Fist
@@ -1192,8 +992,6 @@ namespace TerritoryTools
             [687] = true,
             // The Azim Steppe
             [688] = true,
-            // Territory #689
-            [689] = false,
             // The Interdimensional Rift
             [690] = true,
             // Deltascape V1.0
@@ -1271,13 +1069,11 @@ namespace TerritoryTools
             // The Royal Menagerie
             [727] = false,
             // Mordion Gaol
-            [728] = false,
+            [728] = true,
             // Astragalos
             [729] = false,
             // Transparency
             [730] = false,
-            // Territory #731
-            [731] = false,
             // Eureka Anemos
             [732] = false,
             // The Binding Coil of Bahamut
@@ -1304,12 +1100,8 @@ namespace TerritoryTools
             [743] = false,
             // Kienkan
             [744] = false,
-            // Territory #745
-            [745] = false,
             // The Jade Stoa
             [746] = false,
-            // Territory #747
-            [747] = false,
             // Sigmascape V1.0
             [748] = false,
             // Sigmascape V2.0
@@ -1344,28 +1136,22 @@ namespace TerritoryTools
             [763] = false,
             // Reisen Temple
             [764] = false,
-            // Territory #765
-            [765] = false,
-            // Territory #766
-            [766] = false,
-            // Territory #767
-            [767] = false,
             // The Swallow's Compass
             [768] = false,
             // The Burn
             [769] = true,
-            // Heaven-on-High
-            [770] = true,
-            // Heaven-on-High
-            [771] = true,
-            // Heaven-on-High
-            [772] = true,
-            // Heaven-on-High
-            [773] = true,
-            // Heaven-on-High
-            [774] = true,
-            // Heaven-on-High
-            [775] = true,
+            // Heaven-on-High (Floors 1-10)
+            [770] = false,
+            // Heaven-on-High (Floors 11-20)
+            [771] = false,
+            // Heaven-on-High (Floors 21-30)
+            [772] = false,
+            // Heaven-on-High (Floors 41-50)
+            [773] = false,
+            // Heaven-on-High (Floors 61-70)
+            [774] = false,
+            // Heaven-on-High (Floors 81-90)
+            [775] = false,
             // The Ridorana Lighthouse
             [776] = false,
             // Ultimacy
@@ -1378,30 +1164,26 @@ namespace TerritoryTools
             [780] = false,
             // Reisen Temple Road
             [781] = true,
-            // Heaven-on-High
-            [782] = true,
-            // Heaven-on-High
-            [783] = true,
-            // Heaven-on-High
-            [784] = true,
-            // Heaven-on-High
-            [785] = true,
+            // Heaven-on-High (Floors 31-40)
+            [782] = false,
+            // Heaven-on-High (Floors 51-60)
+            [783] = false,
+            // Heaven-on-High (Floors 71-80)
+            [784] = false,
+            // Heaven-on-High (Floors 91-100)
+            [785] = false,
             // Castrum Fluminis
             [786] = false,
             // The Ridorana Cataract
             [787] = false,
             // Saint Mocianne's Arboretum
             [788] = false,
-            // Territory #789
-            [789] = false,
             // Ul'dah - Steps of Nald
             [790] = false,
             // Hidden Gorge
             [791] = false,
             // The Fall of Belah'dia
             [792] = false,
-            // Territory #793
-            [793] = false,
             // The Shifting Altars of Uznair
             [794] = false,
             // Eureka Pyros
@@ -1484,8 +1266,6 @@ namespace TerritoryTools
             [833] = false,
             // The Howling Eye
             [834] = true,
-            // Territory #835
-            [835] = false,
             // Malikah's Well
             [836] = false,
             // Holminster Switch
@@ -1580,8 +1360,6 @@ namespace TerritoryTools
             [881] = false,
             // The Copied Factory
             [882] = false,
-            // Territory #883
-            [883] = false,
             // The Grand Cosmos
             [884] = false,
             // The Dying Gasp
@@ -1634,8 +1412,6 @@ namespace TerritoryTools
             [908] = false,
             // Great Glacier
             [909] = false,
-            // Territory #910
-            [910] = false,
             // Cid's Memory
             [911] = true,
             // Cinder Drift
@@ -1668,14 +1444,10 @@ namespace TerritoryTools
             [925] = true,
             // Terncliff Bay
             [926] = true,
-            // Territory #927
-            [927] = false,
             // The Puppets' Bunker
             [928] = false,
             // The Diadem
             [929] = false,
-            // Territory #930
-            [930] = false,
             // The Seat of Sacrifice
             [931] = false,
             // The Tempest
@@ -1720,8 +1492,6 @@ namespace TerritoryTools
             [951] = false,
             // The Tower of Zot
             [952] = false,
-            // Territory #953
-            [953] = false,
             // The Navel
             [954] = true,
             // The Last Trace
@@ -1758,8 +1528,6 @@ namespace TerritoryTools
             [970] = false,
             // Lemures Headquarters
             [971] = false,
-            // Territory #972
-            [972] = false,
             // The Dead Ends
             [973] = false,
             // Ktisis Hyperboreia
@@ -1790,9 +1558,9 @@ namespace TerritoryTools
             [986] = false,
             // Main Hall
             [987] = false,
-            // m5e1
+            // Radz-at-Han (m5e1)
             [988] = false,
-            // k5e2
+            // Labyrinthos (k5e2)
             [989] = false,
             // Andron
             [990] = true,
@@ -1884,8 +1652,6 @@ namespace TerritoryTools
             [1033] = false,
             // Cloud Nine
             [1034] = false,
-            // Territory #1035
-            [1035] = false,
             // Sastasha
             [1036] = false,
             // The Tam-Tara Deepcroft
@@ -1962,8 +1728,6 @@ namespace TerritoryTools
             [1072] = false,
             // Elysion
             [1073] = false,
-            // Territory #1074
-            [1074] = false,
             // Another Sil'dihn Subterrane
             [1075] = false,
             // Another Sil'dihn Subterrane
@@ -1974,8 +1738,6 @@ namespace TerritoryTools
             [1078] = false,
             // The Aitiascope
             [1079] = false,
-            // Territory #1080
-            [1080] = false,
             // The Caustic Purgatory
             [1081] = false,
             // The Caustic Purgatory
@@ -1994,8 +1756,6 @@ namespace TerritoryTools
             [1088] = false,
             // The Fell Court of Troia
             [1089] = false,
-            // Territory #1090
-            [1090] = false,
             // The Fell Court of Troia
             [1091] = true,
             // Storm's Crown
@@ -2056,8 +1816,6 @@ namespace TerritoryTools
             [1119] = false,
             // Garlemald
             [1120] = true,
-            // Territory #1121
-            [1121] = false,
             // The Interdimensional Rift
             [1122] = false,
             // The Shifting Gymnasion Agonon
@@ -2074,18 +1832,6 @@ namespace TerritoryTools
             [1128] = true,
             // The Fold
             [1129] = true,
-            // Territory #1130
-            [1130] = false,
-            // Territory #1131
-            [1131] = false,
-            // Territory #1132
-            [1132] = false,
-            // Territory #1133
-            [1133] = false,
-            // Territory #1134
-            [1134] = false,
-            // Territory #1135
-            [1135] = false,
             // The Gilded Araya
             [1136] = false,
             // Mount Rokkon
@@ -2128,8 +1874,6 @@ namespace TerritoryTools
             [1155] = false,
             // Another Mount Rokkon
             [1156] = false,
-            // Territory #1157
-            [1157] = false,
             // The Dæmons' Nest
             [1158] = false,
             // The Voidcast Dais
@@ -2164,8 +1908,6 @@ namespace TerritoryTools
             [1173] = false,
             // The Ghimlyt Dark
             [1174] = false,
-            // Territory #1175
-            [1175] = false,
             // Aloalo Island
             [1176] = false,
             // The Aetherfont
@@ -2292,10 +2034,6 @@ namespace TerritoryTools
             [1237] = false,
             // A Future Rewritten
             [1238] = false,
-            // Territory #1239
-            [1239] = false,
-            // Territory #1240
-            [1240] = false,
             // Sphere of Naught
             [1241] = false,
             // Yuweyawata
@@ -2312,11 +2050,11 @@ namespace TerritoryTools
             [1247] = false,
             // Jeuno: The First Walk
             [1248] = false,
-            // h1i1
+            // Housing interior (h1i1)
             [1249] = false,
-            // h1i2
+            // Housing interior (h1i2)
             [1250] = false,
-            // h1i3
+            // Housing interior (h1i3)
             [1251] = false,
             // South Horn
             [1252] = false,
@@ -2358,8 +2096,6 @@ namespace TerritoryTools
             [1270] = false,
             // Recollection
             [1271] = false,
-            // Territory #1272
-            [1272] = false,
             // Carteneau Flats: Borderland Ruins
             [1273] = false,
             // Throne Room
@@ -2374,27 +2110,27 @@ namespace TerritoryTools
             [1278] = false,
             // Vault Oneiron
             [1279] = false,
-            // Territory #1280
+            // Pilgrim's Traverse
             [1280] = false,
-            // Territory #1281
+            // Pilgrim's Traverse (Stones 1-10)
             [1281] = false,
-            // Territory #1282
+            // Pilgrim's Traverse (Stones 11-20)
             [1282] = false,
-            // Territory #1283
+            // Pilgrim's Traverse (Stones 21-30)
             [1283] = false,
-            // Territory #1284
+            // Pilgrim's Traverse (Stones 31-40)
             [1284] = false,
-            // Territory #1285
+            // Pilgrim's Traverse (Stones 41-50)
             [1285] = false,
-            // Territory #1286
+            // Pilgrim's Traverse (Stones 51-60)
             [1286] = false,
-            // Territory #1287
+            // Pilgrim's Traverse (Stones 61-70)
             [1287] = false,
-            // Territory #1288
+            // Pilgrim's Traverse (Stones 71-80)
             [1288] = false,
-            // Territory #1289
+            // Pilgrim's Traverse (Stones 81-90)
             [1289] = false,
-            // Territory #1290
+            // Pilgrim's Traverse (Stones 91-100)
             [1290] = false,
             // Phaenna
             [1291] = false,
@@ -2408,109 +2144,141 @@ namespace TerritoryTools
             [1295] = false,
             // The Ageless Necropolis
             [1296] = false,
-            // Territory #1297
+            // Zirgorteh the Open-armed
             [1297] = false,
-            // Territory #1298
+            // The Pâtisserie
             [1298] = false,
             // Containment Complex 10-29
             [1299] = false,
-            // Territory #1300
+            // The Windward Wilds
             [1300] = false,
-            // Territory #1301
+            // The Windward Wilds (event)
             [1301] = false,
-            // The Wreath of Snakes
-            [1302] = true,
             // Cutter's Cry
             [1303] = false,
             // San d'Oria: The Second Walk
             [1304] = false,
             // Haunted Manor
             [1305] = false,
-            // Territory #1306
+            // The Windward Wilds (Extreme)
             [1306] = false,
-            // Territory #1307
+            // Hell on Rails
             [1307] = false,
-            // Territory #1308
+            // Hell on Rails (Extreme)
             [1308] = false,
             // Starlight Stalls
             [1309] = false,
-            // Territory #1310
+            // Oizys
             [1310] = false,
-            // Territory #1311
+            // Pilgrim's Traverse - the Final Verse (Quantum)
             [1311] = false,
             // The Ageless Necropolis
             [1312] = false,
-            // Territory #1313
+            // Worqor Chirteh (Triumph)
             [1313] = false,
-            // Territory #1314
+            // Mistwake
             [1314] = false,
-            // Territory #1315
+            // The Merchant's Tale
             [1315] = false,
-            // Territory #1316
+            // The Merchant's Tale (Advanced)
             [1316] = false,
-            // Territory #1317
+            // Another Merchant's Tale
             [1317] = false,
-            // Territory #1318
-            [1318] = false,
-            // Territory #1319
+            // Auxesia
             [1319] = false,
-            // Territory #1320
+            // Ring Noir - AAC Heavyweight M1
             [1320] = false,
-            // Territory #1321
+            // Ring Noir - AAC Heavyweight M1 (Savage)
             [1321] = false,
-            // Territory #1322
+            // The X-Ring - AAC Heavyweight M2
             [1322] = false,
-            // Territory #1323
+            // The X-Ring - AAC Heavyweight M2 (Savage)
             [1323] = false,
-            // Territory #1324
+            // The Crown - AAC Heavyweight M3
             [1324] = false,
-            // Territory #1325
+            // The Crown - AAC Heavyweight M3 (Savage)
             [1325] = false,
-            // Territory #1326
+            // Arcadia - AAC Heavyweight M4
             [1326] = false,
-            // Territory #1327
+            // Arcadia - AAC Heavyweight M4 (Savage)
             [1327] = false,
-            // Territory #1328
-            [1328] = false,
-            // Kanilokka Corpus Substructure
-            [1329] = false,
-            // Territory #1330
+            // Treno - Where We Call Home
+            [1328] = true,
+            // Kanilokka Corpus Substructure - Clotted Crime
+            [1329] = true,
+            // Dzemael Darkhold
             [1330] = false,
-            // Territory #1331
+            // Aurum Vale
             [1331] = false,
-            // Territory #1332
+            // Treno (event)
             [1332] = false,
-            // Territory #1333
+            // Pilgrim's Traverse - the Final Verse
             [1333] = false,
-            // The Clyteum - the Clyteum
+            // Alexandria Crater
+            [1334] = true,
+            // The Gold Saucer - Air Force One
+            [1335] = true,
+            // Lilyswim - Sprig Cleaning
+            [1336] = true,
+            // The Maiden's Home
+            [1337] = true,
+            // Bentini Depot
+            [1338] = true,
+            // First Board of the Unbroken
+            [1339] = true,
+            // Second Board of the Unbroken
+            [1340] = true,
+            // Third Board of the Unbroken
+            [1341] = true,
+            // First Master's Board
+            [1342] = true,
+            // Second Master's Board
+            [1343] = true,
+            // Tritails Training
+            [1344] = true,
+            // The Clyteum
             [1345] = false,
-            // Northhorn
+            // Occult Crescent - North Horn
             [1346] = false,
             // Archeia Harmonias
             [1357] = false,
             // Archeia Harmonias
             [1358] = false,
-            // Gold Saucer (instance)
+            // The Gold Saucer - Keybound Brawler
             [1359] = false,
             // Keybound Square
             [1360] = false,
-            // The Unmaking - the Unmaking
+            // The Unmaking
             [1361] = false,
-            // The Unmaking - the Unmaking (Extreme)
+            // The Unmaking (Extreme)
             [1362] = false,
-            // Dusk Vigil - the Dusk Vigil
+            // Sigmascape V4.0 - Dancing Mad (Ultimate)
+            [1363] = false,
+            // Unmoored Isle (story)
+            [1364] = true,
+            // Unmoored Isle (shared)
+            [1365] = false,
+            // Dusk Vigil
             [1366] = false,
-            // Shisui of the Violet Tides - Shisui of the Violet Tides
+            // Shisui of the Violet Tides
             [1367] = false,
-            // Windurst: The Third Walk - Windurst: The Third Walk
+            // Windurst: The Third Walk
             [1368] = false,
+            // The Dire Deepcroft (quest)
+            [1369] = true,
+            // The Dire Deepcroft (revisit)
+            [1370] = false,
+            // Unmoored Isle - A Rush of Cold Wind
+            [1371] = true,
             // Transparency - Shinryu's Domain (Unreal)
             [1372] = false,
-            // h2i1
+            // The Unmaking (story)
+            [1373] = true,
+            // Housing interior (h2i1)
             [1374] = false,
-            // h2i2
+            // Housing interior (h2i2)
             [1375] = false,
-            // h2i3
+            // Housing interior (h2i3)
             [1376] = false,
             // Starlight Stalls
             [1384] = false,

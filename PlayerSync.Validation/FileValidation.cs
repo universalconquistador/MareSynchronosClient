@@ -1,6 +1,7 @@
 ﻿using Dalamud.Plugin;
 using Lumina.Excel;
 using PlayerSync.Validation.Avfx;
+using PlayerSync.Validation.Mdl;
 using PlayerSync.Validation.Pap;
 using PlayerSync.Validation.Tmb;
 using System;
@@ -29,7 +30,11 @@ public static class FileValidation
     /// <returns>The validation messages.</returns>
     public static IEnumerable<ValidationMessage> ValidateFile(ExcelModule excelModule, ulong installedExpansions, byte[] fileData, string extension, Func<string, bool>? validatePath)
     {
-        if (extension.Equals(".tmb", StringComparison.OrdinalIgnoreCase)
+        if (extension.Equals(".mdl", StringComparison.OrdinalIgnoreCase))
+        {
+            return MdlValidation.ValidateMdlFile(fileData);
+        }
+        else if (extension.Equals(".tmb", StringComparison.OrdinalIgnoreCase)
             || (fileData.Length >= sizeof(uint) && MemoryMarshal.Read<uint>(fileData) == TmbValidation.TmbMagic))
         {
             return TmbValidation.ValidateTmbFile(excelModule, fileData, validatePath);

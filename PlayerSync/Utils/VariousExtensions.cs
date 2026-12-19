@@ -1,6 +1,8 @@
-﻿using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Hooking;
 using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Enum;
+using FileReplacementDataComparer = MareSynchronos.PlayerData.Data.FileReplacementDataComparer;
 using MareSynchronos.PlayerData.Pairs;
 using Microsoft.Extensions.Logging;
 using System.Text.Json;
@@ -35,6 +37,34 @@ public static class VariousExtensions
         return addSuffix ? $"{dblSByte:0.00} {suffix[i]}" : $"{dblSByte:0.00}";
     }
 
+    public static bool TrySetEnabled<T>(this Hook<T>? hook, bool enabled, ILogger logger) where T : Delegate
+    {
+        if (hook == null || hook.IsDisposed)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (enabled)
+            {
+                hook.Enable();
+            }
+            else
+            {
+                hook.Disable();
+            }
+
+            return hook.IsEnabled == enabled;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not set {hook} to enabled: {enabled}.", typeof(T).Name, enabled);
+
+            return false;
+        }
+    }
+
     public static void CancelDispose(this CancellationTokenSource? cts)
     {
         try
@@ -54,54 +84,13 @@ public static class VariousExtensions
         return new CancellationTokenSource();
     }
 
-    private static bool TryGetMtrlTexHashChanges(IReadOnlyList<FileReplacementData> oldRepls, IReadOnlyList<FileReplacementData> newRepls, out List<(string Path, string OldHash, string NewHash)> changed)
-    {
-        static Dictionary<string, string> BuildMap(IReadOnlyList<FileReplacementData> repls)
-        {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var r in repls)
-            {
-                var hash = r.Hash ?? string.Empty;
-                foreach (var p in r.GamePaths)
-                {
-                    if (p.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".tex", StringComparison.OrdinalIgnoreCase))
-                    {
-                        // we don't care if there are multiple of the same path
-                        map[p] = hash;
-                    }
-                }
-            }
-
-            return map;
-        }
-
-        var oldMap = BuildMap(oldRepls);
-        var newMap = BuildMap(newRepls);
-        changed = new List<(string, string, string)>();
-
-        foreach (var (path, oldHash) in oldMap)
-        {
-            if (!newMap.TryGetValue(path, out var newHash) || !string.Equals(oldHash, newHash, StringComparison.OrdinalIgnoreCase))
-                changed.Add((path, oldHash, newHash ?? string.Empty));
-        }
-
-        foreach (var (path, newHash) in newMap)
-        {
-            if (!oldMap.ContainsKey(path))
-                changed.Add((path, string.Empty, newHash));
-        }
-
-        return changed.Count > 0;
-    }
-
     public static Dictionary<ObjectKind, HashSet<PlayerChanges>> CheckUpdatedData(this CharacterData newData, Guid applicationBase,
-        CharacterData? oldData, ILogger logger, PairHandler cachedPlayer, bool forceApplyCustomization, bool forceApplyMods)
+        CharacterData? oldData, ILogger logger, PairHandler cachedPlayer, bool forceApplyCustomization, bool forceApplyMods, bool useExperimentalRedraw, bool incrementalPlayer = false)
     {
         oldData ??= new CharacterData();
 
         var objectKinds = Enum.GetValues<ObjectKind>();
         var charaDataToUpdate = new Dictionary<ObjectKind, HashSet<PlayerChanges>>(objectKinds.Length);
-        var comparer = PlayerData.Data.FileReplacementDataComparer.Instance;
 
         foreach (var objectKind in objectKinds)
         {
@@ -112,6 +101,12 @@ public static class VariousExtensions
             oldData.GlamourerData.TryGetValue(objectKind, out var existingGlamourerData);
             newData.GlamourerData.TryGetValue(objectKind, out var newGlamourerData);
 
+            if (incrementalPlayer && objectKind == ObjectKind.Player)
+            {
+                existingFileReplacements ??= [];
+                newFileReplacements ??= [];
+            }
+
             var hasNewButNotOldFileReplacements = newFileReplacements != null && existingFileReplacements == null;
             var hasOldButNotNewFileReplacements = existingFileReplacements != null && newFileReplacements == null;
             var hasNewButNotOldGlamourerData = newGlamourerData != null && existingGlamourerData == null;
@@ -119,8 +114,9 @@ public static class VariousExtensions
 
             if (hasNewButNotOldFileReplacements || hasOldButNotNewFileReplacements || hasNewButNotOldGlamourerData || hasOldButNotNewGlamourerData)
             {
-                logger.LogDebug("[BASE-{appBase}] Updating {object}/{kind} (Some new data arrived: NewButNotOldFiles:{hasNewButNotOldFileReplacements},"
-                        + " OldButNotNewFiles:{hasOldButNotNewFileReplacements}, NewButNotOldGlam:{hasNewButNotOldGlamourerData}, OldButNotNewGlam:{hasOldButNotNewGlamourerData}) => {change}, {change2}",
+                logger.LogTrace("[REDRAW] [BASE-{appBase}] Updating {object}/{kind} (Some new data arrived: newButNotOldFiles: {hasNewButNotOldFileReplacements},"
+                        + " oldButNotNewFiles: {hasOldButNotNewFileReplacements}, newButNotOldGlam: {hasNewButNotOldGlamourerData},"
+                        + " oldButNotNewGlam: {hasOldButNotNewGlamourerData}) => {change}, {change2}",
                         applicationBase, cachedPlayer, objectKind, hasNewButNotOldFileReplacements, hasOldButNotNewFileReplacements,
                         hasNewButNotOldGlamourerData, hasOldButNotNewGlamourerData, PlayerChanges.ModFiles, PlayerChanges.Glamourer);
 
@@ -130,60 +126,40 @@ public static class VariousExtensions
             }
             else
             {
-                if (existingFileReplacements != null && newFileReplacements != null && (forceApplyMods || !existingFileReplacements.SequenceEqual(newFileReplacements, comparer)))
+                if (existingFileReplacements != null && newFileReplacements != null && (forceApplyMods || !(useExperimentalRedraw
+                    ? FileReplacementDataComparer.SameFiles(existingFileReplacements, newFileReplacements) : existingFileReplacements.SequenceEqual(newFileReplacements, LegacyFileComparer))))
                 {
                     logger.LogDebug("[BASE-{appBase}] Updating {object}/{kind} (FileReplacements not equal) => {change}", applicationBase, cachedPlayer, objectKind, PlayerChanges.ModFiles);
 
                     changes.Add(PlayerChanges.ModFiles);
+                    logger.LogTrace("[REDRAW] file decision app: {app} kind: {kind} forceMods: {force} nonPlayer: {nonPlayer}",
+                        applicationBase, objectKind, forceApplyMods, objectKind != ObjectKind.Player);
 
                     if (forceApplyMods || objectKind != ObjectKind.Player)
                     {
                         changes.Add(PlayerChanges.ForcedRedraw);
                     }
-                    else
+                    else if (!useExperimentalRedraw)
                     {
-                        var (existingFace, existingHair, existingTail, existingTransients) = GetRedrawSubparts(existingFileReplacements);
-                        var (newFace, newHair, newTail, newTransients) = GetRedrawSubparts(newFileReplacements);
-
-                        logger.LogTrace("[BASE-{appbase}] ExistingFace: {of}, NewFace: {fc}; ExistingHair: {eh}, NewHair: {nh}; ExistingTail: {et}, NewTail: {nt}; ExistingTransient: {etr}, NewTransient: {ntr}",
-                                applicationBase, existingFace.Count, newFace.Count, existingHair.Count, newHair.Count, existingTail.Count, newTail.Count, existingTransients.Count, newTransients.Count);
-
-                        var differentFace = !existingFace.SequenceEqual(newFace, comparer);
-                        var differentHair = !existingHair.SequenceEqual(newHair, comparer);
-                        var differentTail = !existingTail.SequenceEqual(newTail, comparer);
-                        var differentTransients = !existingTransients.SequenceEqual(newTransients, comparer);
-
-                        if (differentFace || differentHair || differentTail || differentTransients)
+                        if (LegacyRedrawFilesChanged(existingFileReplacements, newFileReplacements))
                         {
-                            logger.LogDebug("[BASE-{appbase}] Different Subparts: Face: {face}, Hair: {hair}, Tail: {tail}, Transients: {transients} => {change}",
-                                    applicationBase, differentFace, differentHair, differentTail, differentTransients, PlayerChanges.ForcedRedraw);
-
                             changes.Add(PlayerChanges.ForcedRedraw);
                         }
                     }
-
-                    //try
-                    //{
-                    //    if (TryGetMtrlTexHashChanges(existingFileReplacements, newFileReplacements, out var changed))
-                    //    {
-                    //        logger.LogDebug("[BASE-{appBase}] {object}/{kind} .mtrl/.tex hash change count: {count}. Changes: {changes}",
-                    //                applicationBase, cachedPlayer, objectKind, changed.Count, string.Join(", ", changed.Select(c => $"{c.Path} {c.OldHash} -> {c.NewHash}")));
-
-                    //        if (changed.Count > 0)
-                    //        {
-                    //            changes.Add(PlayerChanges.ForcedRedraw);
-                    //        }
-                    //    }
-                    //}
-                    //catch (Exception)
-                    //{
-                    //    logger.LogDebug("[BASE-{appBase}] {object}/{kind} .mtrl/.tex failed to calculate changes", applicationBase, cachedPlayer, objectKind);
-                    //}
+                    else if (!incrementalPlayer)
+                    {
+                        var previous = existingFileReplacements.Where(RequiresRedraw).ToHashSet(FileReplacementDataComparer.Instance);
+                        if (!previous.SetEquals(newFileReplacements.Where(RequiresRedraw)))
+                        {
+                            logger.LogTrace("[REDRAW] app: {app} actor: {actor} changed face, hair, tail or transient files", applicationBase, cachedPlayer);
+                            changes.Add(PlayerChanges.ForcedRedraw);
+                        }
+                    }
                 }
 
                 if (existingGlamourerData != null && newGlamourerData != null && (!string.Equals(existingGlamourerData, newGlamourerData, StringComparison.Ordinal) || forceApplyCustomization))
                 {
-                    logger.LogDebug("[BASE-{appBase}] Updating {object}/{kind} (Glamourer different) => {change}", applicationBase, cachedPlayer, objectKind, PlayerChanges.Glamourer);
+                    logger.LogTrace("[REDRAW] [BASE-{appBase}] Updating {object}/{kind} (Glamourer different) => {change}", applicationBase, cachedPlayer, objectKind, PlayerChanges.Glamourer);
 
                     changes.Add(PlayerChanges.Glamourer);
                 }
@@ -205,10 +181,11 @@ public static class VariousExtensions
             {
                 if (!string.Equals(oldData.ManipulationData, newData.ManipulationData, StringComparison.Ordinal) || forceApplyMods)
                 {
-                    logger.LogDebug("[BASE-{appBase}] Updating {object}/{kind} (Diff manip data) => {change}", applicationBase, cachedPlayer, objectKind, PlayerChanges.ModManip);
-
                     changes.Add(PlayerChanges.ModManip);
-                    changes.Add(PlayerChanges.ForcedRedraw);
+                    if (!incrementalPlayer)
+                    {
+                        changes.Add(PlayerChanges.ForcedRedraw);
+                    }
                 }
 
                 if (!string.Equals(oldData.HeelsData, newData.HeelsData, StringComparison.Ordinal) || (forceApplyCustomization && !string.IsNullOrEmpty(newData.HeelsData)))
@@ -258,81 +235,39 @@ public static class VariousExtensions
 
         return charaDataToUpdate;
 
-        static (List<FileReplacementData> Face, List<FileReplacementData> Hair, List<FileReplacementData> Tail, List<FileReplacementData> Transients) GetRedrawSubparts(List<FileReplacementData> replacements)
+        static bool RequiresRedraw(FileReplacementData replacement)
         {
-            var replacementParts = new List<(FileReplacementData Replacement, bool Face, bool Hair, bool Tail, bool Transients)>();
-
-            foreach (var replacement in replacements)
-            {
-                bool hasFace = false;
-                bool hasHair = false;
-                bool hasTail = false;
-                bool hasTransients = false;
-
-                foreach (var path in replacement.GamePaths)
-                {
-                    if (!hasFace && path.Contains("/face/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        hasFace = true;
-                    }
-
-                    if (!hasHair && path.Contains("/hair/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        hasHair = true;
-                    }
-
-                    if (!hasTail && path.Contains("/tail/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        hasTail = true;
-                    }
-
-                    if (!hasTransients && !path.EndsWith("mdl") && !path.EndsWith("tex") && !path.EndsWith("mtrl"))
-                    {
-                        hasTransients = true;
-                    }
-
-                    if (hasFace && hasHair && hasTail && hasTransients)
-                    {
-                        break;
-                    }
-                }
-
-                if (hasFace || hasHair || hasTail || hasTransients)
-                {
-                    replacementParts.Add((replacement, hasFace, hasHair, hasTail, hasTransients));
-                }
-            }
-
-            var face = new List<FileReplacementData>();
-            var hair = new List<FileReplacementData>();
-            var tail = new List<FileReplacementData>();
-            var transients = new List<FileReplacementData>();
-
-            foreach (var replacement in replacementParts.OrderBy(static c => string.IsNullOrEmpty(c.Replacement.Hash) ? c.Replacement.FileSwapPath : c.Replacement.Hash, StringComparer.OrdinalIgnoreCase))
-            {
-                if (replacement.Face)
-                {
-                    face.Add(replacement.Replacement);
-                }
-
-                if (replacement.Hair)
-                {
-                    hair.Add(replacement.Replacement);
-                }
-
-                if (replacement.Tail)
-                {
-                    tail.Add(replacement.Replacement);
-                }
-
-                if (replacement.Transients)
-                {
-                    transients.Add(replacement.Replacement);
-                }
-            }
-
-            return (face, hair, tail, transients);
+            return replacement.GamePaths.Any(path =>
+                path.Contains("/face/", StringComparison.OrdinalIgnoreCase) || path.Contains("/hair/", StringComparison.OrdinalIgnoreCase)
+                || path.Contains("/tail/", StringComparison.OrdinalIgnoreCase)
+                || !(Interop.PairMetadataRedraw.IsAppearanceResource(path) || path.EndsWith(".atex", StringComparison.OrdinalIgnoreCase)));
         }
+    }
+
+    // The original comparison preserves replacement order, including the order of distinct paths within a replacement
+    private static readonly IEqualityComparer<FileReplacementData> LegacyFileComparer = EqualityComparer<FileReplacementData>.Create(
+        (left, right) => left != null && right != null && string.Equals(left.Hash, right.Hash, StringComparison.Ordinal)
+            && string.Equals(left.FileSwapPath, right.FileSwapPath, StringComparison.Ordinal)
+            && left.GamePaths.Distinct(StringComparer.Ordinal).SequenceEqual(right.GamePaths.Distinct(StringComparer.Ordinal), StringComparer.OrdinalIgnoreCase));
+
+    private static bool LegacyRedrawFilesChanged(List<FileReplacementData> previous, List<FileReplacementData> current)
+    {
+        static FileReplacementData[] Sort(List<FileReplacementData> files)
+        {
+            return files.OrderBy(file => string.IsNullOrEmpty(file.Hash) ? file.FileSwapPath : file.Hash, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        var before = Sort(previous);
+        var after = Sort(current);
+        bool Changed(Func<string, bool> matches)
+        {
+            return !before.Where(file => file.GamePaths.Any(matches)).SequenceEqual(after.Where(file => file.GamePaths.Any(matches)), LegacyFileComparer);
+        }
+
+        return Changed(path => path.Contains("/face/", StringComparison.OrdinalIgnoreCase)) || Changed(path => path.Contains("/hair/", StringComparison.OrdinalIgnoreCase))
+            || Changed(path => path.Contains("/tail/", StringComparison.OrdinalIgnoreCase))
+            || Changed(path => !path.EndsWith("mdl", StringComparison.CurrentCulture) && !path.EndsWith("tex", StringComparison.CurrentCulture)
+                && !path.EndsWith("mtrl", StringComparison.CurrentCulture));
     }
 
     public static T DeepClone<T>(this T obj)

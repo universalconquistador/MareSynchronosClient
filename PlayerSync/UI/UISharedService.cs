@@ -19,11 +19,11 @@ using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.ServerConfiguration;
+using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI;
-using MareSynchronos.WebAPI.SignalR;
+
 using Microsoft.Extensions.Logging;
 using System.IdentityModel.Tokens.Jwt;
 using System.Numerics;
@@ -54,7 +54,6 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
     private readonly Dictionary<string, object?> _selectedComboItems = new(StringComparer.Ordinal);
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly ITextureProvider _textureProvider;
-    private readonly TokenProvider _tokenProvider;
     private readonly IDataManager _dataManager;
     private bool _brioExists = false;
     private bool _cacheDirectoryHasOtherFilesThanCache = false;
@@ -87,7 +86,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         MareConfigService configService, DalamudUtilService dalamudUtil, IDalamudPluginInterface pluginInterface,
         ITextureProvider textureProvider,
         Dalamud.Localization localization,
-        ServerConfigurationManager serverManager, TokenProvider tokenProvider, MareMediator mediator, IDataManager dataManager) : base(logger, mediator)
+        ServerConfigurationManager serverManager, MareMediator mediator, IDataManager dataManager) : base(logger, mediator)
     {
         _ipcManager = ipcManager;
         _apiController = apiController;
@@ -99,7 +98,6 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         _textureProvider = textureProvider;
         _localization = localization;
         _serverConfigurationManager = serverManager;
-        _tokenProvider = tokenProvider;
         _dataManager = dataManager;
         _localization.SetupWithLangCode("en");
 
@@ -168,7 +166,18 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         ImGui.SetNextWindowPos(center, firstTimeOnly ? ImGuiCond.FirstUseEver : ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
     }
 
-    public static void AttachToolTip(string text)
+    public static void CopyUidOnClick(string? uid)
+    {
+        if (string.IsNullOrEmpty(uid)) return;
+
+        if (ImGui.IsItemHovered()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+        if (ImGui.IsItemClicked())
+        {
+            ImGui.SetClipboardText(uid);
+        }
+    }
+
+    public static void AttachToolTip(string text, string? unwrappedFooter = null)
     {
         if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             return;
@@ -178,7 +187,13 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         {
             ImGui.BeginTooltip();
 
-            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetFontSize() * 35f);
+            float wrapWidth = ImGui.GetFontSize() * 35f;
+            if (unwrappedFooter != null)
+            {
+                wrapWidth = MathF.Max(wrapWidth, ImGui.CalcTextSize(unwrappedFooter).X);
+            }
+
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + wrapWidth);
 
             if (text.Contains(TooltipSeparator, StringComparison.Ordinal))
             {
@@ -195,6 +210,12 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
             }
 
             ImGui.PopTextWrapPos();
+            if (unwrappedFooter != null)
+            {
+                ImGui.Separator();
+                ImGui.TextUnformatted(unwrappedFooter);
+            }
+
             ImGui.EndTooltip();
         }
     }
@@ -288,6 +309,45 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         return (shouldHighlight, highlightColor);
     }
 
+    public static void AttachPairNameToolTip(AppearanceFilterReason filterReasons, string? actions = null)
+    {
+        if (filterReasons != AppearanceFilterReason.None && ImGui.IsItemHovered())
+        {
+            var message = $"Appearance is being filtered ({filterReasons})";
+            if (actions == null)
+            {
+                ImGui.SetTooltip(message);
+
+                return;
+            }
+
+            actions = message + TooltipSeparator + actions;
+        }
+
+        if (actions != null)
+        {
+            AttachToolTip(actions);
+        }
+    }
+
+    public (bool Enabled, uint Color) GetPairNameColorForUiList(Pair pair, AppearanceFilterReason filterReasons = AppearanceFilterReason.None)
+    {
+        if (filterReasons != AppearanceFilterReason.None)
+        {
+            return (true, ImGui.GetColorU32(ImGuiCol.TextDisabled));
+        }
+
+        var (shouldHighlight, highlightColor) = ShouldHighlightOnHover(pair);
+        if (shouldHighlight)
+        {
+            return (true, Color(highlightColor));
+        }
+
+        var usePairColor = pair.IsDirectlyPaired && _configService.Current.ColorCodeDirectPairNames;
+        var pairColor = _configService.Current.DirectPairNameColor.Foreground | 0xFF000000u;
+        return (usePairColor, pairColor);
+    }
+
     public static bool CtrlPressed() => (GetKeyState(0xA2) & 0x8000) != 0 || (GetKeyState(0xA3) & 0x8000) != 0;
 
     public static void DrawGrouped(Action imguiDrawAction, float rounding = 5f, float? expectedWidth = null)
@@ -378,9 +438,10 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         drawList.AddText(textPos, fontColor, text);
     }
 
-    public static void DrawTree(string leafName, Action drawOnOpened, ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags.None)
+    public static void DrawTree(string leafName, Action drawOnOpened, ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags.None, string? uid = null)
     {
         using var tree = ImRaii.TreeNode(leafName, flags);
+        CopyUidOnClick(uid);
         if (tree)
         {
             drawOnOpened();
@@ -389,7 +450,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
 
     public static Vector4 GetBoolColor(bool input) => input ? ImGuiColors.ParsedGreen : ImGuiColors.DalamudRed;
 
-    public static string GetNotes(List<Pair> pairs)
+    public static string GetNotes(IEnumerable<Pair> pairs)
     {
         StringBuilder sb = new();
         sb.AppendLine(_notesStart);
@@ -398,7 +459,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
             var note = entry.GetNote();
             if (note.IsNullOrEmpty()) continue;
 
-            sb.Append(entry.UserData.UID).Append(":\"").Append(entry.GetNote()).AppendLine("\"");
+            sb.Append(entry.UserData.UID).Append(":\"").Append(note).AppendLine("\"");
         }
         sb.AppendLine(_notesEnd);
 
@@ -649,6 +710,149 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         DrawHelpText("The storage is automatically governed by PlayerSync. It will clear itself automatically once it reaches the set capacity by removing the oldest unused files. You typically do not need to clear it yourself.");
     }
 
+    public void DrawClearSyncDjButton(PairManager pairManager, float? width = null)
+    {
+        var dj = pairManager.ActiveDj;
+        var name = dj?.PlayerName;
+        var label = dj == null ? "Clear Sync DJ" : $"Clear Sync DJ ({(string.IsNullOrWhiteSpace(name) ? dj.UserData.UID : name)})";
+
+        using (ImRaii.Disabled(dj == null))
+        {
+            if (IconTextButton(FontAwesomeIcon.Music, label, width) && dj != null && pairManager.ActiveDj == dj)
+            {
+                pairManager.ToggleActiveDj(dj);
+            }
+        }
+    }
+
+    private static float ListEditorWidth => ImGui.GetContentRegionAvail().X * 0.5f;
+
+    public (string? Value, bool Add) DrawListEditorControls(string title, string description, string hint, int maxLength,
+        ref string input, ref string? selection, Func<string, bool>? canAdd = null)
+    {
+        Ui.AddVerticalSpace(5);
+        BigText(title);
+        Ui.AddVerticalSpace(2);
+        TextWrapped(description);
+        Ui.AddVerticalSpace(5);
+
+        const string add = "Add";
+        const string remove = "Remove";
+        var style = ImGui.GetStyle();
+        float width = ListEditorWidth;
+        float actionsWidth = GetIconTextButtonSize(FontAwesomeIcon.Plus, add) + style.ItemSpacing.X + GetIconTextButtonSize(FontAwesomeIcon.Trash, remove);
+        float inputWidth = width - actionsWidth - style.ItemSpacing.X;
+        bool inline = inputWidth >= ImGui.CalcTextSize(hint).X + 2 * style.FramePadding.X;
+
+        ImGui.SetNextItemWidth(inline ? inputWidth : width);
+        ImGui.InputTextWithHint("##listInput", hint, ref input, maxLength);
+        if (inline)
+        {
+            ImGui.SameLine();
+        }
+
+        (string? Value, bool Add) change = default;
+        var value = input.Trim();
+        using (ImRaii.Disabled(value.Length == 0 || canAdd?.Invoke(value) == false))
+        {
+            if (IconTextButton(FontAwesomeIcon.Plus, add))
+            {
+                change = (value, true);
+                input = string.Empty;
+            }
+        }
+
+        if (actionsWidth <= width)
+        {
+            ImGui.SameLine();
+        }
+
+        using (ImRaii.Disabled(selection == null))
+        {
+            if (IconTextButton(FontAwesomeIcon.Trash, remove))
+            {
+                change = (selection, false);
+                selection = null;
+            }
+        }
+
+        return change;
+    }
+
+    public static void DrawListEntries(IEnumerable<(string Value, string? Name)> entries, ref string? selection,
+        StringComparison comparison = StringComparison.Ordinal, bool copyOnClick = false)
+    {
+        var style = ImGui.GetStyle();
+        float height = 5 * ImGui.GetTextLineHeightWithSpacing() - style.ItemSpacing.Y + 2 * style.FramePadding.Y;
+        using (var box = ImRaii.ListBox("##listEntries", new Vector2(ListEditorWidth, height)))
+        {
+            if (box)
+            {
+                bool hasSelection = false;
+                int i = 0;
+                float rowWidth = ImGui.GetContentRegionAvail().X;
+                foreach (var (value, name) in entries)
+                {
+                    bool selected = string.Equals(selection, value, comparison);
+                    var display = string.IsNullOrWhiteSpace(name) ? value : $"{value} ({name})";
+
+                    if (ImGui.Selectable($"{display}##{i++}", selected))
+                    {
+                        selection = value;
+                        selected = true;
+                    }
+
+                    if (copyOnClick)
+                    {
+                        CopyUidOnClick(value);
+                    }
+
+                    if (ImGui.IsItemHovered() && ImGui.CalcTextSize(display).X > rowWidth)
+                    {
+                        AttachToolTip(display);
+                    }
+
+                    hasSelection |= selected;
+                }
+
+                if (i == 0)
+                {
+                    ImGui.TextDisabled("No entries yet");
+                }
+
+                if (!hasSelection)
+                {
+                    selection = null;
+                }
+            }
+        }
+
+        Ui.AddVerticalSpace(5);
+    }
+
+    public string? DrawPausedPairFilters(string id, ref string filter)
+    {
+        var reason = DrawPairFilters(id, ref filter, PauseReasonText.FilterOptions, static reason => reason ?? PauseReasonText.AllPauseReasons);
+
+        return string.Equals(reason, PauseReasonText.AllPauseReasons, StringComparison.Ordinal) ? null : reason;
+    }
+
+    public T? DrawPairFilters<T>(string id, ref string filter, IReadOnlyList<T> options, Func<T?, string> toName)
+    {
+        const string filterLabel = "Filter";
+        var style = ImGui.GetStyle();
+        var labelAndSpacingWidth = ImGui.CalcTextSize(filterLabel).X + style.ItemInnerSpacing.X + style.ItemSpacing.X;
+        var width = MathF.Max(1f, MathF.Min(260f * ImGuiHelpers.GlobalScale, (ImGui.GetContentRegionAvail().X - labelAndSpacingWidth) / 2f));
+        ImGui.SetNextItemWidth(width);
+        var selected = DrawCombo($"###{id}", options, toName, initialSelectedItem: options[0]);
+
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(width);
+        ImGui.InputText($"{filterLabel}##{id}", ref filter, 128);
+
+        return selected;
+    }
+
     public T? DrawCombo<T>(string comboName, IEnumerable<T> comboItems, Func<T?, string> toName,
         Action<T?>? onSelected = null, T? initialSelectedItem = default)
     {
@@ -821,8 +1025,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
                 {
                     if (IconTextButton(FontAwesomeIcon.Exclamation, "Renew OAuth2 token manually") && CtrlPressed())
                     {
-                        _ = _tokenProvider.TryUpdateOAuth2LoginTokenAsync(selectedServer, forced: true)
-                            .ContinueWith((_) => _apiController.CreateConnectionsAsync());
+                        _ = _apiController.RenewOAuthAsync(selectedServer);
                     }
                 }
                 DrawHelpText("Hold CTRL to manually refresh your OAuth2 token. Normally you do not need to do this.");
@@ -882,71 +1085,37 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
 
     public bool DrawOtherPluginState()
     {
-        ImFontPtr AxisFont = default;
-        ImGui.PushFont(AxisFont);
+        ImFontPtr axisFont = default;
+        ImGui.PushFont(axisFont);
 
-        float mySpace = ImGui.GetStyle().ItemSpacing.X;
-        float sglobal = ImGui.GetIO().FontGlobalScale;
-        float spacey = 1.25f;
+        const string mandatoryLabel = "Mandatory Plugins:";
+        float spacing = ImGui.GetStyle().ItemSpacing.X * 1.25f * ImGui.GetIO().FontGlobalScale;
+        float firstPluginX = ImGui.GetCursorPosX() + ImGui.CalcTextSize(mandatoryLabel).X + spacing;
 
-        ImGui.TextUnformatted("Mandatory Plugins:");
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-        float PosiX1 = ImGui.GetCursorPosX(); //Hey i know where to go on the X-Axis now!!
-        ColorText("Penumbra", GetBoolColor(_penumbraExists));
-        AttachToolTip($"Penumbra is " + (_penumbraExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        ColorText("Glamourer", GetBoolColor(_glamourerExists));
-        AttachToolTip($"Glamourer is " + (_glamourerExists ? "available and up to date." : "unavailable or not up to date."));
+        ImGui.TextUnformatted(mandatoryLabel);
+        DrawPluginState("Penumbra", _penumbraExists, _ipcManager.Penumbra.Description, _ipcManager.Penumbra.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Glamourer", _glamourerExists, _ipcManager.Glamourer.Description, _ipcManager.Glamourer.RepoUrl, firstPluginX, spacing);
 
         ImGui.TextUnformatted("Optional Plugins:");
-        ImGui.SameLine(PosiX1); //Move to same spot but below Penumbra 
-        ColorText("SimpleHeels", GetBoolColor(_heelsExists));
-        AttachToolTip($"SimpleHeels is " + (_heelsExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
+        DrawPluginState("SimpleHeels", _heelsExists, _ipcManager.Heels.Description, _ipcManager.Heels.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Customize+", _customizePlusExists, _ipcManager.CustomizePlus.Description, _ipcManager.CustomizePlus.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Honorific", _honorificExists, _ipcManager.Honorific.Description, _ipcManager.Honorific.RepoUrl, firstPluginX, spacing);
 
-        ColorText("Customize+", GetBoolColor(_customizePlusExists));
-        AttachToolTip($"Customize+ is " + (_customizePlusExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        ColorText("Honorific", GetBoolColor(_honorificExists));
-        AttachToolTip($"Honorific is " + (_honorificExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        if (_moodlesExists && !_lociExists)
+        string? moodlesLociStatus = _moodlesExists == _lociExists
+            ? (_moodlesExists ? "Moodles and Loci are both installed and enabled. This is not supported - only one or the other should be enabled at a time." : "Neither Moodles nor Loci are enabled.")
+            : null;
+        if (_moodlesExists || !_lociExists)
         {
-            ColorText("Moodles", GetBoolColor(_moodlesExists));
-            AttachToolTip("Moodles is available and up to date.");
+            DrawPluginState("Moodles", _moodlesExists && !_lociExists, _ipcManager.Moodles.Description, _ipcManager.Moodles.RepoUrl, firstPluginX, spacing, moodlesLociStatus);
         }
-        else if (_lociExists && !_moodlesExists)
+        if (_lociExists || !_moodlesExists)
         {
-            ColorText("Loci", GetBoolColor(_lociExists));
-            AttachToolTip("Loci is available and up to date.");
+            DrawPluginState("Loci", _lociExists && !_moodlesExists, _ipcManager.Loci.Description, _ipcManager.Loci.RepoUrl, firstPluginX, spacing, moodlesLociStatus);
         }
-        else if (_moodlesExists && _lociExists)
-        {
-            ColorText("Moodles / Loci", GetBoolColor(false));
-            AttachToolTip("Moodles and Loci are both installed and enabled. This is not supported - only one or the other should be enabled at a time.");
-        }
-        else
-        {
-            ColorText("Moodles / Loci", GetBoolColor(false));
-            AttachToolTip("Neither Moodles nor Loci are enabled.");
-        }
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
 
-        //ImGui.TextUnformatted("");
-        //ImGui.SameLine(PosiX1);
-        ColorText("PetNicknames", GetBoolColor(_petNamesExists));
-        AttachToolTip($"PetNicknames is " + (_petNamesExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        ColorText("Brio", GetBoolColor(_brioExists));
-        AttachToolTip($"Brio is " + (_brioExists ? "available and up to date." : "unavailable or not up to date."));
-        ImGui.SameLine(0, mySpace * spacey * sglobal);
-
-        ColorText("Stagehand", GetBoolColor(_stagehandExists));
-        AttachToolTip("Stagehand is " + (_stagehandExists ? "available and up to date." : "unavailable or not up to date."));
+        DrawPluginState("PetNicknames", _petNamesExists, _ipcManager.PetNames.Description, _ipcManager.PetNames.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Brio", _brioExists, _ipcManager.Brio.Description, _ipcManager.Brio.RepoUrl, firstPluginX, spacing);
+        DrawPluginState("Stagehand", _stagehandExists, _ipcManager.Stagehand.Description, _ipcManager.Stagehand.RepoUrl, firstPluginX, spacing);
 
         ImGui.PopFont();
 
@@ -957,6 +1126,51 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         }
 
         return true;
+    }
+
+    private void DrawPluginState(string name, bool available, string description, string repoUrl, float firstPluginX, float spacing, string? status = null)
+    {
+        const FontAwesomeIcon infoIcon = FontAwesomeIcon.InfoCircle;
+        float iconSpacing = ImGui.GetStyle().ItemInnerSpacing.X;
+        float entryWidth = ImGui.CalcTextSize(name).X + iconSpacing + GetIconSize(infoIcon).X;
+        ImGui.SameLine(0, spacing);
+        ImGui.SetCursorPosX(MathF.Max(firstPluginX, ImGui.GetCursorPosX()));
+        if (entryWidth > ImGui.GetContentRegionAvail().X)
+        {
+            ImGui.NewLine();
+            ImGui.SetCursorPosX(firstPluginX);
+        }
+
+        ColorText(name, GetBoolColor(available));
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            AttachToolTip(status ?? (name + (available ? " is available and up to date." : " is unavailable or not up to date.")));
+        }
+
+        ImGui.SameLine(0, iconSpacing);
+        IconText(infoIcon, ImGui.GetColorU32(ImGuiCol.TextDisabled));
+        DrawPluginInfoTooltip(description, repoUrl);
+    }
+
+    public static void DrawPluginInfoTooltip(string description, string repoUrl)
+    {
+        if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            return;
+        }
+
+        bool isDalamudRepo = string.Equals(repoUrl, "Dalamud", StringComparison.Ordinal);
+        if (!isDalamudRepo)
+        {
+            ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            {
+                ImGui.SetClipboardText(repoUrl);
+            }
+        }
+
+        string repoInfo = isDalamudRepo ? "From the official (Dalamud) plugin repository" : $"Click to copy: {repoUrl}";
+        AttachToolTip(description, unwrappedFooter: repoInfo);
     }
 
     public int DrawServiceSelection(bool selectOnChange = false, bool showConnect = true)
@@ -1367,10 +1581,9 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         return Vector4.Lerp(PlayerSyncLogoPalette[startColorIndex], PlayerSyncLogoPalette[endColorIndex], smoothedBlendAmount);
     }
 
-    public static Vector4 TimePassedIconColor(TimeSpan timepassed)
+    public static Vector4 TimePassedIconColor(TimeSpan timepassed, Vector4 fadeColor)
     {
         float seconds = (float)timepassed.TotalSeconds;
-        Vector4 fadeColor = ImGuiColors.HealerGreen;
 
         if (seconds <= 15f)
         {
