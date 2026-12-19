@@ -1,5 +1,6 @@
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.Interop;
+using MareSynchronos.Interop.Ipc;
 using MareSynchronos.PlayerData.Handlers;
 using Microsoft.Extensions.Logging;
 
@@ -16,6 +17,11 @@ public sealed partial class PairDataApplicationHandler
     private Dictionary<string, string> _registeredPaths = [];
     private string _registeredMetadata = string.Empty;
     private bool _registrationUncommitted;
+
+    public bool HasSyncedResource(string gamePath, string filePath)
+    {
+        return _penumbraCollection != null && _registeredPaths.TryGetValue(gamePath.Replace('\\', '/'), out var target) && IpcCallerPenumbra.MatchesResourcePath(target, filePath);
+    }
 
     public bool HasSyncedVfx(string file)
     {

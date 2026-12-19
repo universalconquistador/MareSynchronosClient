@@ -195,6 +195,11 @@ public class Pair
             nameof(Initialize), EventSeverity.Informational, $"Initialized {PairUIDName}, waiting for data from pair...")));
     }
 
+    public bool HasSyncedResource(string gamePath, string filePath)
+    {
+        return DataHandler?.HasSyncedResource(gamePath, filePath) == true;
+    }
+
     public bool CanCycleForVfx(string file)
     {
         return CanChangeAppearance && !IsAppearanceFiltered && DataHandler?.HasSyncedVfx(file) == true;
