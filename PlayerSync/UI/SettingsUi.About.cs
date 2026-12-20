@@ -141,26 +141,33 @@ public partial class SettingsUi
                         continue;
                     }
 
-                    ImGui.Bullet();
-                    UiSharedService.TextWrapped(bullet.Text);
-
-                    if (bullet.SubBullets?.Length > 0)
-                    {
-                        using var indent = ImRaii.PushIndent(ImGui.GetStyle().IndentSpacing);
-                        foreach (var subBullet in bullet.SubBullets)
-                        {
-                            if (!string.IsNullOrWhiteSpace(subBullet))
-                            {
-                                ImGui.Bullet();
-                                UiSharedService.TextWrapped(subBullet);
-                            }
-                        }
-                    }
+                    DrawBullet(bullet.Text, bullet.SubBullets);
                 }
             }
         }
 
         ImGuiHelpers.ScaledDummy(10f);
+    }
+
+    private static void DrawBullet(string text, string?[]? subBullets)
+    {
+        ImGui.Bullet();
+        UiSharedService.TextWrapped(text);
+
+        if (subBullets is not { Length: > 0 })
+        {
+            return;
+        }
+
+        using var indent = ImRaii.PushIndent(ImGui.GetStyle().IndentSpacing);
+        foreach (var subBullet in subBullets)
+        {
+            if (!string.IsNullOrWhiteSpace(subBullet))
+            {
+                ImGui.Bullet();
+                UiSharedService.TextWrapped(subBullet);
+            }
+        }
     }
 
     private void DrawChangelog()
@@ -184,11 +191,12 @@ public partial class SettingsUi
             {
                 foreach (var entry in release.Entries)
                 {
-                    ImGui.Bullet();
-                    UiSharedService.TextWrapped(entry);
+                    DrawBullet(entry.Text, entry.SubBullets);
                 }
             }
         }
+
+        ImGuiHelpers.ScaledDummy(10f);
     }
 
     private ChangelogEntry[] LoadChangelog()
@@ -216,7 +224,7 @@ public partial class SettingsUi
                     continue;
                 }
 
-                changelog.Entries = [.. changelog.Entries.Where(entry => !string.IsNullOrWhiteSpace(entry))];
+                changelog.Entries = [.. changelog.Entries.Where(entry => !string.IsNullOrWhiteSpace(entry?.Text))];
                 if (changelog.Entries.Length > 0)
                 {
                     releases.TryAdd(version, changelog);

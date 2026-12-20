@@ -1,0 +1,79 @@
+{
+  "version": "1.15.7.0",
+  "entries": [
+    {
+      "text": "[Added] Adaptive Pair Visibility",
+      "subBullets": [
+        "Auto filter/unfilter pair data based on VRAM/RAM usage",
+        "Tweak memory thresholds to min/max pairs to performance"
+      ]
+    },
+    {
+      "text": "[Added] Filter vs pausing a pair for VRAM/Triangle thresholds option (this is not enabled by default!)",
+      "subBullets": [
+        "Filtered pairs appear greyed out in the user lists",
+        "If a pair swaps to a different glam that doesn't exceed, it'll show their new glam automatically"
+      ]
+    },
+    { "text": "[Added] Filtering option for \"modded teleports\"" },
+    { "text": "[Added] \"Force load\" menu options for any filtered pair (APV, Threshold, mod filter) that will load the pair + add to override list" },
+    { "text": "[Added] Tab for \"Filtered Pairs\" to the Pair Analysis Viewer" },
+    { "text": "[Added] Filter for pause reason in the Pair Analysis Viewer and Pause Pairs list" },
+    { "text": "[Added] Custom pause reasons" },
+    { "text": "[Added] Color code option for direct pair names in the UI lists" },
+    {
+      "text": "[Added] Blocklist feature",
+      "subBullets": [
+        "Blocked UIDs do not appear in any UI lists for you, nor you for them",
+        "Blocked UIDs cannot send you pair request, nor you them",
+        "Blocked UIDs cannot join any Syncshell you own",
+        "Block a UID via right click or UI list pair submenu \"Add to Blocklist\"",
+        "Pre-block a UID via the Settings -> Privacy & Access"
+      ]
+    },
+    { "text": "[Added] Option to delay loading ZoneSync only pairs (useful when in town and people pass through quickly to avoid downloading them)" },
+    {
+      "text": "[Added] Experimental audio handler subsystem",
+      "subBullets": [
+        "Will try and automatically show sync DJs at the top of pair lists",
+        "Will try and avoid redraws during song only swaps",
+        "Option to hide VFX of an active sync DJ",
+        "Setting available in Settings -> Sync Settings -> Audio Handler"
+      ]
+    },
+    { "text": "[Added] VFX indicators for pairs who recently played a vfx (or had a vfx resource resolved)" },
+    { "text": "[Added] \"Latest Resources\" in \"Their Pair Data\" of the Help/Troubleshooting window, shows the last 20 sfx and vfx" },
+    { "text": "[Added] Validation for certain .mdl file conditions that could lead to a crash" },
+    { "text": "[Added] Mitigation for crashes resulting from stockings shaders" },
+    { "text": "[Added] Mitigation for mods with bugged vfx causing vfx to become corrupt" },
+    { "text": "[Added] Stale pair cleanup routine" },
+    { "text": "[Added] Support for Moodles \"Apply to Target (Synced)\"" },
+    { "text": "[Added] Notification when a visible paired player sends a tell while using CharacterSelect+ with a non-vanilla name" },
+    { "text": "[Added] Plugin info next to the Mandatory/Optional plugins" },
+    { "text": "[Added] Auth token timer in the settings title bar" },
+    { "text": "[Added] Settings -> About -> Terms of Service" },
+    { "text": "[Added] Settings -> About -> Changelog" },
+    { "text": "[Added] MoTD popup (this should almost never get used, it's not going to be spam)" },
+    { "text": "[Added] Many new IPCs for plugin developers" },
+    { "text": "[Added] GenericPlugin IPC Provider so devs/vibers can make their own plugins to use the PS service to pass data" },
+    { "text": "[Added] PlayerSync.Api NuGet for addon plugin development" },
+    { "text": "[Changed] The \"Filter out all sync data\" option no longer requires reconnecting to the service to take effect" },
+    { "text": "[Changed] Redraws for pairs should be less frequent when changing mod settings" },
+    { "text": "[Changed] Transient data should be more reliably captured automatically" },
+    { "text": "[Changed] Toggling PlayerSync off in Dalamud will now attempt to fully revert modded pairs before closing" },
+    { "text": "[Changed] ZoneSync enablement is now per character and not based on Player Name (you can set it per alt, even with the same name)" },
+    { "text": "[Changed] ZoneSync can now be enabled on a much more granular level by area/world, etc." },
+    { "text": "[Changed] The pause button for the ZoneSync Zone Syncshell has been replaced with a button to disable the feature" },
+    { "text": "[Changed] Several settings moved to the new \"Privacy & Access\" section" },
+    { "text": "[Changed] (Most) UI elements with UID are clickable to copy" },
+    { "text": "[Fixed] Changed nameplate formatting to prevent a game crash due to exceeded buffer sizes" },
+    { "text": "[Fixed] Resolved an issue that could leave players in a modded state when the plugin unloads" },
+    { "text": "[Fixed] Some mod options would not reflect for paired users consistently without redrawing them/cycle pause" },
+    { "text": "[Fixed] Turning off \"Allow Pair Requests\" could still allow pair requests under certain conditions with secondary UIDs" },
+    { "text": "[Fixed] Indication of a Broadcast after changing zones, from the previous zone" },
+    { "text": "[Fixed] Chinese world naming lookups may fail causing issues with UI buttons/service connections" },
+    { "text": "[Fixed] When clicking buttons to open certain UI windows, the windows will now always open/restore window size/come to foreground" },
+    { "text": "[Fixed] User input throughout the plugin has leading/trailing whitespace removed" },
+    { "text": "[Fixed] Misc. minor performance improvements" }
+  ]
+}
