@@ -51,33 +51,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         ITextureProvider textureProvider, IContextMenu contextMenu, IAddonLifecycle addonLifecycle, IGameInteropProvider gameInteropProvider, IGameConfig gameConfig,
         ISigScanner sigScanner, INamePlateGui namePlateGui, IDataManager dataManager, IGameLifecycle gameLifecycle)
     {
-        if (!Directory.Exists(pluginInterface.ConfigDirectory.FullName))
-            Directory.CreateDirectory(pluginInterface.ConfigDirectory.FullName);
-        var traceDir = Path.Join(pluginInterface.ConfigDirectory.FullName, "tracelog");
-        if (!Directory.Exists(traceDir))
-            Directory.CreateDirectory(traceDir);
-
-        foreach (var file in Directory.EnumerateFiles(traceDir)
-            .Select(f => new FileInfo(f))
-            .OrderByDescending(f => f.LastWriteTimeUtc).Skip(9))
-        {
-            int attempts = 0;
-            bool deleted = false;
-            while (!deleted && attempts < 5)
-            {
-                try
-                {
-                    file.Delete();
-                    deleted = true;
-                }
-                catch
-                {
-                    attempts++;
-                    Thread.Sleep(500);
-                }
-            }
-        }
-
+        pluginInterface.ConfigDirectory.Create();
         FileValidation.Initialize(pluginInterface);
 
         _host = new HostBuilder()
@@ -86,14 +60,39 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             lb.ClearProviders();
             lb.AddDalamudLogging(pluginLog, gameData.HasModifiedGameDataFiles);
-            lb.AddFile(Path.Combine(traceDir, $"mare-trace-{DateTime.Now:yyyy-MM-dd-HH-mm-ss}.log"), (opt) =>
+            lb.SetMinimumLevel(LogLevel.Trace);
+
+            DirectoryInfo traceDir;
+            try
+            {
+                traceDir = pluginInterface.ConfigDirectory.CreateSubdirectory("tracelog");
+                foreach (var file in traceDir.EnumerateFiles("mare-trace-*.log").OrderByDescending(f => f.LastWriteTimeUtc).Skip(9))
+                {
+                    try
+                    {
+                        file.Delete();
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Another game instance may still be using this log, happens during dev reload and can error preventing the plugin from loading
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                pluginLog.Warning(ex, "Could not create the trace log directory. File logging disabled.");
+
+                return;
+            }
+
+            lb.AddFile(Path.Combine(traceDir.FullName, $"mare-trace-{Environment.ProcessId}-{DateTime.Now:yyyy-MM-dd-HH-mm-ss-fff}.log"), opt =>
             {
                 opt.Append = true;
                 opt.RollingFilesConvention = FileLoggerOptions.FileRollingConvention.Ascending;
                 opt.MinLevel = LogLevel.Trace;
-                opt.FileSizeLimitBytes = 50 * 1024 * 1024;
+                opt.FileSizeLimitBytes = 50 * 1024 * 1024; // 50MB
+                opt.HandleFileError = error => pluginLog.Warning(error.ErrorException, "Could not open trace log {LogFileName}. File logging disabled.", error.LogFileName);
             });
-            lb.SetMinimumLevel(LogLevel.Trace);
         })
         .ConfigureServices(collection =>
         {
