@@ -4,7 +4,7 @@ namespace MareSynchronos.PlayerData.Pairs;
 public enum AppearanceFilterReason
 {
     None = 0,
-    APV = 1,
+    Adaptive = 1,
     Threshold = 2,
     ModFiltering = 4,
 }

@@ -313,7 +313,8 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
     {
         if (filterReasons != AppearanceFilterReason.None && ImGui.IsItemHovered())
         {
-            var message = $"Appearance is being filtered ({filterReasons})";
+            var reasons = filterReasons.ToString().Replace(nameof(AppearanceFilterReason.Adaptive), "Adaptive", StringComparison.Ordinal);
+            var message = $"Appearance is being filtered ({reasons})";
             if (actions == null)
             {
                 ImGui.SetTooltip(message);

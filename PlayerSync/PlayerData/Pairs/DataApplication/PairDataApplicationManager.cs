@@ -695,7 +695,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             var appearanceFilter = filterMods ? AppearanceFilterReason.ModFiltering : AppearanceFilterReason.None;
             if (filtered)
             {
-                appearanceFilter = AppearanceFilterReason.APV;
+                appearanceFilter = AppearanceFilterReason.Adaptive;
             }
 
             if (queuedData == null)

@@ -10,5 +10,5 @@ public enum PairFilterType
     ModFiltering = 1,
 
     /// <summary>Apply the adaptive pair visibility filter.</summary>
-    APV = 2,
+    Adaptive = 2,
 }

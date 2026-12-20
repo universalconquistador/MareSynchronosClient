@@ -330,7 +330,7 @@ public partial class SettingsUi
             }
         }
 
-        ImGuiHelpers.ScaledDummy(5f);
+        ImGuiHelpers.ScaledDummy(2f);
         ImGui.SetNextItemWidth(280f * ImGuiHelpers.GlobalScale);
         ImGui.InputText("Filter##blockedPairs", ref _blockedPairFilter, 128);
         ImGuiHelpers.ScaledDummy(2f);
