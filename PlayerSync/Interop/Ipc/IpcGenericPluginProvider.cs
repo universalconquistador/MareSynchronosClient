@@ -409,7 +409,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
         }
     }
 
-    public (string UID, string Ident)[]? GetOnlineDirectPairs(string key, string? plugin)
+    public (string UID, ulong ContentId)[]? GetOnlineDirectPairs(string key, string? plugin)
     {
         if (string.IsNullOrWhiteSpace(plugin) || string.IsNullOrWhiteSpace(key))
         {
@@ -431,8 +431,7 @@ public class IpcGenericPluginProvider : IHostedService, IMediatorSubscriber
 
         return _pairManager.DirectPairs
             .Where(pair => pair.IsOnline && pair.IndividualPairStatus == IndividualPairStatus.Bidirectional)
-            .Select(pair => (UID: pair.UserData.UID, Ident: pair.HashedCID)) // this is what we're returning via IPC for now
-            .Where(pair => !string.IsNullOrWhiteSpace(pair.Ident))
+            .Select(pair => (UID: pair.UserData.UID, ContentId: pair.ContendId))
             .ToArray();
     }
 

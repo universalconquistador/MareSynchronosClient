@@ -47,7 +47,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
     private static readonly (AppearanceFilterReason Reason, string Name)[] FilteringFeatures =
     [
         (AppearanceFilterReason.None, "All features"),
-        (AppearanceFilterReason.APV, "Adaptive Pair Visibility (APV)"),
+        (AppearanceFilterReason.Adaptive, "Adaptive Pair Visibility (APV)"),
         (AppearanceFilterReason.Threshold, "Auto Threshold Pausing"),
         (AppearanceFilterReason.ModFiltering, "Mod Filtering")
     ];

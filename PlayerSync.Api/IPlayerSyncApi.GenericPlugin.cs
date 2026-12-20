@@ -150,9 +150,9 @@ public partial interface IPlayerSyncApi
     Task<string?> RequestOnlineDirectPairAccess();
 
     /// <summary>
-    /// Retrieve a list of the player's online direct pairs
+    /// Gets the player's online direct pairs. ContentId is 0 if the character has not been identified locally.
     /// </summary>
     /// <param name="key">The access key from successfully calling RequestOnlineDirectPairAccess()</param>
-    /// <returns>An array of (string UID, string Ident) or null if not authorized. An empty list simply means no online direct pairs. Ident is a hashed ContentId</returns>
-    (string UID, string Ident)[]? GetOnlineDirectPairs(string key);
+    /// <returns>An array of UID and ContentId pairs, empty if disconnected or no direct pairs are online, or null if unauthorized.</returns>
+    (string UID, ulong ContentId)[]? GetOnlineDirectPairs(string key);
 }

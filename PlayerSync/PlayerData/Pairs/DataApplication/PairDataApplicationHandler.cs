@@ -53,7 +53,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         public string? ExceededThreshold;
         public bool FilteredByAdaptiveVisibility;
         public bool FilteredByModFiltering;
-        public AppearanceFilterReason FilterReasons => (FilteredByAdaptiveVisibility ? AppearanceFilterReason.APV : AppearanceFilterReason.None)
+        public AppearanceFilterReason FilterReasons => (FilteredByAdaptiveVisibility ? AppearanceFilterReason.Adaptive : AppearanceFilterReason.None)
             | (FilteredByThreshold ? AppearanceFilterReason.Threshold : AppearanceFilterReason.None)
             | (FilteredByModFiltering ? AppearanceFilterReason.ModFiltering : AppearanceFilterReason.None);
         public bool IsAppearanceFiltered => FilterReasons != AppearanceFilterReason.None;
@@ -244,7 +244,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
     public bool IsDjAudioFiltered { get; private set; }
     public bool HasFilterableTeleports => !IsAppearanceFiltered && HasModdedTeleports(_cachedData ?? _pendingData);
     public bool IsFilteredByThreshold => _appliedAppearanceFilters.HasFlag(AppearanceFilterReason.Threshold);
-    public bool IsFilteredByAdaptiveVisibility => _appliedAppearanceFilters.HasFlag(AppearanceFilterReason.APV);
+    public bool IsFilteredByAdaptiveVisibility => _appliedAppearanceFilters.HasFlag(AppearanceFilterReason.Adaptive);
     private bool IsAppearanceFiltered => _appliedAppearanceFilters != AppearanceFilterReason.None;
     private bool IsFilteredByModFiltering => AppearanceFilterReasons.HasFlag(AppearanceFilterReason.ModFiltering);
     public AppearanceFilterReason AppearanceFilterReasons => _applyingAppearanceFilters | _appliedAppearanceFilters;
@@ -429,7 +429,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, Pair.UserData, add: true);
         }
 
-        if (filters.HasFlag(AppearanceFilterReason.APV) && _performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, Pair.UserData, add: true))
+        if (filters.HasFlag(AppearanceFilterReason.Adaptive) && _performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, Pair.UserData, add: true))
         {
             Mediator.Publish(new AdaptiveVisibilityChangedMessage());
         }
@@ -818,8 +818,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         await ValidatePairDataApplicationReadiness(dataApplication, appliedData, linkedToken).ConfigureAwait(false);
 
         // A manual appearance filter also applies to cached data when automatic APV is disabled.
-        dataApplication.FilteredByAdaptiveVisibility = !filterMods && (ipcFilter == PairFilterType.APV
-            || (appearanceFilter == AppearanceFilterReason.APV && _pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)));
+        dataApplication.FilteredByAdaptiveVisibility = !filterMods && (ipcFilter == PairFilterType.Adaptive
+            || (appearanceFilter == AppearanceFilterReason.Adaptive && _pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)));
         var manualThresholdFilter = Pair.IsManuallyFiltered;
         dataApplication.FilteredByThreshold = manualThresholdFilter || (dataApplication.FilteredByAdaptiveVisibility && dataApplication.FilterInsteadOfPausing && IsFilteredByThreshold);
 
@@ -970,7 +970,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             }
             else if (previousFilters != AppearanceFilterReason.None)
             {
-                message = previousFilters.HasFlag(AppearanceFilterReason.APV) ? "Appearance restored by Adaptive Pair Visibility." : "Appearance filtering removed.";
+                message = previousFilters.HasFlag(AppearanceFilterReason.Adaptive) ? "Appearance restored by Adaptive Pair Visibility." : "Appearance filtering removed.";
             }
             else if (dataApplication.FilesExcluded)
             {
@@ -1004,7 +1004,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, DoAppearanceChecking: true));
         }
         else if ((dataApplication.FilteredByThreshold && !manualThresholdFilter && !_performanceConfig.Current.AutoPausePlayersExceedingThresholds)
-            || (dataApplication.FilteredByAdaptiveVisibility && ipcFilter != PairFilterType.APV && !_pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)))
+            || (dataApplication.FilteredByAdaptiveVisibility && ipcFilter != PairFilterType.Adaptive && !_pairDataApplicationManager.CanApplyAdaptiveFiltering(Pair)))
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, ForceApplyMods: false, DoAppearanceChecking: true));
         }
