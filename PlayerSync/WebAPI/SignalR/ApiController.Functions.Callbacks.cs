@@ -7,6 +7,7 @@ using MareSynchronos.API.Dto.Group;
 using MareSynchronos.API.Dto.Stage;
 using MareSynchronos.API.Dto.User;
 using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
@@ -79,10 +80,12 @@ public partial class ApiController
         switch (messageSeverity)
         {
             case MessageSeverity.Error:
+                PublishEvent($"Service error: {message}", EventSeverity.Error, coalesce: true);
                 Mediator.Publish(new NotificationMessage("Warning from " + _serverManager.CurrentServer!.ServerName, message, NotificationType.Error, TimeSpan.FromSeconds(7.5)));
                 break;
 
             case MessageSeverity.Warning:
+                PublishEvent($"Service warning: {message}", EventSeverity.Warning, coalesce: true);
                 Mediator.Publish(new NotificationMessage("Warning from " + _serverManager.CurrentServer!.ServerName, message, NotificationType.Warning, TimeSpan.FromSeconds(7.5)));
                 break;
 

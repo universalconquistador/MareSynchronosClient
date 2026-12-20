@@ -1,6 +1,5 @@
 ﻿using Dalamud.Utility;
 using MareSynchronos.API.Data;
-using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto;
 using MareSynchronos.API.Dto.User;
@@ -10,6 +9,7 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services;
+using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Configuration;
 using MareSynchronos.WebAPI.SignalR;
@@ -129,6 +129,11 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
     public bool UserRequestedFullPause { get; set; }
     
+    private void PublishEvent(string message, EventSeverity severity = EventSeverity.Informational, bool coalesce = false)
+    {
+        Mediator.Publish(new EventMessage(new Event(nameof(ApiController), severity, message), coalesce));
+    }
+
     public async Task PauseServerConnection()
     {
         if (!_dalamudUtil.IsSyncPausedByDuty && !_dalamudUtil.IsSyncPausedByPvP) return;
@@ -236,6 +241,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                 if (databaseStatus.State == DatabaseState.Failed)
                 {
                     Logger.LogWarning("Not connecting: the file cache database failed to initialize.");
+                    PublishEvent("Could not connect because the file cache database failed to initialize.", EventSeverity.Error, coalesce: true);
                     ServerState = ServerState.Disconnected;
 
                     return;
@@ -279,6 +285,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             if (!isGatewayAvailable)
             {
                 Logger.LogWarning("Auth/files service gateway configured but unavailable! {proxy}", proxyServer);
+                PublishEvent("The selected authentication and file gateway is unavailable. Using the default service.", EventSeverity.Warning, coalesce: true);
                 Mediator.Publish(new NotificationMessage("Service Gateway Unavailable", "The auth/file service gateway you've selected is unavailable. " +
                     "Change or disable this feature in Settings -> Service -> Connection", NotificationType.Warning));
 
@@ -336,7 +343,8 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         await StopConnectionAsync(ServerState.Disconnected, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         Logger.LogInformation("Recreating Connection");
-        Mediator.Publish(new EventMessage(new Services.Events.Event(nameof(ApiController), Services.Events.EventSeverity.Informational, $"Starting Connection to {server.ServerName}")));
+        PublishEvent($"Connecting to {server.ServerName}.");
+        bool retrying = false;
         while (ServerState is not ServerState.Connected && !token.IsCancellationRequested)
         {
             AuthFailureMessage = string.Empty;
@@ -395,7 +403,10 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
                         token.ThrowIfCancellationRequested();
                         if (resolvedGateway is null)
+                        {
                             Logger.LogWarning("Failed to resolve a valid gateway, defaulting to main service URI.");
+                            PublishEvent("No gateway was available. Connecting directly to the service.", EventSeverity.Warning, coalesce: true);
+                        }
 
                         _serverManager.ActiveServericeUri = resolvedGateway?.GetLeftPart(UriPartial.Authority) ?? _serverManager.RealApiUrl;
 
@@ -500,6 +511,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
                 pairLoad = null;
                 EnsureCurrentHub(hub, token);
+                PublishEvent($"Connected to {server.ServerName}.");
                 Mediator.Publish(new GroupZoneSyncUpdateMessage());
             }
             catch (OperationCanceledException)
@@ -521,13 +533,13 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                 }
 
                 ServerState = ServerState.Reconnecting;
-                Logger.LogInformation("Failed to establish connection, retrying");
-                await Task.Delay(TimeSpan.FromSeconds(new Random().Next(5, 20)), token).ConfigureAwait(false);
+                await RetryConnectionAsync().ConfigureAwait(false);
             }
             catch (InvalidOperationException ex)
             {
                 token.ThrowIfCancellationRequested();
                 Logger.LogWarning(ex, "InvalidOperationException on connection");
+                PublishEvent("Could not establish a connection to the service.", EventSeverity.Error);
                 await StopConnectionAsync(ServerState.Disconnected, token).ConfigureAwait(false);
 
                 return;
@@ -541,8 +553,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                     ServerState = ServerState.Reconnecting;
                 }
 
-                Logger.LogInformation("Failed to establish connection, retrying");
-                await Task.Delay(TimeSpan.FromSeconds(new Random().Next(5, 20)), token).ConfigureAwait(false);
+                await RetryConnectionAsync().ConfigureAwait(false);
             }
             finally
             {
@@ -551,6 +562,19 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
                     await _pairManager.CancelPairLoadAsync(pairLoad.Value).ConfigureAwait(false);
                 }
             }
+        }
+
+        Task RetryConnectionAsync()
+        {
+            if (!retrying)
+            {
+                retrying = true;
+                PublishEvent("Could not connect to the service. PlayerSync will retry.", EventSeverity.Warning);
+            }
+
+            Logger.LogInformation("Failed to establish connection, retrying");
+
+            return Task.Delay(TimeSpan.FromSeconds(new Random().Next(5, 20)), token);
         }
     }
 
@@ -617,6 +641,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             return;
         }
 
+        bool wasPaused = pair.IsPaused;
         var perm = request.Permissions ?? pair.UserPair!.OwnPermissions;
         perm.SetPaused(paused: true);
         // Sticky permissions preserve the pause across Syncshell permission changes.
@@ -625,7 +650,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             perm.SetSticky(sticky: true);
         }
 
-        await UserSetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
+        bool updated = await TrySetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
 
         lock (_blockedPairsLock)
         {
@@ -643,6 +668,11 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             {
                 _serverManager.RemovePendingPauseForUid(uid);
             }
+        }
+
+        if (updated && !wasPaused && (reason is PauseReason.Manual or PauseReason.Permanent))
+        {
+            pair.PublishEvent(nameof(ApiController), "Pair paused manually.");
         }
 
         request.OnPaused?.Invoke();
@@ -668,9 +698,16 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             return;
         }
 
+        bool wasPaused = pair.IsPaused;
+        var reason = _serverManager.GetPauseReasonForUid(uid);
         var perm = pair.UserPair!.OwnPermissions;
         perm.SetPaused(paused: false);
-        await UserSetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
+        bool updated = await TrySetPairPermissions(new UserPermissionsDto(userData, perm)).ConfigureAwait(false);
+        if (updated && wasPaused)
+        {
+            string message = notification ? "Pair automatically unpaused after the pause expired." : reason == PauseReason.None ? "Pair unpaused." : "Pair unpaused manually.";
+            pair.PublishEvent(nameof(ApiController), message);
+        }
 
         if (notification)
         {
@@ -874,7 +911,14 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
         var online = await UserGetOnlinePairs(null, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        return await _pairManager.CompletePairLoadAsync(version, groups, pairs, online).ConfigureAwait(false);
+        if (!await _pairManager.CompletePairLoadAsync(version, groups, pairs, online).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        PublishEvent($"Loaded {pairs.Count} pairs and {groups.Count} syncshells. {online.Count} pairs online.");
+
+        return true;
     }
 
     private void MareHubOnClosed(Exception? arg)
@@ -886,6 +930,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         _healthCheckTokenSource?.Cancel();
         _hubLifetime?.Cancel();
         Mediator.Publish(new DisconnectedMessage());
+        PublishEvent("Disconnected from the service.", arg == null ? EventSeverity.Informational : EventSeverity.Warning);
         ServerState = ServerState.Offline;
         if (arg != null)
         {
@@ -948,6 +993,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             lock (_connectionLock)
             {
                 EnsureCurrentHub(hub, token);
+                PublishEvent($"Reconnected to {_serverManager.CurrentServer.ServerName}.");
                 Mediator.Publish(new GroupZoneSyncUpdateMessage());
                 Mediator.Publish(new ConnectedMessage(dto));
             }
@@ -955,6 +1001,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         catch (Exception ex) when (!token.IsCancellationRequested)
         {
             Logger.LogCritical(ex, "Failure to obtain data after reconnection");
+            PublishEvent("Could not reload your data after reconnecting.", EventSeverity.Error);
             await StopConnectionAsync(ServerState.Disconnected, token).ConfigureAwait(false);
         }
         finally
@@ -974,9 +1021,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         _healthCheckTokenSource?.Cancel();
         ServerState = ServerState.Reconnecting;
         Logger.LogWarning(arg, "Connection closed... Reconnecting");
-        Mediator.Publish(new EventMessage(new Services.Events.Event(nameof(ApiController), Services.Events.EventSeverity.Warning,
-            $"Connection interrupted, reconnecting to {_serverManager.CurrentServer.ServerName}")));
-
+        PublishEvent($"Connection interrupted. Reconnecting to {_serverManager.CurrentServer.ServerName}.", EventSeverity.Warning, coalesce: true);
     }
 
     private async Task<bool> RefreshTokenAsync(CancellationToken ct)
@@ -989,6 +1034,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             if (!string.Equals(token, _lastUsedToken, StringComparison.Ordinal))
             {
                 Logger.LogDebug("Reconnecting due to updated token");
+                PublishEvent("Authentication token renewed. Reconnecting to the service.");
                 Mediator.Publish(new NotificationMessage("Token Refresh", "Reconnecting with updated auth token...", NotificationType.Token));
 
                 _doNotNotifyOnNextInfo = true;
@@ -1010,6 +1056,7 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         {
             ct.ThrowIfCancellationRequested();
             Logger.LogWarning(ex, "Could not refresh token, forcing reconnect");
+            PublishEvent("Unable to renew the authentication token. Reconnecting to the service.", EventSeverity.Warning, coalesce: true);
             _doNotNotifyOnNextInfo = true;
             await CreateConnectionsAsync().ConfigureAwait(false);
             requireReconnect = true;
@@ -1023,9 +1070,11 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
         Task disposal;
         CancellationTokenSource? lifetime;
         bool disconnected;
+        bool wasConnected;
         lock (_connectionLock)
         {
             owner.ThrowIfCancellationRequested();
+            wasConnected = IsConnected;
             ServerState = ServerState.Disconnecting;
             disconnected = _mareHub != null;
             _mareHub = null;
@@ -1038,8 +1087,11 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
 
         if (disconnected && !_applicationStopping.IsCancellationRequested)
         {
-            Mediator.Publish(new EventMessage(new Services.Events.Event(nameof(ApiController), Services.Events.EventSeverity.Informational,
-                $"Stopping existing connection to {_serverManager.CurrentServer.ServerName}")));
+            if (wasConnected)
+            {
+                PublishEvent("Disconnected from the service.");
+            }
+
             Mediator.Publish(new DisconnectedMessage());
         }
 
@@ -1061,6 +1113,19 @@ public sealed partial class ApiController : DisposableMediatorSubscriberBase, IM
             if (_mareHub == null && ServerState == ServerState.Disconnecting)
             {
                 ServerState = _applicationStopping.IsCancellationRequested ? ServerState.Disconnected : state;
+                string? error = ServerState switch
+                {
+                    ServerState.Unauthorized => "Authentication failed. Check the server response in the main window.",
+                    ServerState.VersionMisMatch => "Your PlayerSync version is incompatible with the service.",
+                    ServerState.MultiChara => "This character has multiple login entries. Remove the duplicates in Character Management.",
+                    ServerState.NoSecretKey => "No secret key is configured for this character.",
+                    ServerState.OAuthMisconfigured or ServerState.OAuthLoginTokenStale => "Unable to authenticate with Discord. Check your service settings.",
+                    _ => null
+                };
+                if (error != null)
+                {
+                    PublishEvent(error, EventSeverity.Error, coalesce: true);
+                }
             }
         }
     }

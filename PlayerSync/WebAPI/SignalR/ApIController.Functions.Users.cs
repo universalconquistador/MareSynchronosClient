@@ -3,6 +3,7 @@ using MareSynchronos.API.Dto;
 using MareSynchronos.API.Dto.Group;
 using MareSynchronos.API.Dto.User;
 using MareSynchronos.MareConfiguration.Models;
+using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
@@ -15,7 +16,12 @@ public partial class ApiController
 {
     public async Task PushCharacterData(CharacterData data, List<UserData> visibleCharacters)
     {
-        if (!IsConnected) return;
+        if (!IsConnected)
+        {
+            PublishEvent("Your character data could not be sent while disconnected.", EventSeverity.Warning, coalesce: true);
+
+            return;
+        }
 
         try
         {
@@ -27,6 +33,7 @@ public partial class ApiController
         }
         catch (Exception ex)
         {
+            PublishEvent("Unable to send your character data to the service.", EventSeverity.Error, coalesce: true);
             Logger.LogWarning(ex, "Error during upload of files");
         }
     }
@@ -82,24 +89,37 @@ public partial class ApiController
         try
         {
             await _mareHub!.InvokeAsync(nameof(UserPushData), dto).ConfigureAwait(false);
+            string data = dto.AddonPlugin.HasValue ? $"updated {dto.AddonPlugin} data" : "character data";
+            PublishEvent($"Submitted your {data} for {dto.Recipients.Count} visible {(dto.Recipients.Count == 1 ? "pair" : "pairs")}.", coalesce: dto.AddonPlugin.HasValue);
         }
         catch (Exception ex)
         {
+            if (ex is not OperationCanceledException && !_applicationStopping.IsCancellationRequested)
+            {
+                PublishEvent("Unable to send your character data to the service.", EventSeverity.Error, coalesce: true);
+            }
+
             Logger.LogWarning(ex, "Failed to Push character data");
         }
     }
 
-    public async Task SetBulkPermissions(BulkPermissionsDto dto)
+    public Task SetBulkPermissions(BulkPermissionsDto dto) => TrySetBulkPermissions(dto);
+
+    private async Task<bool> TrySetBulkPermissions(BulkPermissionsDto dto)
     {
         CheckConnection();
 
         try
         {
             await _mareHub!.InvokeAsync(nameof(SetBulkPermissions), dto).ConfigureAwait(false);
+
+            return true;
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Failed to set permissions");
+
+            return false;
         }
     }
 
@@ -109,12 +129,14 @@ public partial class ApiController
         await _mareHub!.SendAsync(nameof(UserRemovePair), userDto).ConfigureAwait(false);
     }
 
-    public async Task UserSetPairPermissions(UserPermissionsDto userPermissions)
+    public Task UserSetPairPermissions(UserPermissionsDto userPermissions) => TrySetPairPermissions(userPermissions);
+
+    private Task<bool> TrySetPairPermissions(UserPermissionsDto userPermissions)
     {
-        await SetBulkPermissions(new(new(StringComparer.Ordinal)
+        return TrySetBulkPermissions(new(new(StringComparer.Ordinal)
         {
-                { userPermissions.User.UID, userPermissions.Permissions }
-            }, new(StringComparer.Ordinal))).ConfigureAwait(false);
+            { userPermissions.User.UID, userPermissions.Permissions }
+        }, new(StringComparer.Ordinal)));
     }
 
     public async Task UserSetProfile(UserProfileDto userDescription)

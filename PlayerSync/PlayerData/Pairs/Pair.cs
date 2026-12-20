@@ -224,6 +224,11 @@ public class Pair
             nameof(Initialize), EventSeverity.Informational, $"Initialized {PairUIDName}, waiting for data from pair...")));
     }
 
+    public void PublishEvent(string source, string message, EventSeverity severity = EventSeverity.Informational, bool coalesce = false)
+    {
+        _mediator.Publish(new EventMessage(new Event(PlayerName, UserData, source, severity, message), coalesce));
+    }
+
     public bool HasSyncedResource(string gamePath, string filePath)
     {
         return DataHandler?.HasSyncedResource(gamePath, filePath) == true;

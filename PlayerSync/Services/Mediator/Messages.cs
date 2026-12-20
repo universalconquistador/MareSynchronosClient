@@ -120,7 +120,7 @@ public record CombatOrPerformanceStartMessage : MessageBase;
 public record CombatOrPerformanceEndMessage : MessageBase;
 public record PlayerIdleStartMessage : MessageBase;
 public record PlayerIdleEndMessage : MessageBase;
-public record EventMessage(Event Event) : MessageBase;
+public record EventMessage(Event Event, bool Coalesce = false) : MessageBase;
 public record DataApplicationEventMessage(DataApplicationEvent Event) : MessageBase;
 public record PenumbraDirectoryChangedMessage(string? ModDirectory) : MessageBase;
 public record PenumbraRedrawCharacterMessage(ICharacter Character) : SameThreadMessage;

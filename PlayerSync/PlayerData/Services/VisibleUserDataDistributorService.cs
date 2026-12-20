@@ -4,6 +4,7 @@ using MareSynchronos.FileCache;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services;
+using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI;
@@ -242,6 +243,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
                         }
                         Logger.LogDebug("Starting UploadTask for {hash}, Reason: TaskIsNull: {task}, TaskIsCompleted: {taskCpl}, Forced: {frc}",
                             _uploadingCharacterData!.DataHash, _fileUploadTask == null, _fileUploadTask?.IsCompleted ?? false, forced);
+                        Mediator.Publish(new EventMessage(new Event(nameof(VisibleUserDataDistributorService), EventSeverity.Informational, "Preparing your updated character data."), Coalesce: true));
                         await RemoveFilesThatAreTooLargeOrEmpty(uploadingCharacterData, cancellationToken).ConfigureAwait(false);
                         _fileUploadTask = _fileTransferManager.UploadFiles(uploadingCharacterData, visiblePlayers);
                     }
@@ -297,6 +299,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
             }
             catch (Exception ex)
             {
+                Mediator.Publish(new EventMessage(new Event(nameof(VisibleUserDataDistributorService), EventSeverity.Error, "Unable to prepare or upload your character data."), Coalesce: true));
                 Logger.LogWarning(ex, "Character data upload failed");
             }
         });
@@ -369,6 +372,13 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
                 {
                     uploadingCharacterData.FileReplacements[replacements.Key].Remove(replacement);
                 }
+            }
+
+            if (filesTooLargeorEmpty.Count > 0)
+            {
+                int count = filesTooLargeorEmpty.Values.SelectMany(files => files).Select(file => file.Hash).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                string message = count == 1 ? "One file was too large or empty and was excluded." : $"{count} files were too large or empty and were excluded.";
+                Mediator.Publish(new EventMessage(new Event(nameof(VisibleUserDataDistributorService), EventSeverity.Warning, message), Coalesce: true));
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
