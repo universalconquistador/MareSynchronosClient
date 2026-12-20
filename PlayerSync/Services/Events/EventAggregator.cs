@@ -83,6 +83,8 @@ public class EventAggregator : MediatorSubscriberBase, IHostedService
     private readonly List<PairResourceLoad> _latestVfx = new(LatestResourceLimit);
     private readonly List<PairResourceLoad> _latestSounds = new(LatestResourceLimit);
     private readonly AggregatedEvent<Event> _events = new(500);
+    private readonly HashSet<(string Uid, string Message)> _recentUpdates = [];
+    private long _nextUpdateReset;
     private readonly Dictionary<string, AggregatedEvent<DataApplicationEvent>> _dataApplicationEvents = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _lock = new(1);
     private readonly string _configDirectory;
@@ -217,6 +219,22 @@ public class EventAggregator : MediatorSubscriberBase, IHostedService
             }
             else
             {
+                // if messages spam we don't fill up the message log as quick
+                if (msg.Coalesce)
+                {
+                    var now = Environment.TickCount64;
+                    if (now >= _nextUpdateReset)
+                    {
+                        _recentUpdates.Clear();
+                        _nextUpdateReset = now + 5000;
+                    }
+
+                    if (!_recentUpdates.Add((msg.Event.UID, msg.Event.Message)))
+                    {
+                        return;
+                    }
+                }
+
                 _events.Add(msg.Event);
                 writeToFile = true;
             }

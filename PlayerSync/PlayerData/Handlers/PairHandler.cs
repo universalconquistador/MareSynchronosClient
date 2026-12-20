@@ -47,7 +47,7 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
             {
                 VisibleSinceTick = value ? Environment.TickCount64 : 0;
                 _isVisible = value;
-                string text = "User Visibility Changed, now: " + (_isVisible ? "Is Visible" : "Is not Visible");
+                string text = _isVisible ? "Player entered visibility range." : "Player left visibility range.";
                 Mediator.Publish(new EventMessage(new Event(PlayerName, Pair.UserData, nameof(PairHandler), EventSeverity.Informational, text)));
                 Mediator.Publish(new RefreshUiMessage());
             }
