@@ -501,6 +501,11 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
             return;
         }
 
+        if (MatchesResourcePath(gamePath, filePath)) // not modded
+        {
+            return;
+        }
+
         _ = _dalamudUtil.RunOnFrameworkThread(() =>
         {
             ulong contentId = _dalamudUtil.GetContentIdForObjectAddressOnFramework(ptr);
@@ -509,6 +514,31 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
                 _mareMediator.Publish(new PenumbraPairResourceLoadMessage(contentId, gamePath, filePath, fileType));
             }
         });
+    }
+
+    public static bool MatchesResourcePath(string path, string filePath)
+    {
+        // Penumbra can prefix even an unchanged game path with |collection data|
+        var resolved = filePath.AsSpan(filePath.LastIndexOf('|') + 1);
+        if (resolved.Length != path.Length)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < path.Length; i++)
+        {
+            if (path[i] == resolved[i] || (path[i] is '/' or '\\' && resolved[i] is '/' or '\\'))
+            {
+                continue;
+            }
+
+            if (char.ToUpperInvariant(path[i]) != char.ToUpperInvariant(resolved[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void PenumbraDispose()
