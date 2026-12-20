@@ -15,6 +15,7 @@ public class MareConfig : IMareConfiguration
     public bool DisableOptionalPluginWarnings { get; set; } = false;
     public bool SendCharacterSelectNameNotifications { get; set; } = false;
     public bool DisableCharacterSelectNameNotifications { get; set; } = false;
+    public bool PreventGameCullingOfDirectPairs { get; set; } = true;
     public bool UseExperimentalRedrawHandler { get; set; } = true;
     public bool UseExperimentalAudio { get; set; } = true;
     public bool DebugDisableExperimentalAudioHooks { get; set; } = false;

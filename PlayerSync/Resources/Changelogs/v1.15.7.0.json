@@ -8,6 +8,7 @@
         "Tweak memory thresholds to min/max pairs to performance"
       ]
     },
+    { "text": "[Added] Direct pairs and sync DJs have higher render priority (game engine culling)" },
     {
       "text": "[Added] Filter vs pausing a pair for VRAM/Triangle thresholds option (this is not enabled by default!)",
       "subBullets": [

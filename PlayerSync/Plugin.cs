@@ -336,6 +336,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddHostedService(p => p.GetRequiredService<ShaderBufferGuard>());
             collection.AddHostedService(p => p.GetRequiredService<VfxPoolGuard>());
             collection.AddHostedService(p => p.GetRequiredService<ExperimentalMusic>());
+            collection.AddHostedService<DisplayCullingManager>();
         })
         .Build();
 

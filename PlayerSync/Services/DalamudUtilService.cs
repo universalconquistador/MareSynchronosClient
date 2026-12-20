@@ -427,6 +427,16 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         _handlersTrackedOnFrameworkQueue.Enqueue((handler, false));
     }
 
+    public string? GetVisiblePlayerIdentOnFramework(ulong contentId)
+    {
+        if (!IsOnFrameworkThread || !_playersSeenThisFrame.Contains(contentId))
+        {
+            return null;
+        }
+
+        return _frameworkCharacters.TryGetValue(contentId, out var player) ? player.Ident : null;
+    }
+
     public CharacterVisibilityUpdate? GetFrameworkCharacterVisibilityByContentId(ulong contentId)
     {
         EnsureIsOnFramework();
