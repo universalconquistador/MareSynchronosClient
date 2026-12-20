@@ -4,17 +4,9 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Mediator;
+using PlayerSync.Api;
 
 namespace MareSynchronos.Services.Configuration;
-
-public enum PairOverrideList
-{
-    PairVisibility,
-    ModFiltering,
-    AutoTextureCompression,
-    AutoThresholdPausing,
-    AutoHeightPausing
-}
 
 public class PerformanceConfigurationManager
 {
@@ -87,8 +79,10 @@ public class PerformanceConfigurationManager
     public IEnumerable<(string UID, string? Name)> GetOverrides(PairOverrideList list)
     {
         var notes = _serverConfigurationManager.CurrentNotesStorage();
-        foreach (var uid in GetOverrideUids(notes, list))
+        foreach (var entry in GetOverrideUids(notes, list))
         {
+            var uid = entry?.Trim() ?? string.Empty;
+
             yield return (uid, notes.OverrideDisplayNames.GetValueOrDefault(uid));
         }
     }
@@ -107,7 +101,22 @@ public class PerformanceConfigurationManager
 
     public static bool HasOverride(IReadOnlyList<string> overrides, UserData user)
     {
-        return overrides.Contains(user.UID, StringComparer.OrdinalIgnoreCase) || (user.Alias != null && overrides.Contains(user.Alias, StringComparer.OrdinalIgnoreCase));
+        for (int i = 0; i < overrides.Count; i++)
+        {
+            if (MatchesOverride(overrides[i], user))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesOverride(string? entry, UserData user)
+    {
+        var uid = entry.AsSpan().Trim();
+
+        return uid.Equals(user.UID, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrEmpty(user.Alias) && uid.Equals(user.Alias, StringComparison.OrdinalIgnoreCase));
     }
 
     public void AddOverrideFromMenu(PairOverrideList list, Pair pair)
@@ -129,13 +138,22 @@ public class PerformanceConfigurationManager
     }
 
     public bool ChangeOverride(PairOverrideList list, UserData user, bool add, bool reapplyModFilter = true)
+        => ChangeOverride(list, user, add, out _, reapplyModFilter);
+
+    public bool ChangeOverride(PairOverrideList list, UserData user, bool add, out Pair? pair, bool reapplyModFilter = true)
     {
-        if (string.IsNullOrWhiteSpace(user.UID))
+        pair = null;
+        // Blank entries from hand-edited settings must remain selectable for removal.
+        if (user.UID == null || (add && string.IsNullOrWhiteSpace(user.UID)))
         {
             return false;
         }
 
-        var pair = _pairManager.Value.GetPairByAliasOrUID(user.UID);
+        if (user.UID.Length > 0)
+        {
+            pair = _pairManager.Value.GetPairByAliasOrUID(user.UID);
+        }
+
         user = pair?.UserData ?? user;
 
         lock (_overrideLock)
@@ -147,8 +165,7 @@ public class PerformanceConfigurationManager
                 return false;
             }
 
-            List<string> updated = add ? [.. current, user.UID] : current.Where(uid => !string.Equals(uid, user.UID, StringComparison.OrdinalIgnoreCase) 
-                && !string.Equals(uid, user.Alias, StringComparison.OrdinalIgnoreCase)).ToList();
+            List<string> updated = add ? [.. current, user.UID] : current.Where(uid => !MatchesOverride(uid, user)).ToList();
             switch (list)
             {
                 case PairOverrideList.PairVisibility:
@@ -179,7 +196,7 @@ public class PerformanceConfigurationManager
             }
 
             _serverConfigurationManager.SaveNotes();
-            if (list == PairOverrideList.ModFiltering && reapplyModFilter)
+            if (list == PairOverrideList.ModFiltering && reapplyModFilter && user.UID.Length > 0)
             {
                 _mediator.Publish(new FilteringSettingChangeMessage(PairUidOrAlias: user.UID));
             }

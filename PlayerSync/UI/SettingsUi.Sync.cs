@@ -7,6 +7,7 @@ using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.WebAPI.SignalR.Utils;
+using PlayerSync.Api;
 using System.Numerics;
 
 namespace MareSynchronos.UI;

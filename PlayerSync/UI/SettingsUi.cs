@@ -23,6 +23,7 @@ using MareSynchronos.WebAPI.Files.Models;
 using MareSynchronos.WebAPI.SignalR.Utils;
 using MareSynchronos.WebAPI.SignalR;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Api;
 using PlayerSync.Interop.Mitigations;
 using PlayerSync.PlayerData.Pairs;
 using System.Collections.Concurrent;
@@ -47,6 +48,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly FileTransferOrchestrator _fileTransferOrchestrator;
     private readonly IGameConfig _gameConfig;
     private readonly IpcManager _ipcManager;
+    private readonly IpcGenericPluginProvider _genericPluginProvider;
     private readonly PairManager _pairManager;
     private readonly PairDataApplicationManager _dataManager;
     private readonly PerformanceCollectorService _performanceCollector;
@@ -113,7 +115,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         IGameConfig gameConfig, IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
-        PreloaderService preloaderService, MitigationsManager mitigationsManager, ExperimentalMusic music)
+        PreloaderService preloaderService, MitigationsManager mitigationsManager, ExperimentalMusic music, IpcGenericPluginProvider genericPluginProvider)
         : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
     {
         _configService = configService;
@@ -132,6 +134,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _apiController = apiController;
         _gameConfig = gameConfig;
         _ipcManager = ipcManager;
+        _genericPluginProvider = genericPluginProvider;
         _cacheMonitor = cacheMonitor;
         _dalamudUtilService = dalamudUtilService;
         _httpClientProvider = httpClientProvider;

@@ -21,6 +21,7 @@ public partial class SettingsUi
         new(PrivacyAccessTabs.Permissions, "Permissions", DrawPrivacyAccessPermissions),
         new(PrivacyAccessTabs.PausedPairs, "Paused Pairs", DrawPausedPairs),
         new(PrivacyAccessTabs.BlockedPairs, "Blocked Pairs", DrawBlockedPairs),
+        new(PrivacyAccessTabs.PluginAccess, "Plugin Access", DrawPluginAccess),
     ];
 
     private enum PrivacyAccessTabs
@@ -29,6 +30,7 @@ public partial class SettingsUi
         Permissions,
         PausedPairs,
         BlockedPairs,
+        PluginAccess,
     }
 
     private string _uidToAddForIgnorePairRequest = string.Empty;
@@ -428,6 +430,45 @@ public partial class SettingsUi
             ImGui.TableSetColumnIndex(2);
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted("No matching blocked pairs.");
+        }
+    }
+
+    private void DrawPluginAccess()
+    {
+        _lastTab = "Plugin Access";
+
+        var tableWidth = Math.Max(1f, ImGui.GetContentRegionAvail().X - UiScale.ScaledFloat(8f));
+        using var table = ImRaii.Table("##PluginAccess", 3, ImGuiTableFlags.SizingStretchProp, new Vector2(tableWidth, 0f));
+
+        ImGui.TableSetupColumn("Plugin Name");
+        ImGui.TableSetupColumn("Internal Name");
+        ImGui.TableSetupColumn("Direct Pair Access", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableHeadersRow();
+
+        foreach (var plugin in _genericPluginProvider.GetPluginAccess())
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(plugin.DisplayName);
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(plugin.InternalName);
+            ImGui.TableNextColumn();
+
+            if (plugin.HasDirectPairAccess)
+            {
+                using var id = ImRaii.PushId(plugin.InternalName);
+                if (_uiShared.IconTextButton(FontAwesomeIcon.Times, "Revoke Access"))
+                {
+                    _genericPluginProvider.RevokeOnlineDirectPairAccess(plugin.InternalName);
+                }
+            }
+            else
+            {
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted("Access not granted");
+            }
         }
     }
 }

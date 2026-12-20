@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -5,11 +6,8 @@ namespace MareSynchronos.Utils;
 
 public static class Crypto
 {
-#pragma warning disable SYSLIB0021 // Type or member is obsolete
-
-    private static readonly Dictionary<(string, ushort), string> _hashListPlayersSHA256 = new();
-    private static readonly Dictionary<string, string> _hashListSHA256 = new(StringComparer.Ordinal);
-    private static readonly SHA256CryptoServiceProvider _sha256CryptoProvider = new();
+    private static readonly ConcurrentDictionary<(string, ushort), string> _hashListPlayersSHA256 = new();
+    private static readonly ConcurrentDictionary<string, string> _hashListSHA256 = new(StringComparer.Ordinal);
 
     public static string GetFileHash(this string filePath)
     {
@@ -28,25 +26,16 @@ public static class Crypto
 
     public static string GetHash256(this (string, ushort) playerToHash)
     {
-        if (_hashListPlayersSHA256.TryGetValue(playerToHash, out var hash))
-            return hash;
-
-        return _hashListPlayersSHA256[playerToHash] =
-            BitConverter.ToString(_sha256CryptoProvider.ComputeHash(Encoding.UTF8.GetBytes(playerToHash.Item1 + playerToHash.Item2.ToString()))).Replace("-", "", StringComparison.Ordinal);
+        return _hashListPlayersSHA256.GetOrAdd(playerToHash, static player => ComputeHashSHA256(player.Item1 + player.Item2.ToString()));
     }
 
     public static string GetHash256(this string stringToHash)
     {
-        return GetOrComputeHashSHA256(stringToHash);
+        return _hashListSHA256.GetOrAdd(stringToHash, ComputeHashSHA256);
     }
 
-    private static string GetOrComputeHashSHA256(string stringToCompute)
+    private static string ComputeHashSHA256(string value)
     {
-        if (_hashListSHA256.TryGetValue(stringToCompute, out var hash))
-            return hash;
-
-        return _hashListSHA256[stringToCompute] =
-            BitConverter.ToString(_sha256CryptoProvider.ComputeHash(Encoding.UTF8.GetBytes(stringToCompute))).Replace("-", "", StringComparison.Ordinal);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     }
-#pragma warning restore SYSLIB0021 // Type or member is obsolete
 }

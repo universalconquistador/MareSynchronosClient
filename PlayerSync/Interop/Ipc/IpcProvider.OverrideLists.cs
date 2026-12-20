@@ -1,81 +1,44 @@
-using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Extensions;
-using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
+using PlayerSync.Api;
 
 namespace MareSynchronos.Interop.Ipc;
 
 public partial class IpcProvider
 {
-    private void RegisterOverrideListIpcs()
-    {
-        foreach (var list in Enum.GetValues<PairOverrideList>())
-        {
-            var getUids = _pi.GetIpcProvider<Task<List<(string uid, string? name)>?>>($"PlayerSync.GetUidsFromOverrideList{list}");
-            getUids.RegisterFunc(() => Task.Run(() => GetOverrideUids(list)));
-            _unregisterIpcs.Add(getUids.UnregisterFunc);
+    public Task<List<(string uid, string? name)>?> GetUidsFromOverrideList(PairOverrideList list) => Task.Run(() => GetOverrideUids(list));
 
-            var removeUid = _pi.GetIpcProvider<string, Task<bool>>($"PlayerSync.RemoveUidFromOverrideList{list}");
-            removeUid.RegisterFunc(uid => ChangeOverrideByUid(list, uid, add: false));
-            _unregisterIpcs.Add(removeUid.UnregisterFunc);
+    public Task<bool> RemoveUidFromOverrideList(PairOverrideList list, string uid) => ChangeOverrideByUid(list, uid, add: false);
 
-            var addUid = _pi.GetIpcProvider<string, Task<bool>>($"PlayerSync.AddUidToOverrideList{list}");
-            addUid.RegisterFunc(uid => ChangeOverrideByUid(list, uid, add: true));
-            _unregisterIpcs.Add(addUid.UnregisterFunc);
+    public Task<bool> AddUidToOverrideList(PairOverrideList list, string uid) => ChangeOverrideByUid(list, uid, add: true);
 
-            var addByName = _pi.GetIpcProvider<string, string?, Task<bool>>($"PlayerSync.AddPlayerNameToOverrideList{list}");
-            addByName.RegisterFunc((name, world) => RunForPlayerByName(name, world, uid => ChangeOverrideByUid(list, uid, add: true)));
-            _unregisterIpcs.Add(addByName.UnregisterFunc);
+    public Task<bool> AddPlayerNameToOverrideList(PairOverrideList list, string name, string? world = null) => RunForPlayerByName(name, world, uid => ChangeOverrideByUid(list, uid, add: true));
 
-            var addByIndex = _pi.GetIpcProvider<int, Task<bool>>($"PlayerSync.AddPlayerByObjectTableIndexToOverrideList{list}");
-            addByIndex.RegisterFunc(index => ChangeOverrideByUid(list, GetPlayerUidByIndex(index), add: true));
-            _unregisterIpcs.Add(addByIndex.UnregisterFunc);
-        }
-    }
+    public Task<bool> AddPlayerByObjectTableIndexToOverrideList(PairOverrideList list, int index) => ChangeOverrideByUid(list, GetPlayerUidByIndex(index), add: true);
 
     private List<(string uid, string? name)>? GetOverrideUids(PairOverrideList list)
     {
-        var uids = new List<(string uid, string? name)>();
-        foreach (var entry in _performanceConfigurationManager.GetOverrides(list))
-        {
-            var user = ResolveOverrideUser(entry.UID);
-            if (user == null)
-            {
-                return null;
-            }
-
-            uids.Add((user.UID, entry.Name));
-        }
-
-        return uids.DistinctBy(entry => entry.uid, StringComparer.OrdinalIgnoreCase).ToList();
-    }
-
-    private UserData? ResolveOverrideUser(string? uidOrAlias)
-    {
-        if (!_apiController.IsConnected || string.IsNullOrWhiteSpace(uidOrAlias))
+        if (!Enum.IsDefined(list))
         {
             return null;
         }
 
-        var value = uidOrAlias.Trim();
-
-        return _pairManager.GetPairByAliasOrUID(value)?.UserData
-            ?? _apiController.BlockedPairs.Pairs?.FirstOrDefault(pair => string.Equals(pair.User.UID, value, StringComparison.OrdinalIgnoreCase) || string.Equals(pair.User.Alias, value, StringComparison.OrdinalIgnoreCase))?.User;
+        return _performanceConfigurationManager.GetOverrides(list).ToList();
     }
 
     private Task<bool> ChangeOverrideByUid(PairOverrideList list, string? uid, bool add)
     {
-        if (!_apiController.IsConnected || string.IsNullOrWhiteSpace(uid))
+        if (!Enum.IsDefined(list) || uid == null)
         {
             return Task.FromResult(false);
         }
 
-        return Task.Run(() => ChangeOverride(list, ResolveOverrideUser(uid), add));
+        return Task.Run(() => ChangeOverride(list, uid.Trim(), add));
     }
 
-    private bool ChangeOverride(PairOverrideList list, UserData? user, bool add)
+    private bool ChangeOverride(PairOverrideList list, string uid, bool add)
     {
-        if (user == null || !_performanceConfigurationManager.ChangeOverride(list, user, add))
+        if (!_performanceConfigurationManager.ChangeOverride(list, new(uid), add, out var pair))
         {
             return false;
         }
@@ -84,9 +47,9 @@ public partial class IpcProvider
         {
             Mediator.Publish(new AdaptiveVisibilityChangedMessage());
         }
-        else if (list != PairOverrideList.ModFiltering && _pairManager.TryGetPairByUserData(user, out var pair) && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
+        else if (list != PairOverrideList.ModFiltering && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
         {
-            Mediator.Publish(new CyclePauseMessage(user));
+            Mediator.Publish(new CyclePauseMessage(pair.UserData));
         }
 
         return true;
