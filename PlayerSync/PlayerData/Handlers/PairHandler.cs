@@ -98,6 +98,11 @@ public sealed class PairHandler : DisposableMediatorSubscriberBase
             return;
         }
 
+        if (!Pair.HasSyncedResource(resourceLoad.GamePath, resourceLoad.FilePath))
+        {
+            return;
+        }
+
         var loadedAt = DateTimeOffset.UtcNow;
         _eventAggregator.RecordResourceLoad(resourceLoad.FileType, new(loadedAt, Pair.UserData.UID, PlayerName, resourceLoad.GamePath));
 
