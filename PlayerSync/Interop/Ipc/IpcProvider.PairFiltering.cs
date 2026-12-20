@@ -28,7 +28,7 @@ public partial class IpcProvider
             }
 
             // Threshold filtering uses the same appearance behavior as APV
-            var type = reasons.HasFlag(AppearanceFilterReason.ModFiltering) ? PairFilterType.ModFiltering : PairFilterType.APV;
+            var type = reasons.HasFlag(AppearanceFilterReason.ModFiltering) ? PairFilterType.ModFiltering : PairFilterType.Adaptive;
             filtered.Add((pair.UserData.UID, ident, type));
         }
 
@@ -53,7 +53,7 @@ public partial class IpcProvider
         }
 
         if (type == PairFilterType.ModFiltering && _performanceConfigurationManager.HasOverride(PairOverrideList.ModFiltering, pair.UserData)
-            || type == PairFilterType.APV && _performanceConfigurationManager.HasOverride(PairOverrideList.PairVisibility, pair.UserData))
+            || type == PairFilterType.Adaptive && _performanceConfigurationManager.HasOverride(PairOverrideList.PairVisibility, pair.UserData))
         {
             return false;
         }

@@ -63,5 +63,5 @@ public partial class IpcProvider
     // Direct Pair access
     public Task<string?> RequestOnlineDirectPairAccess() => _genericPluginProvider.RequestOnlineDirectPairAccess(GetCallingPlugin());
 
-    public (string UID, string Ident)[]? GetOnlineDirectPairs(string key) => _genericPluginProvider.GetOnlineDirectPairs(key, GetCallingPlugin()?.InternalName);
+    public (string UID, ulong ContentId)[]? GetOnlineDirectPairs(string key) => _genericPluginProvider.GetOnlineDirectPairs(key, GetCallingPlugin()?.InternalName);
 }
