@@ -1,5 +1,5 @@
-﻿using MareSynchronos.Interop.Ipc.Enums;
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
+using PlayerSync.Api;
 
 namespace MareSynchronos.MareConfiguration.Models;
 

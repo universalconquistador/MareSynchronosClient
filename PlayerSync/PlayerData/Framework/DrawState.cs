@@ -6,7 +6,7 @@ namespace MareSynchronos.PlayerData
 {
     public readonly record struct CharacterDrawState(DrawState State, DrawCondition Condition);
     public readonly record struct ObjectTableCharacter(string Name, ushort ObjectIndex, ulong GameObjectId, ulong ContentId = 0, bool GPoseOnly = false);
-    public readonly record struct CharacterVisibilityUpdate(string Name, ulong ContentId, bool Visible, bool Ready);
+    public readonly record struct CharacterVisibilityUpdate(string Name, uint HomeWorldId, ulong ContentId, bool Visible, bool Ready); // TODO: this doesn't belong here
     public readonly record struct FrameworkCharacterChange(string Ident, CharacterVisibilityUpdate Previous, CharacterVisibilityUpdate Current);
 
     public enum DrawState

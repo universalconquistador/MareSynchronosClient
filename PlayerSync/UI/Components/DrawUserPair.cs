@@ -19,6 +19,7 @@ using MareSynchronos.UI;
 using MareSynchronos.UI.Handlers;
 using MareSynchronos.WebAPI;
 
+using PlayerSync.Api;
 
 namespace MareSynchronos.UI.Components;
 

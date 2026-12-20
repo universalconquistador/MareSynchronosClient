@@ -4,6 +4,7 @@ using MareSynchronos.API.Dto.Files;
 using MareSynchronos.API.Routes;
 using MareSynchronos.FileCache;
 using MareSynchronos.MareConfiguration;
+using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Configuration;
 using MareSynchronos.UI;
@@ -312,10 +313,34 @@ public sealed class FileUploadManager : DisposableMediatorSubscriberBase
         }
 
         uploadToken.ThrowIfCancellationRequested();
+        HashSet<string>? rejected = null;
         foreach (var kvp in data.FileReplacements)
         {
-            data.FileReplacements[kvp.Key].RemoveAll(i => (string.IsNullOrWhiteSpace(i.FileSwapPath) && (failedUploads.Contains(i.Hash) || _hashesThatAreReportedFileSizeTooLarge.ContainsKey(i.Hash)))
-                || _orchestrator.ForbiddenTransfers.Exists(f => string.Equals(f.Hash, i.Hash, StringComparison.OrdinalIgnoreCase)));
+            kvp.Value.RemoveAll(file =>
+            {
+                bool replacement = string.IsNullOrWhiteSpace(file.FileSwapPath);
+                if ((replacement && _hashesThatAreReportedFileSizeTooLarge.ContainsKey(file.Hash))
+                    || _orchestrator.ForbiddenTransfers.Exists(f => string.Equals(f.Hash, file.Hash, StringComparison.OrdinalIgnoreCase)))
+                {
+                    (rejected ??= new(StringComparer.OrdinalIgnoreCase)).Add(file.Hash);
+
+                    return true;
+                }
+
+                return replacement && failedUploads.Contains(file.Hash);
+            });
+        }
+
+        if (rejected != null)
+        {
+            failedUploads.ExceptWith(rejected);
+            string message = $"The service rejected {rejected.Count} {(rejected.Count == 1 ? "file" : "files")} from your character data.";
+            Mediator.Publish(new EventMessage(new Event(nameof(FileUploadManager), EventSeverity.Warning, message), Coalesce: true));
+        }
+        if (failedUploads.Count > 0)
+        {
+            string message = $"{failedUploads.Count} {(failedUploads.Count == 1 ? "file" : "files")} could not be uploaded.";
+            Mediator.Publish(new EventMessage(new Event(nameof(FileUploadManager), EventSeverity.Warning, message), Coalesce: true));
         }
 
         return data;
@@ -602,6 +627,13 @@ public sealed class FileUploadManager : DisposableMediatorSubscriberBase
                 await Task.Delay(retryDelayMs, uploadToken).ConfigureAwait(false);
             }
         }
+        var hashesNeedingUpload = filesToUpload.Where(f => !f.IsForbidden).Select(f => f.Hash).ToHashSet(StringComparer.Ordinal);
+        if (hashesNeedingUpload.Count > 0)
+        {
+            Mediator.Publish(new EventMessage(new Event(nameof(FileUploadManager), EventSeverity.Informational,
+                $"Uploading {hashesNeedingUpload.Count} {(hashesNeedingUpload.Count == 1 ? "file" : "files")}.")));
+        }
+
         if (filesToUpload.Count > 0)
         {
             using (ProfiledScope.BeginLoggedScope(Logger, "UploadUnverifiedFiles() parallel v2 upload"))
@@ -669,7 +701,13 @@ public sealed class FileUploadManager : DisposableMediatorSubscriberBase
         {
             Logger.LogDebug("No files were scheduled for upload; unavailable files: {count}", failedUploads.Count);
         }
-        var hashesNeedingUpload = filesToUpload.Where(f => !f.IsForbidden).Select(f => f.Hash).ToHashSet(StringComparer.Ordinal);
+
+        int uploaded = hashesNeedingUpload.Count(hash => !failedUploads.ContainsKey(hash) && !_hashesThatAreReportedFileSizeTooLarge.ContainsKey(hash));
+        if (uploaded > 0 && !uploadToken.IsCancellationRequested)
+        {
+            Mediator.Publish(new EventMessage(new Event(nameof(FileUploadManager), EventSeverity.Informational, $"Successfully uploaded {uploaded} {(uploaded == 1 ? "file" : "files")}.")));
+        }
+
         var hashesNotNeedingUpload = unverifiedUploadHashes.Where(hash => !hashesNeedingUpload.Contains(hash) && !failedUploads.ContainsKey(hash) && !_hashesThatAreReportedFileSizeTooLarge.ContainsKey(hash)).ToList();
         Logger.LogDebug("Number of hashes already uploaded and verified: {num}", hashesNotNeedingUpload.Count);
         foreach (var hash in hashesNotNeedingUpload)

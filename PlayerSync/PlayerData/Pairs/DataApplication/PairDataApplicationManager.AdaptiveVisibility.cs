@@ -1,10 +1,10 @@
 using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Extensions;
-using MareSynchronos.Interop.Ipc.Enums;
 using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.VramTools;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Api;
 
 namespace MareSynchronos.PlayerData.Pairs;
 

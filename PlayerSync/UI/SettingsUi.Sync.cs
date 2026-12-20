@@ -7,6 +7,7 @@ using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.WebAPI.SignalR.Utils;
+using PlayerSync.Api;
 using System.Numerics;
 
 namespace MareSynchronos.UI;
@@ -292,6 +293,15 @@ public partial class SettingsUi
             UiSharedService.AttachToolTip("Disabled in Settings > Debug > Experimental.");
         }
         _uiShared.DrawHelpText("This option limits the redraws required when a pair changes mod settings/their appearance.");
+
+        bool preventCulling = config.PreventGameCullingOfDirectPairs;
+        if (ImGui.Checkbox("Prevent game culling of direct pairs", ref preventCulling))
+        {
+            config.PreventGameCullingOfDirectPairs = preventCulling;
+            _configService.Save();
+        }
+
+        _uiShared.DrawHelpText("Gives direct pairs higher priority when the game limits how many characters it draws.");
     }
 
     private string _djSoundToAdd = string.Empty;

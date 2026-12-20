@@ -123,20 +123,27 @@ public sealed class IpcCallerLoci : IIpcCaller
         }
     }
 
-    public void SetActorManagerOnFramework(nint address, string data)
+    public bool? SetActorManagerOnFramework(nint address, string data)
     {
         if (!APIAvailable || address == nint.Zero)
         {
-            return;
+            return false;
         }
 
         try
         {
-            _lociSetManagerByPtr.Invoke(address, data);
+            return _lociSetManagerByPtr.Invoke(address, data) switch
+            {
+                LociApiEc.Success => true,
+                LociApiEc.NoChange => null,
+                _ => false
+            };
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Error setting status manager for actor {ActorAddress}", address.ToString("X"));
+
+            return false;
         }
     }
 

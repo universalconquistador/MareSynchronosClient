@@ -13,6 +13,7 @@ using MareSynchronos.UI;
 using MareSynchronos.WebAPI.Files;
 using MareSynchronos.WebAPI.Files.Models;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Api;
 using System.Collections.Concurrent;
 
 namespace MareSynchronos.Services;
@@ -492,9 +493,10 @@ public class PlayerPerformanceService
         {
             _logger.LogWarning("Pair {name} exceeds your height min/max threshold and will be paused.", pair.PairUIDName);
             var pauseDuration = _playerPerformanceConfigService.Current.PauseDurationAutoPauseExceedingHeightThresholds;
+            var threshold = manualHeight ? maxHeight : maxThreshold;
+            pair.PublishEvent(nameof(PlayerPerformanceService), $"Auto paused for exceeding the height threshold ({actualHeight:F2} cm / {threshold:F2} cm).", EventSeverity.Warning, coalesce: true);
             if (shouldWarnOnPaused)
             {
-                var threshold = manualHeight ? maxHeight : maxThreshold;
                 _mediator.Publish(new NotificationMessage($"{pair.PlayerName} ({pair.UserData.AliasOrUID}) automatically paused",
                 $"Player {pair.PlayerName} ({pair.UserData.AliasOrUID}) exceeded your configured player height threshold and has been automatically paused " + GetPauseDurationText(pauseDuration) +
                 $"Their height: {actualHeight:F2}, your threshold: {threshold:F2}",

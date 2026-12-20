@@ -1,8 +1,10 @@
 ﻿using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.FileCache;
+using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.Services;
+using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Utils;
 using MareSynchronos.WebAPI;
@@ -21,6 +23,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
     private readonly PairManager _pairManager;
     private readonly MareConfigService _configService;
     private readonly FileCacheManager _fileCacheManager;
+    private readonly IpcGenericPluginProvider _genericPluginProvider;
 
     private readonly List<UserData> _previouslyVisiblePlayers = [];
     private readonly object _pushDataLock = new();
@@ -38,7 +41,8 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
 
 
     public VisibleUserDataDistributorService(ILogger<VisibleUserDataDistributorService> logger, ApiController apiController, DalamudUtilService dalamudUtil,
-        PairManager pairManager, MareMediator mediator, FileUploadManager fileTransferManager, MareConfigService mareConfigService, FileCacheManager fileCacheManager) : base(logger, mediator)
+        PairManager pairManager, MareMediator mediator, FileUploadManager fileTransferManager, MareConfigService mareConfigService,
+        FileCacheManager fileCacheManager, IpcGenericPluginProvider genericPluginProvider) : base(logger, mediator)
     {
         _apiController = apiController;
         _dalamudUtil = dalamudUtil;
@@ -46,6 +50,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
         _fileTransferManager = fileTransferManager;
         _configService = mareConfigService;
         _fileCacheManager = fileCacheManager;
+        _genericPluginProvider = genericPluginProvider;
 
         Mediator.Subscribe<CharacterDataCreatedMessage>(this, (msg) =>
         {
@@ -141,6 +146,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
 
         Logger.LogDebug("Scheduling character data push of {data} to {users}", _lastCreatedData?.DataHash.Value ?? string.Empty, string.Join(", ", newVisibleUsers.Select(k => k.AliasOrUID)));
 
+        PushCachedGenericPluginData(newVisibleUsers);
         PushCharacterData(newVisibleUsers);
     }
 
@@ -165,6 +171,25 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
         }
 
         return true;
+    }
+
+    private void PushCachedGenericPluginData(List<UserData> usersToPushDataTo)
+    {
+        if (usersToPushDataTo.Count == 0)
+        {
+            return;
+        }
+
+        var cancellationToken = _runtimeCts.Token;
+        _ = Task.Run(async () =>
+        {
+            var targetUids = usersToPushDataTo.Select(user => user.UID).ToArray();
+
+            foreach (var (plugin, id, _) in _genericPluginProvider.GetLocalStateData())
+            {
+                await _genericPluginProvider.SendStateAsync(plugin, id, null, targetUids, cancellationToken).ConfigureAwait(false);
+            }
+        }, cancellationToken);
     }
 
     private void PushCharacterData(List<UserData> usersToPushDataTo, bool forced = false)
@@ -218,6 +243,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
                         }
                         Logger.LogDebug("Starting UploadTask for {hash}, Reason: TaskIsNull: {task}, TaskIsCompleted: {taskCpl}, Forced: {frc}",
                             _uploadingCharacterData!.DataHash, _fileUploadTask == null, _fileUploadTask?.IsCompleted ?? false, forced);
+                        Mediator.Publish(new EventMessage(new Event(nameof(VisibleUserDataDistributorService), EventSeverity.Informational, "Preparing your updated character data."), Coalesce: true));
                         await RemoveFilesThatAreTooLargeOrEmpty(uploadingCharacterData, cancellationToken).ConfigureAwait(false);
                         _fileUploadTask = _fileTransferManager.UploadFiles(uploadingCharacterData, visiblePlayers);
                     }
@@ -273,6 +299,7 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
             }
             catch (Exception ex)
             {
+                Mediator.Publish(new EventMessage(new Event(nameof(VisibleUserDataDistributorService), EventSeverity.Error, "Unable to prepare or upload your character data."), Coalesce: true));
                 Logger.LogWarning(ex, "Character data upload failed");
             }
         });
@@ -345,6 +372,13 @@ public class VisibleUserDataDistributorService : DisposableMediatorSubscriberBas
                 {
                     uploadingCharacterData.FileReplacements[replacements.Key].Remove(replacement);
                 }
+            }
+
+            if (filesTooLargeorEmpty.Count > 0)
+            {
+                int count = filesTooLargeorEmpty.Values.SelectMany(files => files).Select(file => file.Hash).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                string message = count == 1 ? "One file was too large or empty and was excluded." : $"{count} files were too large or empty and were excluded.";
+                Mediator.Publish(new EventMessage(new Event(nameof(VisibleUserDataDistributorService), EventSeverity.Warning, message), Coalesce: true));
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

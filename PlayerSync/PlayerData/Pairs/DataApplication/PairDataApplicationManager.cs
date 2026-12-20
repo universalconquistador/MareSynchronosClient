@@ -11,6 +11,7 @@ using MareSynchronos.Services.Configuration;
 using MareSynchronos.Utils;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Api;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 
@@ -179,14 +180,12 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     }
     private bool IsDeferredDueToCombatOrPerforming => (_configurationService.Current.AutoPauseDataApplicationWhenPerforming
         && _dalamudUtilService.IsPerforming) || _dalamudUtilService.IsInCombat;
-    private bool DeferringDataApplications =>
-        IsDeferredDueToCombatOrPerforming
-        || _isPlayerIdle
-        || _dalamudUtilService.IsInCutscene
-        || _dalamudUtilService.IsOccupiedInCutSceneEvent
-        || _dalamudUtilService.IsInGpose
-        || !_ipcManager.Penumbra.APIAvailable
-        || !_ipcManager.Glamourer.APIAvailable;
+    private string? DeferralReason => IsDeferredDueToCombatOrPerforming ? "during combat or a performance"
+        : _isPlayerIdle ? "until you return"
+        : _dalamudUtilService.IsInCutscene || _dalamudUtilService.IsOccupiedInCutSceneEvent || _dalamudUtilService.IsInGpose ? "during GPose or a cutscene"
+        : !_ipcManager.Penumbra.APIAvailable || !_ipcManager.Glamourer.APIAvailable ? "until Penumbra and Glamourer are available"
+        : null;
+    private bool DeferringDataApplications => DeferralReason != null;
 
     public void ProcessIncommingCharacterDataDto(OnlineUserCharaDataDto dto)
     {
@@ -201,6 +200,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         }
 
         var queuedData = new CharacterDataApplication(dto, Interlocked.Increment(ref _dataApplicationSequence));
+        string received = dto.AddonPlugin.HasValue ? $"Received {dto.AddonPlugin} data." : "Received full character data.";
+        pair.PublishEvent(nameof(PairManager), received, coalesce: dto.AddonPlugin.HasValue);
 
         if (!pair.CanApplyModdedData || DeferringDataApplications) // defer this pair for now
         {
@@ -225,12 +226,10 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                     }
                 }
 
-                Mediator.Publish(new EventMessage(new Event(pair.UserData, nameof(PairManager), EventSeverity.Informational, "Received AddonPlugin Data")));
                 _ = _pairManager.RunPairWorkAsync(() => pair.ApplyAddonPluginUpdate(dto, PipelineToken));
             }
             else
             {
-                Mediator.Publish(new EventMessage(new Event(pair.UserData, nameof(PairManager), EventSeverity.Informational, "Received Full Character Data")));
                 AddApplyDataToQueue(pair, queuedData);
             }
         }
@@ -276,8 +275,20 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     private async Task ReapplyCachedPairData(Pair pair, bool force = true)
     {
         var cancellationToken = PipelineToken;
+        const int maxAttempts = 3;
         int attempts = 0;
-        while (attempts < 3 && !cancellationToken.IsCancellationRequested) // chances are if this fails we're already on to a new dto from the pair
+
+        void ReportCachedApplicationFailure()
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                bool retrying = attempts < maxAttempts;
+                string message = retrying ? "Cached character data application failed. PlayerSync will retry." : "Cached character data could not be applied.";
+                pair.PublishEvent(nameof(PairDataApplicationManager), message, retrying ? EventSeverity.Warning : EventSeverity.Error, coalesce: true);
+            }
+        }
+
+        while (attempts < maxAttempts && !cancellationToken.IsCancellationRequested) // chances are if this fails we're already on to a new dto from the pair
         {
             attempts++;
 
@@ -325,6 +336,11 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             catch (PairDataApplicationException ex)
             {
                 hadErrors = true;
+                if (ex.Reason != PairDataExceptionReason.ThresholdViolation)
+                {
+                    ReportCachedApplicationFailure();
+                }
+
                 Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Failed, pair.PlayerName,
                         pair.UserData, nameof(ApplyPairDataAsync), EventSeverity.Error, $"Cached data application failed for {pair.PairUIDName}, {ex.Reason}")));
 
@@ -339,6 +355,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             catch (Exception ex)
             {
                 hadErrors = true;
+                ReportCachedApplicationFailure();
                 Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Failed, pair.PlayerName,
                         pair.UserData, nameof(ApplyPairDataAsync), EventSeverity.Error, $"Cached data application failed for {pair.PairUIDName}, {ex.Message}")));
 
@@ -417,6 +434,12 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 {
                     return;
                 }
+            }
+
+            if (!_deferredPairDataApplications.ContainsKey(pair))
+            {
+                string reason = DeferralReason ?? "until the player is available";
+                pair.PublishEvent(nameof(PairManager), $"Character data application deferred {reason}.", coalesce: true);
             }
 
             // handles updating queued data as new dto come in
@@ -713,6 +736,11 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
 
             if (!cancellationToken.IsCancellationRequested && _isConnected && (!_isZoning || queuedData == null))
             {
+                if (ex.Reason == PairDataExceptionReason.IpcInvocationError)
+                {
+                    pair.PublishEvent(nameof(PairDataApplicationManager), "Character data application failed. PlayerSync will retry.", EventSeverity.Warning, coalesce: true);
+                }
+
                 Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Failed, pair.PlayerName,
                     pair.UserData, nameof(ApplyPairDataAsync), EventSeverity.Error, $"Requeueing failed data application for {pair.PairUIDName}, {ex.Reason}")));
 
@@ -724,6 +752,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         {
             hadErrors = true;
 
+            pair.PublishEvent(nameof(PairDataApplicationManager), "Character data could not be applied.", EventSeverity.Error);
             Mediator.Publish(new EventMessage(new DataApplicationEvent(applicationBase, DataApplicationStatus.Failed, pair.PlayerName,
                     pair.UserData, nameof(ApplyPairDataAsync), EventSeverity.Error, $"Data application failed for {pair.PairUIDName}, {ex.Message}")));
 
@@ -780,7 +809,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                             {
                                 Logger.LogTrace("Pending deferred pair data applications remaining: {count}", _deferredPairDataApplications.Count);
                                 Logger.LogDebug("Pair is no longer deferred and has data application: {pair}", pair.PairUIDName);
-                                Mediator.Publish(new EventMessage(new Event(pair.UserData, nameof(PairManager), EventSeverity.Informational, "Applying deferred pair data")));
+                                pair.PublishEvent(nameof(PairManager), "Resuming deferred character data application.", coalesce: true);
                                 if (queuedData.Dto.AddonPlugin != null)
                                 {
                                     _ = _pairManager.RunPairWorkAsync(() => pair.ApplyAddonPluginUpdate(queuedData.Dto, PipelineToken));

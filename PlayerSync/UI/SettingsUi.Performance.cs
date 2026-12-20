@@ -9,6 +9,7 @@ using MareSynchronos.UI.ModernUi;
 using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.VramTools;
+using PlayerSync.Api;
 using System.Numerics;
 using MareSynchronos.MareConfiguration.Models;
 

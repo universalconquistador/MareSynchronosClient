@@ -2,7 +2,6 @@
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto.User;
-using MareSynchronos.Interop.Ipc.Enums;
 using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Factories;
@@ -10,6 +9,7 @@ using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Configuration;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Api;
 using System.Collections.Concurrent;
 
 namespace MareSynchronos.PlayerData.Pairs;
@@ -25,6 +25,7 @@ public class Pair
 
     private readonly SemaphoreSlim _creationSemaphore = new(1);
 
+    private volatile UserFullPairDto _userPair;
     private volatile string? _ident;
     private volatile bool _manualThresholdFilter;
     private bool? _hasProfile = null;
@@ -34,7 +35,7 @@ public class Pair
         MareMediator mediator, ServerConfigurationManager serverConfigurationManager, MareConfigService mareConfigService)
     {
         _logger = logger;
-        UserPair = userPair;
+        _userPair = userPair;
         _cachedPlayerFactory = cachedPlayerFactory;
         _pairDataApplicationHandlerFactory = pairDataApplicationHandlerFactory;
         _serverConfigurationManager = serverConfigurationManager;
@@ -52,8 +53,24 @@ public class Pair
     public bool IsDjAudioFiltered => DataHandler?.IsDjAudioFiltered == true;
     public bool HasRecentDjPlayback => Volatile.Read(ref _djPlaybackUntil) > Environment.TickCount64;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
-    public bool IsPaired => IndividualPairStatus == IndividualPairStatus.Bidirectional || UserPair.Groups.Any();
-    public bool IsZoneSyncOnlyPair => IndividualPairStatus != IndividualPairStatus.Bidirectional && UserPair.Groups.All(g => g.StartsWith(Constants.GroupZoneSyncPrefix));
+    public bool IsPaired
+    {
+        get
+        {
+            var pair = UserPair;
+            return pair.IndividualPairStatus == IndividualPairStatus.Bidirectional || pair.Groups.Any();
+        }
+    }
+
+    public bool IsZoneSyncOnlyPair
+    {
+        get
+        {
+            var pair = UserPair;
+            return pair.IndividualPairStatus != IndividualPairStatus.Bidirectional && pair.Groups.All(g => g.StartsWith(Constants.GroupZoneSyncPrefix));
+        }
+    }
+
     public bool IsPaused => UserPair.OwnPermissions.IsPaused();
     public bool IsFilteredByThreshold => DataHandler?.IsFilteredByThreshold ?? false;
     public bool IsFilteredByAdaptiveVisibility => DataHandler?.IsFilteredByAdaptiveVisibility ?? false;
@@ -81,6 +98,7 @@ public class Pair
     public bool CanApplyModdedData => HasCachedPlayer && IsVisible && IsModelReady && DataHandler is { HasDataApplicationTaskRunning: false, IsZoneSyncLoadDelayed: false }
         && DateTimeOffset.UtcNow - LastDataApplicationTime > TimeSpan.FromMilliseconds(250);
     public string? PlayerName => CachedPlayer?.PlayerName ?? string.Empty;
+    public string? PlayerNameWorld => CachedPlayer?.PlayerNameWorld ?? string.Empty;
     public string PairUIDName => $"{UserData.UID}:{(string.IsNullOrWhiteSpace(PlayerName) ? "NULLPLAYER" : PlayerName)}";
     public ConcurrentDictionary<string, string> ActiveCompressionRedirects => DataHandler?.ActiveCompressionRedirects ?? [];
     public bool HasDataApplicationTaskRunning => DataHandler?.HasDataApplicationTaskRunning ?? false;
@@ -99,7 +117,7 @@ public class Pair
     public nint Address => CachedPlayer?.PlayerCharacter ?? nint.Zero;
     public UserData UserData => UserPair.User;
     public ulong PlayerCharacterId => CachedPlayer?.PlayerCharacterId ?? ulong.MaxValue;
-    public UserFullPairDto UserPair { get; set; }
+    public UserFullPairDto UserPair { get => _userPair; set => _userPair = value; }
     public PairHandler? CachedPlayer { get; private set; }
     private PairDataApplicationHandler? DataHandler { get; set; }
     public DateTimeOffset? LastLoadedVFXSinceRedrawTime { get; set; } = null;
@@ -125,6 +143,17 @@ public class Pair
         return UserData.AliasOrUID + ":" + PlayerName + ":" + (IsVisible ? "HasChar" : "NoChar");
     }
 
+    public bool PairStateVisibility(StatePairVisibility visibility)
+    {
+        return visibility switch
+        {
+            StatePairVisibility.DirectPairsOnly => IndividualPairStatus == IndividualPairStatus.Bidirectional,
+            StatePairVisibility.AllPairsExceptZoneSyncOnly => !IsZoneSyncOnlyPair,
+            StatePairVisibility.Everyone => true,
+            _ => false,
+        };
+    }
+
     public void SetDjPlaying(bool playing)
     {
         if (playing)
@@ -147,7 +176,7 @@ public class Pair
         DataHandler?.UpdateVisibility(visible);
     }
 
-    public async Task Initialize(string ident, string playerName, ulong contendId, CancellationToken cancellationToken)
+    public async Task Initialize(string ident, string playerName, uint homeWorldId, ulong contendId, CancellationToken cancellationToken)
     {
         await _creationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -163,7 +192,7 @@ public class Pair
             var cachedPlayer = CachedPlayer;
             if (cachedPlayer != null && !string.IsNullOrEmpty(playerName))
             {
-                await cachedPlayer.Initialize(playerName, contendId, cancellationToken).ConfigureAwait(false);
+                await cachedPlayer.Initialize(playerName, homeWorldId, contendId, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 var dataHandler = DataHandler;
                 if (dataHandler != null)
@@ -193,6 +222,11 @@ public class Pair
         }
         _mediator.Publish(new EventMessage(new DataApplicationEvent(Guid.Empty, DataApplicationStatus.Waiting, PlayerName, UserData,
             nameof(Initialize), EventSeverity.Informational, $"Initialized {PairUIDName}, waiting for data from pair...")));
+    }
+
+    public void PublishEvent(string source, string message, EventSeverity severity = EventSeverity.Informational, bool coalesce = false)
+    {
+        _mediator.Publish(new EventMessage(new Event(PlayerName, UserData, source, severity, message), coalesce));
     }
 
     public bool HasSyncedResource(string gamePath, string filePath)

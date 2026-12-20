@@ -1,18 +1,24 @@
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Plugin.Ipc;
 
 namespace MareSynchronos.Interop.Ipc;
 
 public partial class IpcProvider
 {
-    private void RegisterMcdfIpcs(string prefix)
-    {
-        var loadMcdf = _pi.GetIpcProvider<string, IGameObject, bool>($"{prefix}.LoadMcdf");
-        loadMcdf.RegisterFunc(LoadMcdf);
-        _unregisterIpcs.Add(loadMcdf.UnregisterFunc);
+    private ICallGateProvider[] _legacyIpcs = [];
 
-        var loadMcdfAsync = _pi.GetIpcProvider<string, IGameObject, Task<bool>>($"{prefix}.LoadMcdfAsync");
+    private void RegisterLegacyIpcs()
+    {
+        var loadMcdf = _pi.GetIpcProvider<string, IGameObject, bool>("MareSynchronos.LoadMcdf");
+        loadMcdf.RegisterFunc(LoadMcdf);
+
+        var loadMcdfAsync = _pi.GetIpcProvider<string, IGameObject, Task<bool>>("MareSynchronos.LoadMcdfAsync");
         loadMcdfAsync.RegisterFunc(LoadMcdfAsync);
-        _unregisterIpcs.Add(loadMcdfAsync.UnregisterFunc);
+
+        var handledAddresses = _pi.GetIpcProvider<List<nint>>("MareSynchronos.GetHandledAddresses");
+        handledAddresses.RegisterFunc(GetHandledAddresses);
+
+        _legacyIpcs = [loadMcdf, loadMcdfAsync, handledAddresses];
     }
 
     private string? GetMcdfTargetName(IGameObject chara)
@@ -26,14 +32,14 @@ public partial class IpcProvider
         return _dalamudUtil.GetCharacterFromObjectTableByIndex(character.ObjectIndex)?.Name.ToString();
     }
 
-    private Task<bool> LoadMcdfAsync(string path, IGameObject chara)
+    public Task<bool> LoadMcdfAsync(string path, IGameObject chara)
     {
         string? name = GetMcdfTargetName(chara);
 
         return name == null ? Task.FromResult(false) : Task.Run(() => ApplyFileAsync(path, name));
     }
 
-    private bool LoadMcdf(string path, IGameObject chara)
+    public bool LoadMcdf(string path, IGameObject chara)
     {
         string? name = GetMcdfTargetName(chara);
         if (name == null)

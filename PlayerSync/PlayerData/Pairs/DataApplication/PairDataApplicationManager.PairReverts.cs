@@ -1,16 +1,20 @@
+using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Enum;
+using MareSynchronos.Services.Events;
+using MareSynchronos.Services.Mediator;
 using Microsoft.Extensions.Logging;
 
 namespace MareSynchronos.PlayerData.Pairs;
 
 public sealed partial class PairDataApplicationManager
 {
-    private sealed record PendingPairRevert(string Name, Guid ApplicationId)
+    private sealed record PendingPairRevert(string Name, UserData User, Guid ApplicationId)
     {
         public readonly Dictionary<ObjectKind, HashSet<PlayerChanges>> Changes = [];
         public readonly Dictionary<ObjectKind, (nint Address, ulong Id, uint BaseId)> Companions = [];
         public readonly HashSet<Guid> Collections = [];
         public readonly HashSet<Guid> Profiles = [];
+        public bool Deferred;
         public bool HasResources => Collections.Count > 0 || Profiles.Count > 0;
     }
 
@@ -124,12 +128,12 @@ public sealed partial class PairDataApplicationManager
             _deferredReverts.Changed, failed, _shutdownResources.Collections, _shutdownResources.Profiles, collections, profiles, _shutdownResources.Redraws, timedOut);
     }
 
-    public void RevertOrQueuePairOnFramework(ulong contentId, string name, Guid applicationId, Guid? collection, IEnumerable<Guid?> profiles,
+    public void RevertOrQueuePairOnFramework(ulong contentId, string name, UserData user, Guid applicationId, Guid? collection, IEnumerable<Guid?> profiles,
         HashSet<(ObjectKind Kind, PlayerChanges Change)> appliedChanges, Dictionary<ObjectKind, (nint Address, ulong Id, uint BaseId)> companions)
     {
         if (!_pendingPairReverts.TryGetValue(contentId, out var pending))
         {
-            pending = new(name, applicationId);
+            pending = new(name, user, applicationId);
         }
 
         if (collection is Guid id && id != Guid.Empty) pending.Collections.Add(id);
@@ -161,10 +165,26 @@ public sealed partial class PairDataApplicationManager
             }
         }
 
-        if (!pending.HasResources && pending.Changes.Count == 0) return;
+        if (!pending.HasResources && pending.Changes.Count == 0)
+        {
+            if (!IsStopping && !string.IsNullOrEmpty(name))
+            {
+                Mediator.Publish(new EventMessage(new Event(name, user, nameof(PairDataApplicationManager), EventSeverity.Informational, "Pair cleanup completed.")));
+            }
+
+            return;
+        }
+
         _pendingPairReverts[contentId] = pending;
         if (!_applicationStopping.IsCancellationRequested && !TryRevertPendingPairOnFramework(contentId))
         {
+            if (!pending.Deferred && _dalamudUtilService.IsLoggedIn)
+            {
+                pending.Deferred = true;
+                Mediator.Publish(new EventMessage(new Event(name, user, nameof(PairDataApplicationManager), EventSeverity.Warning,
+                    "Unable to restore the original appearance. PlayerSync will retry when the player is available.")));
+            }
+
             Logger.LogDebug("[{applicationId}] Queued appearance revert for {name}", applicationId, name);
         }
     }
@@ -197,6 +217,16 @@ public sealed partial class PairDataApplicationManager
         }
     }
 
+    private void CompletePairRevert(ulong contentId, PendingPairRevert pending)
+    {
+        _pendingPairReverts.Remove(contentId);
+        if (!IsStopping && _dalamudUtilService.IsLoggedIn)
+        {
+            string message = pending.Deferred ? "Previously deferred appearance restoration completed." : "Original appearance restored.";
+            Mediator.Publish(new EventMessage(new Event(pending.Name, pending.User, nameof(PairDataApplicationManager), EventSeverity.Informational, message)));
+        }
+    }
+
     public bool TryRevertPendingPairOnFramework(ulong contentId, ObjectKind? applyingKind = null, bool finalPass = false)
     {
         if (IsGameUnloading || (applyingKind.HasValue && _applicationStopping.IsCancellationRequested))
@@ -223,7 +253,7 @@ public sealed partial class PairDataApplicationManager
         {
             if (!pending.HasResources)
             {
-                _pendingPairReverts.Remove(contentId);
+                CompletePairRevert(contentId, pending);
             }
 
             return !pending.HasResources || (applyingKind.HasValue && pending.Collections.Count == 0 && !_ipcManager.CustomizePlus.APIAvailable);
@@ -258,7 +288,7 @@ public sealed partial class PairDataApplicationManager
 
         if (pending.Changes.Count == 0 && !pending.HasResources)
         {
-            _pendingPairReverts.Remove(contentId);
+            CompletePairRevert(contentId, pending);
             Logger.LogDebug("[{applicationId}] Finished appearance revert for {name}", pending.ApplicationId, pending.Name);
 
             return true;

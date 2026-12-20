@@ -321,6 +321,8 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         }
     }
 
+    internal event Action<string>? PairIsNowVisible;
+
     public void AddGroup(GroupFullInfoDto dto)
     {
         _allGroups[dto.Group] = dto;
@@ -337,24 +339,36 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         else
         {
             var data = pair.UserPair;
-            if (!data.Groups.Contains(dto.GID, StringComparer.Ordinal))
+            var joined = !data.Groups.Contains(dto.GID, StringComparer.Ordinal);
+            var permissionsChanged = data.OwnPermissions != dto.SelfToOtherPermissions || data.OtherPermissions != dto.OtherToSelfPermissions;
+            if (joined || permissionsChanged)
             {
-                data.Groups.Add(dto.GID);
+                var groups = data.Groups;
+
+                if (joined)
+                {
+                    groups = data.Groups.ToList();
+                    groups.Add(dto.GID);
+                }
+
+                pair.UserPair = new UserFullPairDto(
+                    data.User,
+                    data.IndividualPairStatus,
+                    groups,
+                    dto.SelfToOtherPermissions,
+                    dto.OtherToSelfPermissions);
             }
 
-            if (data.OwnPermissions != dto.SelfToOtherPermissions || data.OtherPermissions != dto.OtherToSelfPermissions)
+            if (permissionsChanged)
             {
-                if (pair.IsPaused && !dto.SelfToOtherPermissions.IsPaused())
+                if (data.OwnPermissions.IsPaused() && !dto.SelfToOtherPermissions.IsPaused())
                 {
                     _serverConfigurationManager.RemovePauseReasonForUid(dto.UID);
                     _serverConfigurationManager.RemovePendingPauseForUid(dto.UID);
                 }
 
-                data.OwnPermissions = dto.SelfToOtherPermissions;
-                data.OtherPermissions = dto.OtherToSelfPermissions;
-
                 // Older servers can send the pause in the join without sending a separate offline event
-                if (pair.IsOnline && (pair.IsPaused || data.OtherPermissions.IsPaused()))
+                if (pair.IsOnline && (pair.IsPaused || dto.OtherToSelfPermissions.IsPaused()))
                 {
                     MarkPairOffline(dto.User);
 
@@ -558,13 +572,32 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         RecreateLazy();
     }
 
+    private static void RemoveGroupFromPair(Pair pair, string groupId)
+    {
+        var data = pair.UserPair;
+        var index = data.Groups.IndexOf(groupId);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var groups = data.Groups.ToList();
+        groups.RemoveAt(index);
+        pair.UserPair = new UserFullPairDto(
+            data.User,
+            data.IndividualPairStatus,
+            groups,
+            data.OwnPermissions,
+            data.OtherPermissions);
+    }
+
     public void RemoveGroup(GroupData data)
     {
         _allGroups.TryRemove(data, out _);
 
         foreach (var item in _allClientPairs.ToList())
         {
-            item.Value.UserPair.Groups.Remove(data.GID);
+            RemoveGroupFromPair(item.Value, data.GID);
 
             if (!item.Value.HasAnyConnection())
             {
@@ -590,7 +623,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         }
         else
         {
-            pair.UserPair.Groups.Remove(groupId);
+            RemoveGroupFromPair(pair, groupId);
         }
 
         if (!pair.HasAnyConnection())
@@ -896,16 +929,26 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
 
         if (pair.CachedPlayer != null)
         {
-            pair.UpdateVisibility(change.IsVisible);
+            UpdatePairVisibility(pair, change.IsVisible);
         }
 
         if (change.IsVisible && !pair.HasCachedPlayer)
         {
-            InitializePair(change.Ident, change.Name, change.ContentId, pair);
+            InitializePair(change.Ident, change.Name, change.HomeWorldId, change.ContentId, pair);
         }
     }
 
-    private void InitializePair(string ident, string name, ulong contentId, Pair pair)
+    private void UpdatePairVisibility(Pair pair, bool visible)
+    {
+        var wasVisible = pair.IsVisible;
+        pair.UpdateVisibility(visible);
+        if (!wasVisible && pair.IsVisible)
+        {
+            PairIsNowVisible?.Invoke(pair.UserData.UID);
+        }
+    }
+
+    private void InitializePair(string ident, string name, uint homeWorldId, ulong contentId, Pair pair)
     {
         if (_applicationStopping.IsCancellationRequested || _isZoning || !_isConnected || pair.HasCachedPlayer || !_initializingPairs.TryAdd(ident, 0))
         {
@@ -924,7 +967,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
                 }
 
                 Logger.LogDebug("One-Time Initializing {uid}:{name}", pair.UserData.UID, name);
-                await pair.Initialize(ident, name, contentId, _applicationStopping).ConfigureAwait(false);
+                await pair.Initialize(ident, name, homeWorldId, contentId, _applicationStopping).ConfigureAwait(false);
 
                 bool visible = await _dalamudUtilService.RunOnFrameworkThread(() =>
                 {
@@ -938,7 +981,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
                     return;
                 }
 
-                pair.UpdateVisibility(visible);
+                UpdatePairVisibility(pair, visible);
                 Logger.LogDebug("One-Time Initialized {uid}:{name}", pair.UserData.UID, name);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -965,7 +1008,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
                     var visibility = _dalamudUtilService.GetFrameworkCharacterVisibilityByIdent(playerIdent);
                     if (visibility?.Visible == true)
                     {
-                        visible.Add(new(visibility.Value.ContentId, playerIdent, visibility.Value.Name, true));
+                        visible.Add(new(visibility.Value.ContentId, playerIdent, visibility.Value.Name, visibility.Value.HomeWorldId, true));
                     }
                 }
 
