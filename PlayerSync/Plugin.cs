@@ -165,6 +165,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddSingleton<VfxSpawnManager>();
             collection.AddSingleton((s) => new BlockedCharacterHandler(s.GetRequiredService<ILogger<BlockedCharacterHandler>>(), gameInteropProvider));
             collection.AddSingleton<AnimationBindGuard>();
+            collection.AddSingleton<AnimationQueueGuard>();
             collection.AddSingleton<SkeletonMappingFix>();
             collection.AddSingleton<ShaderBufferGuard>();
             collection.AddSingleton<VfxPoolGuard>();
@@ -325,6 +326,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddHostedService(p => p.GetRequiredService<PairContextMenuHandler>());
             collection.AddHostedService(p => p.GetRequiredService<JsonDataTypeHandlerService>());
             collection.AddHostedService(p => p.GetRequiredService<AnimationBindGuard>());
+            collection.AddHostedService(p => p.GetRequiredService<AnimationQueueGuard>());
             collection.AddHostedService<StageSavedNotificationService>();
             //collection.AddHostedService(p => p.GetRequiredService<PlayerIdleStatusService>());
             collection.AddHostedService(p => p.GetRequiredService<SkeletonMappingFix>());

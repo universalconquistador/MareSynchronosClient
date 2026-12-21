@@ -6,7 +6,6 @@ using MareSynchronos.MareConfiguration;
 using MareSynchronos.Utils;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using System.Security.Cryptography;
 
 namespace PlayerSync.Interop.Mitigations;
 
@@ -34,7 +33,12 @@ public sealed unsafe class ShaderBufferGuard : IHostedService, IDisposable
         try
         {
             gameInteropProvider.InitializeFromAttributes(this);
-            if (_hook != null && HasExpectedLayout(_hook.Address, sigScanner))
+
+            // Verify PrepareDraw from shader selection through the constant-buffer loop.
+            const int start = 0x78;
+            const int end = 0x5CD;
+            const string expectedHash = "20DAA6C9B2D1070749A2775336A7768D88965943FB09356B9FF6780E673FE2D5";
+            if (_hook != null && MitigationUtils.MatchesCode(sigScanner, _hook.Address, end - start, expectedHash, start))
             {
                 _logger.LogInformation("ShaderBufferGuard resolved at 0x{Address:X}.", _hook.Address);
 
@@ -50,24 +54,6 @@ public sealed unsafe class ShaderBufferGuard : IHostedService, IDisposable
 
         _hook?.Dispose();
         _hook = null;
-    }
-
-    // A matching prologue alone cannot verify the offsets below. Check the original code from shader selection through the constant-buffer loop once, before enabling the hook.
-    private static bool HasExpectedLayout(nint address, ISigScanner sigScanner)
-    {
-        const int start = 0x78;
-        const int end = 0x5CD;
-        const string expectedHash = "20DAA6C9B2D1070749A2775336A7768D88965943FB09356B9FF6780E673FE2D5";
-
-        var offset = address - sigScanner.Module.BaseAddress - sigScanner.TextSectionOffset;
-        if (offset < 0 || offset + end > sigScanner.TextSectionSize)
-        {
-            return false;
-        }
-
-        var code = new ReadOnlySpan<byte>((byte*)sigScanner.TextSectionBase + offset + start, end - start);
-
-        return string.Equals(Convert.ToHexString(SHA256.HashData(code)), expectedHash, StringComparison.Ordinal);
     }
 
     private byte PrepareDrawDetour(byte* context, nint draw)

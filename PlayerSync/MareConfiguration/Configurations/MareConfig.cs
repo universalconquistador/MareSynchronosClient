@@ -82,6 +82,7 @@ public class MareConfig : IMareConfiguration
     public bool UseCompactor { get; set; } = false;
     public bool EnableSkeletonMappingFix { get; set; } = true;
     public bool EnableAnimationBindGuard { get; set; } = true;
+    public bool EnableAnimationQueueGuard { get; set; } = true;
     public bool EnableShaderBufferGuard { get; set; } = true;
     public bool EnableVfxPoolGuard { get; set; } = true;
     public bool DebugStopWhining { get; set; } = false;

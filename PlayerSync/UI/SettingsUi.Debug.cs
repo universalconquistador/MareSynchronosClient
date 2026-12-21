@@ -247,6 +247,15 @@ public partial class SettingsUi
         _uiShared.DrawHelpText("Skips an animation update if the skeleton mapper is temporarily missing during a redraw.");
 
         ImGuiHelpers.ScaledDummy(5);
+        if (DrawMitigationCheckbox("Animation queue guard", _mitigationsManager.AnimationQueueGuard.IsEnabled, out var queue)
+            && _mitigationsManager.AnimationQueueGuard.TrySetEnabled(queue))
+        {
+            _configService.Current.EnableAnimationQueueGuard = queue;
+            _configService.Save();
+        }
+        _uiShared.DrawHelpText("Prevents animations with a missing resource handle from entering the queue. Other animations continue loading normally.");
+
+        ImGuiHelpers.ScaledDummy(5);
         if (DrawMitigationCheckbox("Shader buffer guard", _mitigationsManager.ShaderBufferGuard.IsEnabled, out var shader)
             && _mitigationsManager.ShaderBufferGuard.TrySetEnabled(shader))
         {
