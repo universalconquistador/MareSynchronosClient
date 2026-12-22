@@ -62,7 +62,6 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly IProgress<(int, int, FileCacheEntity)> _validationProgress;
     private readonly IBroadcastManager _broadcastManager;
     private readonly PreloaderService _preloaderService;
-    private readonly ExperimentalMusic _music;
     private readonly MitigationsManager _mitigationsManager;
     private (int, int, FileCacheEntity) _currentProgress;
     private bool _deleteAccountPopupModalShown = false;
@@ -115,7 +114,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         IGameConfig gameConfig, IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
-        PreloaderService preloaderService, MitigationsManager mitigationsManager, ExperimentalMusic music, IpcGenericPluginProvider genericPluginProvider)
+        PreloaderService preloaderService, MitigationsManager mitigationsManager, IpcGenericPluginProvider genericPluginProvider)
         : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
     {
         _configService = configService;
@@ -143,7 +142,6 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _broadcastManager = broadcastManager;
         _preloaderService = preloaderService;
         _mitigationsManager = mitigationsManager;
-        _music = music;
         _gatewayUtils = new(logger);
         _theme = theme;
 
@@ -352,10 +350,9 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     {
         using var id = ImRaii.PushId((int)list);
         var (uid, add) = _uiShared.DrawListEditorControls(title, description, "UID or vanity ID", 20, ref input, ref selectedUid);
-        bool changed = uid != null && _performanceConfigurationManager.ChangeOverride(list, new(uid), add);
-        if (changed && list == PairOverrideList.PairVisibility)
+        if (uid != null)
         {
-            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
+            _performanceConfigurationManager.ChangeOverride(list, new(uid), add);
         }
 
         UiSharedService.DrawListEntries(_performanceConfigurationManager.GetOverrides(list), ref selectedUid);

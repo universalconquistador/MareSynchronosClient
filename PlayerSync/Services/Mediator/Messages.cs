@@ -46,7 +46,6 @@ public record DisconnectedMessage : SameThreadMessage;
 public record PairOfflineMessage(Pair Pair) : MessageBase;
 public record PenumbraModSettingChangedMessage : MessageBase;
 public record PenumbraCollectionChangedMessage(Guid Collection) : SameThreadMessage;
-public record PenumbraModOptionChangedMessage : MessageBase;
 public record PenumbraInitializedMessage : MessageBase;
 public record PenumbraDisposedMessage : MessageBase;
 public record PenumbraRedrawMessage(IntPtr Address, int ObjTblIdx, bool WasRequested) : SameThreadMessage;
@@ -70,8 +69,6 @@ public record ResumeScanMessage(string Source) : MessageBase;
 public record NotificationMessage
     (string Title, string Message, NotificationType Type, TimeSpan? TimeShownOnScreen = null, string? UpdatedStageFilename = null, string? UpdatedStageId = null) : MessageBase;
 public record SendCharacterSelectNameNotificationsChangedMessage(bool Enabled) : SameThreadMessage;
-public record ExperimentalAudioHooksChangedMessage : MessageBase;
-public record AdaptiveVisibilityChangedMessage : MessageBase;
 public record ReapplyCachedPairDataMessage(Pair Pair, bool ForceApplyMods = true, bool DoAppearanceChecking = false, AppearanceLoadMode LoadMode = AppearanceLoadMode.Normal) : MessageBase;
 public record CreateCacheForObjectMessage(GameObjectHandler ObjectToCreateFor) : SameThreadMessage;
 public record CreateCacheForEverythingMessage() : MessageBase;

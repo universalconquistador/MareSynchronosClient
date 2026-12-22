@@ -43,11 +43,7 @@ public partial class IpcProvider
             return false;
         }
 
-        if (list == PairOverrideList.PairVisibility)
-        {
-            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
-        }
-        else if (list != PairOverrideList.ModFiltering && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
+        if (list is not (PairOverrideList.PairVisibility or PairOverrideList.ModFiltering) && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
         {
             Mediator.Publish(new CyclePauseMessage(pair.UserData));
         }

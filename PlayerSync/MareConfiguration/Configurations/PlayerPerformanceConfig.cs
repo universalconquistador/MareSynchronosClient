@@ -40,16 +40,6 @@ public class PlayerPerformanceConfig : IMareConfiguration
 
     public int Version { get; set; } = 1;
     public CompressedAlternateUsage? TextureCompressionMode { get; set; } = null;
-    public bool EnableAdaptivePairVisibility { get; set; } = false;
-    public bool ApplyAdaptiveFilteringToDirectPairs { get; set; } = false;
-    public bool IncludeTriangleCountInAdaptiveVisibility { get; set; } = true;
-    public bool EnableAdaptivePairVisibilityDuringInstancedContent { get; set; } = true;
-    public string[] AdditionalDjSoundFiles { get; set; } = ["dam.scd", "lolo.scd"];
-    public int MaxLoadedPairs { get; set; }
-    public int PairVisibilityUpdateFrequencySeconds { get; set; } = 15;
-    public int MaxPairLoadingVramPercent { get; set; } = 95;
-    public int? MaxPairLoadingSharedMemoryPercent { get; set; }
-    public int? MinPairLoadingFreeMemoryPercent { get; set; }
     public bool ShowPerformanceIndicator { get; set; } = true;
     public bool WarnOnExceedingThresholds { get; set; } = true;
     public bool WarnOnPreferredPermissionsExceedingThresholds { get; set; } = false;

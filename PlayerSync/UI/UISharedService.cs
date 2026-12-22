@@ -313,7 +313,7 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
     {
         if (filterReasons != AppearanceFilterReason.None && ImGui.IsItemHovered())
         {
-            var reasons = filterReasons.ToString().Replace(nameof(AppearanceFilterReason.Adaptive), "Adaptive", StringComparison.Ordinal);
+            var reasons = filterReasons.ToString();
             var message = $"Appearance is being filtered ({reasons})";
             if (actions == null)
             {
@@ -709,21 +709,6 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
             _configService.Save();
         }
         DrawHelpText("The storage is automatically governed by PlayerSync. It will clear itself automatically once it reaches the set capacity by removing the oldest unused files. You typically do not need to clear it yourself.");
-    }
-
-    public void DrawClearSyncDjButton(PairManager pairManager, float? width = null)
-    {
-        var dj = pairManager.ActiveDj;
-        var name = dj?.PlayerName;
-        var label = dj == null ? "Clear Sync DJ" : $"Clear Sync DJ ({(string.IsNullOrWhiteSpace(name) ? dj.UserData.UID : name)})";
-
-        using (ImRaii.Disabled(dj == null))
-        {
-            if (IconTextButton(FontAwesomeIcon.Music, label, width) && dj != null && pairManager.ActiveDj == dj)
-            {
-                pairManager.ToggleActiveDj(dj);
-            }
-        }
     }
 
     private static float ListEditorWidth => ImGui.GetContentRegionAvail().X * 0.5f;

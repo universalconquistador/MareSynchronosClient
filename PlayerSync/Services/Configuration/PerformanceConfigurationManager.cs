@@ -1,6 +1,5 @@
 using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Extensions;
-using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Mediator;
@@ -12,68 +11,22 @@ public class PerformanceConfigurationManager
 {
     public static IReadOnlyList<(PairOverrideList List, string Label)> OverrideMenuItems { get; } =
     [
-        (PairOverrideList.PairVisibility, "Override Visibility"),
         (PairOverrideList.ModFiltering, "Mod Filtering"),
         (PairOverrideList.AutoTextureCompression, "Auto Compression"),
         (PairOverrideList.AutoThresholdPausing, "Auto Threshold Pausing"),
         (PairOverrideList.AutoHeightPausing, "Auto Height Pausing")
     ];
 
-    private readonly PlayerPerformanceConfigService _configService;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly MareMediator _mediator;
     private readonly Lazy<PairManager> _pairManager;
     private readonly Lock _overrideLock = new();
 
-    public PerformanceConfigurationManager(PlayerPerformanceConfigService configService, ServerConfigurationManager serverConfigurationManager, MareMediator mediator, Lazy<PairManager> pairManager)
+    public PerformanceConfigurationManager(ServerConfigurationManager serverConfigurationManager, MareMediator mediator, Lazy<PairManager> pairManager)
     {
-        _configService = configService;
         _serverConfigurationManager = serverConfigurationManager;
         _mediator = mediator;
         _pairManager = pairManager;
-    }
-
-    public bool IsDjSound(ReadOnlySpan<char> gamePath)
-    {
-        var name = Path.GetFileName(gamePath);
-        if (!name.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (name.StartsWith("bpm", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        foreach (var file in _configService.Current.AdditionalDjSoundFiles)
-        {
-            if (name.Equals(file, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    public bool IsAdaptiveVisibilityEnabled(bool isInInstancedContent)
-    {
-        var config = _configService.Current;
-
-        return config.EnableAdaptivePairVisibility && (config.EnableAdaptivePairVisibilityDuringInstancedContent || !isInInstancedContent);
-    }
-
-    public (int Dedicated, int Shared, int AvailableRam) GetAdaptiveMemoryPercentages()
-    {
-        var config = _configService.Current;
-
-        return (Math.Clamp(config.MaxPairLoadingVramPercent, 1, 100), Math.Clamp(config.MaxPairLoadingSharedMemoryPercent ?? 0, 0, 100), Math.Clamp(config.MinPairLoadingFreeMemoryPercent ?? 10, 0, 100));
-    }
-
-    public bool BypassAdaptiveFiltering(UserData user, bool isDirectPair)
-    {
-        return (isDirectPair && !_configService.Current.ApplyAdaptiveFilteringToDirectPairs) || HasOverride(PairOverrideList.PairVisibility, user);
     }
 
     public IEnumerable<(string UID, string? Name)> GetOverrides(PairOverrideList list)
@@ -127,11 +80,7 @@ public class PerformanceConfigurationManager
             return;
         }
 
-        if (list == PairOverrideList.PairVisibility)
-        {
-            _mediator.Publish(new AdaptiveVisibilityChangedMessage());
-        }
-        else if (list != PairOverrideList.ModFiltering && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
+        if (list is not (PairOverrideList.PairVisibility or PairOverrideList.ModFiltering) && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
         {
             _mediator.Publish(new CyclePauseMessage(user));
         }

@@ -199,24 +199,16 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("Disabling hooks also turns off the features that rely on them.");
 
         var config = _configService.Current;
-        bool audio = config.DebugDisableExperimentalAudioHooks;
         bool redraw = config.DebugDisableExperimentalRedrawHooks;
 
         ImGuiHelpers.ScaledDummy(5);
-        ImGui.Checkbox("Disable hooks for Experimental Audio", ref audio);
-        _uiShared.DrawHelpText("Stops DJ detection, live playback, audio muting and visual suppression.");
-
-        ImGuiHelpers.ScaledDummy(5);
         ImGui.Checkbox("Disable hooks for Experimental Redraw", ref redraw);
-        _uiShared.DrawHelpText("Uses normal redraws and disables the audio hooks that depend on experimental redraws.");
+        _uiShared.DrawHelpText("Uses normal redraws for appearance changes.");
 
-        if (audio != config.DebugDisableExperimentalAudioHooks || redraw != config.DebugDisableExperimentalRedrawHooks)
+        if (redraw != config.DebugDisableExperimentalRedrawHooks)
         {
-            config.DebugDisableExperimentalAudioHooks = audio;
             config.DebugDisableExperimentalRedrawHooks = redraw;
             _configService.Save();
-            _ = _dalamudUtilService.RunOnFrameworkThread(_music.UpdateHooks);
-            _pairManager.RefreshDjPriority();
         }
     }
 

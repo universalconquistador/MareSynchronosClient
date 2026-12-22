@@ -8,7 +8,6 @@ using MareSynchronos.MareConfiguration.Configurations;
 using MareSynchronos.UI.ModernUi;
 using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.VramTools;
 using PlayerSync.Api;
 using System.Numerics;
 using MareSynchronos.MareConfiguration.Models;
@@ -18,14 +17,6 @@ namespace MareSynchronos.UI;
 public partial class SettingsUi
 {
     private UiNav.Tab<PerformanceTabs>? _selectedTabPerformance;
-    private string _uidToAddForVisibilityOverride = string.Empty;
-    private string? _selectedVisibilityOverride;
-    private long _nextAdaptiveUsageRefresh;
-    private (string Device, string Vram, string Ram, string Pairs) _adaptiveUsageText;
-    private (long Total, int Percent, string? Info) _dedicatedVramInfo;
-    private (long Total, int Percent, string? Info) _sharedMemoryInfo;
-    private (long Total, int Percent, string? Info) _systemMemoryInfo;
-
     private volatile bool _displayLimitsDirty = true;
     private readonly (SystemConfigOption Option, string Label, (uint Value, string Text)[] Choices, int Selected)[] _displayLimits =
     [
@@ -37,7 +28,6 @@ public partial class SettingsUi
     private IReadOnlyList<UiNav.Tab<PerformanceTabs>>? _performanceTabs;
     private IReadOnlyList<UiNav.Tab<PerformanceTabs>> PerformanceTabsList => _performanceTabs ??=
         [
-            new(PerformanceTabs.AdaptiveVisibility, "Adaptive Pair Visibility", DrawAdaptivePairVisibility),
             new(PerformanceTabs.Texture, "Texture Compression", DrawPerformanceTextureCompression),
             new(PerformanceTabs.Threshold, "Threshold Pausing", DrawPerformanceThresholdPausing),
             new(PerformanceTabs.Height, "Height Pausing", DrawAutoHeightPausing),
@@ -46,7 +36,6 @@ public partial class SettingsUi
 
     private enum PerformanceTabs
     {
-        AdaptiveVisibility,
         Texture,
         Threshold,
         Height,
@@ -71,199 +60,6 @@ public partial class SettingsUi
             _displayLimitsDirty = true;
         }
     }
-
-    private void DrawAdaptivePairVisibility()
-    {
-        var config = _playerPerformanceConfigService.Current;
-        _uiShared.BigText("Adaptive Pair Visibility");
-        ImGuiHelpers.ScaledDummy(2);
-        var memory = _dataManager.DeviceStats;
-        DrawAdaptiveUsage(memory);
-
-        //ImGuiHelpers.ScaledDummy(5f);
-        ImGuiHelpers.ScaledDummy(2);
-        _uiShared.HeaderText("Appearance Filtering");
-        UiSharedService.TextWrapped("Automatically filter pair mods to save system resources. Direct pairs and active DJs load first, followed by friends, party and alliance members, then nearby players. " +
-            "Filtered pairs will appear \"greyed out\" in the UI lists, but they will keep syncing other addons.");
-
-        bool enabled = config.EnableAdaptivePairVisibility;
-        bool changed = ImGui.Checkbox("Enable Adaptive Pair Visibility", ref enabled);
-        if (changed)
-        {
-            config.EnableAdaptivePairVisibility = enabled;
-            if (enabled)
-            {
-                _dataManager.RefreshAdaptiveVisibility();
-            }
-        }
-
-        using (ImRaii.PushIndent(2))
-        using (ImRaii.Disabled(!enabled))
-        {
-            bool filterDirectPairs = config.ApplyAdaptiveFilteringToDirectPairs;
-            if (ImGui.Checkbox("Also apply filtering to direct pairs", ref filterDirectPairs))
-            {
-                config.ApplyAdaptiveFilteringToDirectPairs = filterDirectPairs;
-                changed = true;
-            }
-            _uiShared.DrawHelpText("If enabled, APV will also filter direct pairs to limit system resources.");
-
-            bool includeTriangleCount = config.IncludeTriangleCountInAdaptiveVisibility;
-            if (ImGui.Checkbox("Include triangle count", ref includeTriangleCount))
-            {
-                config.IncludeTriangleCountInAdaptiveVisibility = includeTriangleCount;
-                _dataManager.RefreshAdaptiveVisibility();
-                changed = true;
-            }
-            _uiShared.DrawHelpText("This doesn't affect VRAM, but triangles affect overall FPS. Checks pairs within 3 yalms or less of each other, APV filters the higher triangle count first.");
-
-            bool enableDuringInstancedContent = config.EnableAdaptivePairVisibilityDuringInstancedContent;
-            if (ImGui.Checkbox("Enable during instanced content", ref enableDuringInstancedContent))
-            {
-                config.EnableAdaptivePairVisibilityDuringInstancedContent = enableDuringInstancedContent;
-                changed = true;
-            }
-            _uiShared.DrawHelpText("This will enable APV during instances such as PvP, dungeons, raids, etc.");
-        }
-
-        ImGuiHelpers.ScaledDummy(5f);
-        using (ImRaii.Disabled(!enabled))
-        {
-            _uiShared.HeaderText("Pair Limits");
-            UiSharedService.TextWrapped("Direct pairs, active DJs and visibility overrides count toward the limit. Active DJs and visibility overrides are exempt from APV and can exceed the limit. " +
-                "Direct pairs can exceed it when direct pair filtering is off. Set the limit to 0 for unlimited pairs.");
-            int frequency = config.PairVisibilityUpdateFrequencySeconds;
-            ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
-            using (var combo = ImRaii.Combo("Pair visibility update frequency", $"{frequency}s"))
-            {
-                if (combo)
-                {
-                    foreach (int seconds in AdaptiveVisibilityUpdateIntervals)
-                    {
-                        if (ImGui.Selectable($"{seconds}s", seconds == frequency))
-                        {
-                            config.PairVisibilityUpdateFrequencySeconds = seconds;
-                            changed = true;
-                        }
-                    }
-                }
-            }
-            _uiShared.DrawHelpText("This is the refresh interval in which APV will make decissions to filter or unfilter pairs. This keeps players from flipping between modded and vanilla every frame, etc.");
-
-            int maxLoaded = Math.Clamp(config.MaxLoadedPairs, 0, 100);
-            ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
-            if (ImGui.SliderInt("Max loaded pairs", ref maxLoaded, 0, 100, "%d", ImGuiSliderFlags.AlwaysClamp))
-            {
-                config.MaxLoadedPairs = maxLoaded;
-                changed = true;
-            }
-            _uiShared.DrawHelpText("For those that really want to control the exact number of loaded pairs. Memory thresholds are better.");
-
-            ImGuiHelpers.ScaledDummy(5f);
-            _uiShared.HeaderText("Memory Limits");
-            UiSharedService.TextWrapped("Usage includes all processes on the GPU running the game. APV considers shared GPU memory and the system memory reserve only when Max dedicated VRAM is set to 100% and dedicated usage exceeds 90%. Set Max shared GPU memory to 0% to disable the shared memory limit and allowance.");
-            long sharedTotal = memory?.SharedTotalBytes ?? 0;
-            long ramTotal = memory?.TotalPhysicalBytes ?? 0;
-            var (maxVram, maxShared, minAvailableRam) = _performanceConfigurationManager.GetAdaptiveMemoryPercentages();
-            if (DrawAdaptiveMemorySlider("Max dedicated VRAM", ref maxVram, memory?.DedicatedTotalBytes ?? 0, ref _dedicatedVramInfo, minimum: 1))
-            {
-                config.MaxPairLoadingVramPercent = maxVram;
-                changed = true;
-            }
-            _uiShared.DrawHelpText("The total onboard VRAM of your GPU.");
-
-            string? sharedMemoryTooltip = maxVram == 100 ? null : "Shared GPU memory only applies if Max VRAM is set to 100%";
-            if (DrawAdaptiveMemorySlider("Max shared GPU memory", ref maxShared, sharedTotal, ref _sharedMemoryInfo, disabledTooltip: sharedMemoryTooltip))
-            {
-                config.MaxPairLoadingSharedMemoryPercent = maxShared;
-                changed = true;
-            }
-            _uiShared.DrawHelpText(sharedMemoryTooltip ?? "The amount of system memory allowed to be used by your GPU before APV filtering kicks in.");
-
-            string? systemMemoryTooltip = maxVram == 100 ? null : "Min available system memory only applies if Max VRAM is set to 100%";
-            if (DrawAdaptiveMemorySlider("Min available system memory", ref minAvailableRam, ramTotal, ref _systemMemoryInfo, disabledTooltip: systemMemoryTooltip))
-            {
-                config.MinPairLoadingFreeMemoryPercent = minAvailableRam;
-                changed = true;
-            }
-            _uiShared.DrawHelpText(systemMemoryTooltip ?? "Dropping below this much free system memory will cause APV filtering to kick in.");
-        }
-
-        if (changed)
-        {
-            _playerPerformanceConfigService.Save();
-        }
-
-        DrawUidOverrides(PairOverrideList.PairVisibility, "Override Visibility", "Adaptive Pair Visibility never filters pairs on this list.", 
-            ref _uidToAddForVisibilityOverride, ref _selectedVisibilityOverride);
-    }
-
-    private void DrawAdaptiveUsage(VramSystemData? systemData)
-    {
-        long now = Environment.TickCount64;
-        if (now >= _nextAdaptiveUsageRefresh)
-        {
-            _nextAdaptiveUsageRefresh = now + 1000; // refresh every 1000ms not every frame
-            _dataManager.RequestDeviceStatsRefresh();
-            if (systemData != null)
-            {
-                string gameVram = systemData.GameDedicatedUsedBytes.HasValue ? UiSharedService.ByteToString(systemData.GameDedicatedUsedBytes.Value) : "Unavailable";
-                _adaptiveUsageText.Device = $"Device: {systemData.AdapterName}";
-                _adaptiveUsageText.Vram = $"VRAM (ffxiv / GPU / total): {gameVram} / {UiSharedService.ByteToString(systemData.DedicatedUsedBytes)} / {UiSharedService.ByteToString(systemData.DedicatedTotalBytes)}  |  Shared: {UiSharedService.ByteToString(systemData.SharedUsedBytes)} / {UiSharedService.ByteToString(systemData.SharedTotalBytes)}";
-                _adaptiveUsageText.Ram = $"RAM (available / total): {UiSharedService.ByteToString(systemData.AvailablePhysicalBytes)} / {UiSharedService.ByteToString(systemData.TotalPhysicalBytes)}";
-            }
-            else
-            {
-                _adaptiveUsageText.Device = "Device: Unavailable";
-                _adaptiveUsageText.Vram = "VRAM: Unavailable";
-                _adaptiveUsageText.Ram = "RAM: Unavailable";
-            }
-
-            int pairsWithData = 0;
-            int apvFilteredPairs = 0;
-            foreach (var pair in _pairManager.EnumerateVisiblePairs())
-            {
-                if (!pair.HasCachedData)
-                {
-                    continue;
-                }
-
-                pairsWithData++;
-                if (pair.IsFilteredByAdaptiveVisibility)
-                {
-                    apvFilteredPairs++;
-                }
-            }
-
-            _adaptiveUsageText.Pairs = $"Filtered pairs (APV filtered / pairs with data): {apvFilteredPairs} / {pairsWithData}";
-        }
-
-        ImGui.TextUnformatted(_adaptiveUsageText.Device);
-        UiSharedService.TextWrapped(_adaptiveUsageText.Vram);
-        ImGui.TextUnformatted(_adaptiveUsageText.Ram);
-        ImGui.TextUnformatted(_adaptiveUsageText.Pairs);
-    }
-
-    private static bool DrawAdaptiveMemorySlider(string label, ref int percent, long total, ref (long Total, int Percent, string? Info) data, int minimum = 0, string? disabledTooltip = null)
-    {
-        if (data.Info == null || data.Total != total || data.Percent != percent)
-        {
-            string caption = total > 0 ? $"{label} ({UiSharedService.ByteToString(total * percent / 100)} / {UiSharedService.ByteToString(total)})###{label}" : $"{label}###{label}";
-            data = (total, percent, caption);
-        }
-        ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
-
-        using var disabled = ImRaii.Disabled(disabledTooltip != null);
-        bool changed = ImGui.SliderInt(data.Info, ref percent, minimum, 100, "%d%%", ImGuiSliderFlags.AlwaysClamp);
-        if (disabledTooltip != null)
-        {
-            UiSharedService.AttachToolTip(disabledTooltip);
-        }
-
-        return changed;
-    }
-
-    private static readonly int[] AdaptiveVisibilityUpdateIntervals = [15, 30, 60, 120];
 
     private void DrawPerformanceTextureCompression()
     {

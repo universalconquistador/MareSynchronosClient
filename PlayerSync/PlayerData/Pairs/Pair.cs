@@ -29,7 +29,6 @@ public class Pair
     private volatile string? _ident;
     private volatile bool _manualThresholdFilter;
     private bool? _hasProfile = null;
-    private long _djPlaybackUntil;
 
     public Pair(ILogger<Pair> logger, UserFullPairDto userPair, PairHandlerFactory cachedPlayerFactory, PairDataApplicationHandlerFactory pairDataApplicationHandlerFactory,
         MareMediator mediator, ServerConfigurationManager serverConfigurationManager, MareConfigService mareConfigService)
@@ -50,8 +49,6 @@ public class Pair
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
     public bool IsOneSidedPair => IndividualPairStatus == IndividualPairStatus.OneSided;
     public bool IsOnline => _ident != null;
-    public bool IsDjAudioFiltered => DataHandler?.IsDjAudioFiltered == true;
-    public bool HasRecentDjPlayback => Volatile.Read(ref _djPlaybackUntil) > Environment.TickCount64;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
     public bool IsPaired
     {
@@ -73,7 +70,6 @@ public class Pair
 
     public bool IsPaused => UserPair.OwnPermissions.IsPaused();
     public bool IsFilteredByThreshold => DataHandler?.IsFilteredByThreshold ?? false;
-    public bool IsFilteredByAdaptiveVisibility => DataHandler?.IsFilteredByAdaptiveVisibility ?? false;
     public bool IsAppearanceFiltered => AppearanceFilterReasons != AppearanceFilterReason.None;
     public AppearanceFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? AppearanceFilterReason.None;
     private bool CanChangeAppearance => IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
@@ -92,8 +88,6 @@ public class Pair
             return (!config.DoFilteringBidirectionDirectPairs && IndividualPairStatus == IndividualPairStatus.Bidirectional) || PerformanceConfigurationManager.HasOverride(_serverConfigurationManager.CurrentNotesStorage().UIDsToOverrideFilter, UserData);
         }
     }
-    internal long AdaptiveAppearanceBytes = -1;
-    internal long AdaptiveTriangleCount = -1;
     public bool IsVisible => CachedPlayer?.IsVisible ?? false;
     public bool CanApplyModdedData => HasCachedPlayer && IsVisible && IsModelReady && DataHandler is { HasDataApplicationTaskRunning: false, IsZoneSyncLoadDelayed: false }
         && DateTimeOffset.UtcNow - LastDataApplicationTime > TimeSpan.FromMilliseconds(250);
@@ -152,22 +146,6 @@ public class Pair
             StatePairVisibility.Everyone => true,
             _ => false,
         };
-    }
-
-    public void SetDjPlaying(bool playing)
-    {
-        if (playing)
-        {
-            if (Interlocked.Exchange(ref _djPlaybackUntil, long.MaxValue) <= Environment.TickCount64)
-            {
-                _mediator.Publish(new RefreshUiMessage());
-                _mediator.Publish(new AdaptiveVisibilityChangedMessage());
-            }
-        }
-        else if (Volatile.Read(ref _djPlaybackUntil) == long.MaxValue)
-        {
-            _ = ExpireDjPlaybackAsync();
-        }
     }
 
     public void UpdateVisibility(bool visible)
@@ -434,21 +412,6 @@ public class Pair
     internal void SetIsUploading()
     {
         DataHandler?.SetUploading();
-    }
-
-    private async Task ExpireDjPlaybackAsync()
-    {
-        const int waitPeriodMs = 5000;
-        long until = Environment.TickCount64 + waitPeriodMs;
-        Volatile.Write(ref _djPlaybackUntil, until);
-        await Task.Delay(waitPeriodMs).ConfigureAwait(false);
-
-        // A new song may have started during the wait period
-        if (Interlocked.CompareExchange(ref _djPlaybackUntil, 0, until) == until)
-        {
-            _mediator.Publish(new RefreshUiMessage());
-            _mediator.Publish(new AdaptiveVisibilityChangedMessage());
-        }
     }
 
     private void CreateCachedPlayer()

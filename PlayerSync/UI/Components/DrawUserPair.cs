@@ -35,7 +35,6 @@ public class DrawUserPair
     protected Pair _pair;
     private readonly string _id;
     private readonly SelectTagForPairUi _selectTagForPairUi;
-    private readonly PairManager _pairManager;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly UiSharedService _uiSharedService;
     private readonly PlayerPerformanceConfigService _performanceConfigService;
@@ -53,7 +52,7 @@ public class DrawUserPair
         GroupFullInfoDto? currentGroup,
         ApiController apiController, IdDisplayHandler uIDDisplayHandler,
         MareMediator mareMediator, SelectTagForPairUi selectTagForPairUi,
-        PairManager pairManager, ServerConfigurationManager serverConfigurationManager,
+        ServerConfigurationManager serverConfigurationManager,
         UiSharedService uiSharedService, PlayerPerformanceConfigService performanceConfigService,
         PerformanceConfigurationManager performanceConfigurationManager, MareConfigService mareConfigService, StageConfigService stageConfigService, CharaDataManager charaDataManager, IpcManager ipcManager)
     {
@@ -65,7 +64,6 @@ public class DrawUserPair
         _displayHandler = uIDDisplayHandler;
         _mediator = mareMediator;
         _selectTagForPairUi = selectTagForPairUi;
-        _pairManager = pairManager;
         _serverConfigurationManager = serverConfigurationManager;
         _uiSharedService = uiSharedService;
         _performanceConfigService = performanceConfigService;
@@ -88,9 +86,8 @@ public class DrawUserPair
             DrawLeftSide();
             ImGui.SameLine();
             var posX = ImGui.GetCursorPosX();
-            bool isDj = _pairManager.IsDj(_pair);
-            var rightSide = DrawRightSide(isDj);
-            _displayHandler.DrawPairText(_id, _pair, posX, rightSide - posX, isDj);
+            var rightSide = DrawRightSide();
+            _displayHandler.DrawPairText(_id, _pair, posX, rightSide - posX);
         }
         color.Dispose();
 
@@ -171,17 +168,6 @@ public class DrawUserPair
                 ImGui.CloseCurrentPopup();
             }
             UiSharedService.AttachToolTip("Loads this pair's appearance and adds the applicable filter overrides");
-        }
-
-        if (_pairManager.CanUpdateSyncDj)
-        {
-            if (_uiSharedService.IconTextButton(FontAwesomeIcon.Music, _pairManager.ActiveDj == _pair ? "Clear active DJ" : "Set as active DJ", _menuWidth, true))
-            {
-                _pairManager.ToggleActiveDj(_pair);
-                ImGui.CloseCurrentPopup();
-            }
-
-            UiSharedService.AttachToolTip("Prioritize this pair as the active DJ. Only bpm*.scd and filenames listed in the Audio Handler are treated as music.");
         }
 
         DrawAddToOverridesMenu();
@@ -568,7 +554,7 @@ public class DrawUserPair
         }
     }
 
-    private float DrawRightSide(bool isDj)
+    private float DrawRightSide()
     {
         var config = _configService.Current;
         var pauseIcon = _pair.UserPair!.OwnPermissions.IsPaused() ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause;
@@ -735,14 +721,14 @@ public class DrawUserPair
             }
         }
 
-        if (isDj || config.ShowSfxIconInUiList)
+        if (config.ShowSfxIconInUiList)
         {
-            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isDj, isSound: true);
+            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: true);
         }
 
-        if (isDj || config.ShowVfxIconInUiList)
+        if (config.ShowVfxIconInUiList)
         {
-            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isDj, isSound: false);
+            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: false);
         }
 
         if (_charaDataManager.SharedWithYouData.TryGetValue(_pair.UserData, out var sharedData))
@@ -782,60 +768,32 @@ public class DrawUserPair
             }
         }
 
-        // controls draw right to left, so the last item marks the first occupied column after the name
         var leftmostControlX = ImGui.GetItemRectMin().X - ImGui.GetWindowPos().X + ImGui.GetScrollX();
 
         if (ImGui.BeginPopup("User Flyout Menu"))
+        {
+            using (ImRaii.PushId($"buttons-{_pair.UserData.UID}"))
             {
-                using (ImRaii.PushId($"buttons-{_pair.UserData.UID}"))
+                ImGui.TextUnformatted("Common Pair Functions");
+                DrawCommonClientMenu();
+                ImGui.Separator();
+                DrawPairedClientMenu();
+                if (_menuWidth <= 0)
                 {
-                    ImGui.TextUnformatted("Common Pair Functions");
-                    DrawCommonClientMenu();
-                    ImGui.Separator();
-                    DrawPairedClientMenu();
-                    if (_menuWidth <= 0)
-                    {
-                        _menuWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
-                    }
+                    _menuWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
                 }
-
-                ImGui.EndPopup();
             }
+
+            ImGui.EndPopup();
+        }
 
         return leftmostControlX - spacingX;
-        }
+    }
 
-    private float DrawResourceIndicator(float rightSide, float spacingX, bool isDj, bool isSound)
+    private float DrawResourceIndicator(float rightSide, float spacingX, bool isSound)
     {
         var icon = isSound ? FontAwesomeIcon.VolumeOff : FontAwesomeIcon.WandMagicSparkles;
-        var position = rightSide - _uiSharedService.GetIconSize(isSound ? FontAwesomeIcon.VolumeMute : icon).X - spacingX;
-        if (isDj)
-        {
-            var config = _configService.Current;
-            bool disabled = isSound ? config.MuteSyncDjAudio : config.DisableDjVisualEffects;
-            ImGui.SameLine(position);
-            _uiSharedService.IconText(isSound && disabled ? FontAwesomeIcon.VolumeMute : icon, UiSharedService.GetBoolColor(!disabled));
-            UiSharedService.AttachToolTip(isSound
-                ? (disabled ? "Click to unmute all sync DJs." : "Click to mute all sync DJs.")
-                : (disabled ? "Click to show VFX for all sync DJs." : "Click to hide VFX for all sync DJs."));
-
-            if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
-            {
-                if (isSound)
-                {
-                    config.MuteSyncDjAudio = !disabled;
-                }
-                else
-                {
-                    config.DisableDjVisualEffects = !disabled;
-                }
-
-                _configService.Save();
-            }
-
-            return position;
-        }
-
+        var position = rightSide - _uiSharedService.GetIconSize(icon).X - spacingX;
         var loadedAt = isSound ? Pair.LastLoadedSoundSinceRedrawTime : Pair.LastLoadedVFXSinceRedrawTime;
         if (loadedAt is not { } timestamp)
         {

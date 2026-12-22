@@ -299,15 +299,6 @@ namespace MareSynchronos.PlayerData.Handlers
         {
             var menuItems = new List<MenuItem>();
 
-            if (_pairManager.CanUpdateSyncDj)
-            {
-                menuItems.Add(new MenuItem()
-                {
-                    Name = new SeStringBuilder().AddText(_pairManager.ActiveDj == pair ? "Clear active DJ" : "Set as active DJ").Build(),
-                    OnClicked = _ => _pairManager.ToggleActiveDj(pair)
-                });
-            }
-
             menuItems.Add(new MenuItem()
             {
                 Name = new SeStringBuilder().AddText("Reapply Last Data").Build(),

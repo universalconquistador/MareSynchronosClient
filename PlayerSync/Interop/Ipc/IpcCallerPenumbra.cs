@@ -2,10 +2,8 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc.Exceptions;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using Luna;
-using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Services;
-using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Models;
 using Microsoft.Extensions.Logging;
@@ -21,8 +19,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly IDalamudPluginInterface _pi;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly MareMediator _mareMediator;
-    private readonly MareConfigService _configService;
-    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private bool _shownPenumbraUnavailable = false;
     private string? _penumbraModDirectory;
     public string? ModDirectory
@@ -63,14 +59,11 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly ResolveGameObjectPath _resolveGameObjectPath;
     private Func<nint, nint>? _actorFromDrawObject;
 
-    public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator,
-        MareConfigService configService, PerformanceConfigurationManager performanceConfigurationManager) : base(logger, mareMediator)
+    public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator) : base(logger, mareMediator)
     {
         _pi = pi;
         _dalamudUtil = dalamudUtil;
         _mareMediator = mareMediator;
-        _configService = configService;
-        _performanceConfigurationManager = performanceConfigurationManager;
         _penumbraInit = Initialized.Subscriber(pi, PenumbraInit);
         _penumbraDispose = Disposed.Subscriber(pi, PenumbraDispose);
         _penumbraResolveModDir = new GetModDirectory(pi);
@@ -97,10 +90,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
             if (change == ModSettingChange.EnableState)
             {
                 _mareMediator.Publish(new PenumbraModSettingChangedMessage());
-            }
-            else if (change == ModSettingChange.Setting || (change == ModSettingChange.TemporarySetting && _configService.Current.IncludeTemporaryPenumbraSettings))
-            {
-                _mareMediator.Publish(new PenumbraModOptionChangedMessage());
             }
         });
         _penumbraConvertTextureFile = new ConvertTextureFile(pi);
@@ -490,10 +479,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         if (gamePath.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
         {
             fileType = ResourceFileType.Scd;
-            if (Logger.IsEnabled(Microsoft.Extensions.Logging.LogLevel.Trace) && _performanceConfigurationManager.IsDjSound(gamePath)) // Only check filenames here for the resource trace
-            {
-                Logger.LogTrace("[MUSIC] Sound resource actor: {actor:X} path: {path} file: {file}", ptr, gamePath, filePath);
-            }
         }
         else if (gamePath.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase))
         {

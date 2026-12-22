@@ -27,7 +27,6 @@ public partial class IpcProvider
                 continue;
             }
 
-            // Threshold filtering uses the same appearance behavior as APV
             var type = reasons.HasFlag(AppearanceFilterReason.ModFiltering) ? PairFilterType.ModFiltering : PairFilterType.Adaptive;
             filtered.Add((pair.UserData.UID, ident, type));
         }

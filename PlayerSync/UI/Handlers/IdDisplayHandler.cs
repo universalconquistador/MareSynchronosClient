@@ -91,7 +91,7 @@ public class IdDisplayHandler
         }
     }
 
-    public void DrawPairText(string id, Pair pair, float textPosX, float availableWidth, bool isDj)
+    public void DrawPairText(string id, Pair pair, float textPosX, float availableWidth)
     {
         if (availableWidth <= 0)
         {
@@ -117,7 +117,7 @@ public class IdDisplayHandler
 
             var filterReasons = pair.AppearanceFilterReasons;
             bool isAppearanceFiltered = filterReasons != AppearanceFilterReason.None;
-            var (usePairColor, pairColor) = isDj ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave())) : _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
+            var (usePairColor, pairColor) = _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
 
             bool truncated;
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))

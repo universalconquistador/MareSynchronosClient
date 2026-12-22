@@ -57,7 +57,6 @@ public sealed partial class PairDataApplicationHandler
             return pending;
         }
 
-        HashSet<string>? songSwaps = null;
         var changedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (changes.Contains(PlayerChanges.ModFiles))
         {
@@ -80,11 +79,6 @@ public sealed partial class PairDataApplicationHandler
             if (application.PlayerFilePaths != null)
             {
                 changedPaths.IntersectWith(application.PlayerFilePaths);
-            }
-
-            if (application.PlayerSounds != null)
-            {
-                songSwaps = _music.ExcludeSongSwapsFromRedraw(collection, changedPaths, application.PlayerSounds);
             }
 
             if (changedPaths.Any(path => !PairMetadataRedraw.IsAppearanceResource(path)))
@@ -114,7 +108,6 @@ public sealed partial class PairDataApplicationHandler
             }
         }
 
-        application.SongSwaps = songSwaps;
         if (pending != null)
         {
             changedPaths.UnionWith(pending.Paths);

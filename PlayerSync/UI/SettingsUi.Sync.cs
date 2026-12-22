@@ -23,7 +23,6 @@ public partial class SettingsUi
         new(SyncTabs.Zone, "ZoneSync", DrawSyncZone),
         new(SyncTabs.Broadcast, "Broadcasts", DrawSyncBroadcast),
         new(SyncTabs.PairLoading, "Pair Loading", DrawPairLoading),
-        new(SyncTabs.Music, "Audio Handler", DrawAudioHandler),
         new(SyncTabs.Duty, "Sync Pause", DrawDutyPause),
         new(SyncTabs.Filter, "Filtering", DrawSyncFilter),
         new(SyncTabs.AddonPlugins, "Addon Plugins", DrawAddonPlugins),
@@ -34,7 +33,6 @@ public partial class SettingsUi
         Zone,
         Broadcast,
         PairLoading,
-        Music,
         Duty,
         Filter,
         AddonPlugins
@@ -277,15 +275,6 @@ public partial class SettingsUi
             "A lower number may help smooth loading and prevent lag/lockups for PCs with modest specs.");
 
         ImGuiHelpers.ScaledDummy(5f);
-        _uiShared.HeaderText("Behavior");
-        bool includeTemporarySettings = config.IncludeTemporaryPenumbraSettings;
-        if (ImGui.Checkbox("Include temporary settings for Penumbra mod options", ref includeTemporarySettings))
-        {
-            config.IncludeTemporaryPenumbraSettings = includeTemporarySettings;
-            _configService.Save();
-        }
-        ImGuiHelpers.ScaledDummy(5f);
-
         _uiShared.HeaderText("Experimental");
         bool redraw = config.ExperimentalRedrawEnabled;
         using (ImRaii.Disabled(config.DebugDisableExperimentalRedrawHooks))
@@ -294,7 +283,6 @@ public partial class SettingsUi
             {
                 config.UseExperimentalRedrawHandler = redraw;
                 _configService.Save();
-                _pairManager.RefreshDjPriority();
             }
         }
         if (config.DebugDisableExperimentalRedrawHooks)
@@ -302,121 +290,6 @@ public partial class SettingsUi
             UiSharedService.AttachToolTip("Disabled in Settings > Debug > Experimental.");
         }
         _uiShared.DrawHelpText("This option limits the redraws required when a pair changes mod settings/their appearance.");
-
-        bool preventCulling = config.PreventGameCullingOfDirectPairs;
-        if (ImGui.Checkbox("Prevent game culling of direct pairs", ref preventCulling))
-        {
-            config.PreventGameCullingOfDirectPairs = preventCulling;
-            _configService.Save();
-        }
-
-        _uiShared.DrawHelpText("Gives direct pairs higher priority when the game limits how many characters it draws.");
-    }
-
-    private string _djSoundToAdd = string.Empty;
-    private string? _selectedDjSound;
-
-    private void DrawDjSoundFiles()
-    {
-        var (file, add) = _uiShared.DrawListEditorControls("Additional DJ Sound Files",
-            "Add exact scd filenames such as mycoolsong.scd to detect DJs the next time a song starts.",
-            "Filename.scd", 256, ref _djSoundToAdd, ref _selectedDjSound, CanAddDjSound);
-
-        var config = _playerPerformanceConfigService.Current;
-        if (file != null)
-        {
-            config.AdditionalDjSoundFiles = add
-                ? [.. config.AdditionalDjSoundFiles, file]
-                : Array.FindAll(config.AdditionalDjSoundFiles, name => !string.Equals(name, file, StringComparison.OrdinalIgnoreCase));
-            _playerPerformanceConfigService.Save();
-        }
-
-        UiSharedService.DrawListEntries(config.AdditionalDjSoundFiles.Select(name => (name, (string?)null)), ref _selectedDjSound, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private bool CanAddDjSound(string name)
-    {
-        return name.Length > 4 && name.EndsWith(".scd", StringComparison.OrdinalIgnoreCase) && !name.AsSpan().ContainsAny("\\/:*?\"<>|")
-            && !_performanceConfigurationManager.IsDjSound(name);
-    }
-
-    private void DrawAudioHandler()
-    {
-        var config = _configService.Current;
-        bool redraw = config.ExperimentalRedrawEnabled;
-        using (ImRaii.Group())
-        using (ImRaii.Disabled(!redraw || config.DebugDisableExperimentalAudioHooks))
-        {
-            _uiShared.BigText("Audio Handler");
-            ImGuiHelpers.ScaledDummy(2);
-            UiSharedService.ColorTextWrapped("These settings are experimental as this system is a WIP and subject to change.", ImGuiColors.DalamudRed);
-            ImGui.Dummy(new Vector2(10));
-            bool audio = config.ExperimentalAudioEnabled;
-            if (ImGui.Checkbox("Use experimental audio handler for sync DJs", ref audio))
-            {
-                config.UseExperimentalAudio = audio;
-                _configService.Save();
-                _pairManager.RefreshDjPriority();
-            }
-            UiSharedService.TextWrapped("This should reduce/eliminate redraws when sync DJs swap songs if and only if the scd is the only change. Dance emote or VFX changes will still issue a redraw.");
-
-            ImGuiHelpers.ScaledDummy(5f);
-            bool autoReload = _ipcManager.Glamourer.AutoReloadGearEnabled;
-            using (ImRaii.Disabled(!audio || !autoReload))
-            {
-                bool autoPlay = config.AutoPlaySongOnTrackSelection;
-                if (ImGui.Checkbox("DJ Live Playback Mode (Sync DJ only)", ref autoPlay))
-                {
-                    config.AutoPlaySongOnTrackSelection = autoPlay;
-                    _configService.Save();
-                }
-                if (redraw && !config.DebugDisableExperimentalAudioHooks)
-                {
-                    UiSharedService.AttachToolTip(audio
-                        ? "DJ Live Playback Mode requires Auto-Reload Gear in Glamourer."
-                        : "Enable the experimental audio system for sync DJs to use DJ Live Playback Mode.");
-                }
-                _uiShared.DrawHelpText("Auto play song on track selection in Penumbra without needing to redraw self.");
-
-                UiSharedService.TextWrapped("Selecting this option will auto start the music track for you the moment you select it in your Penumbra mod (if emote is active). " +
-                    "With the Glamourer \"Auto-Reload Gear\" option enabled, this will also start playing immediatley for paired uses as well. Basically, this means what you hear is what " +
-                    "they get, without needing to redraw self to update the listened music track.");
-            }
-
-            ImGuiHelpers.ScaledDummy(5f);
-            using (ImRaii.Disabled(!audio))
-            {
-                bool disableVisuals = config.DisableDjVisualEffects;
-                if (ImGui.Checkbox("Hide DJ Visual Effects (Viewer only)", ref disableVisuals))
-                {
-                    config.DisableDjVisualEffects = disableVisuals;
-                    _configService.Save();
-                }
-
-                _uiShared.DrawHelpText("Hide VFX from users marked as a sync DJ.");
-
-                bool muteAudio = config.MuteSyncDjAudio;
-                if (ImGui.Checkbox("Mute Sync DJ Audio", ref muteAudio))
-                {
-                    config.MuteSyncDjAudio = muteAudio;
-                    _configService.Save();
-                }
-
-                _uiShared.DrawHelpText("Filter out modded sounds from all pairs detected as sync DJs.");
-                ImGuiHelpers.ScaledDummy(5f);
-                _uiShared.DrawClearSyncDjButton(_pairManager);
-                DrawDjSoundFiles();
-            }
-        }
-
-        if (config.ExperimentalAudioHooksDisabled)
-        {
-            UiSharedService.AttachToolTip("Disabled in Settings > Debug > Experimental.");
-        }
-        else if (!redraw)
-        {
-            UiSharedService.AttachToolTip("Enable \"Use experimental redraw handler to reduce redraws\" under Sync Settings > Pair Loading to use the audio handler.");
-        }
     }
 
     private void DrawDutyPause()

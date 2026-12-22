@@ -634,8 +634,7 @@ public class CompactUi : WindowMediatorSubscriberBase
             => (u.Key.IsOnline || (!u.Key.IsOnline && !_configService.Current.ShowOfflineUsersSeparately)
                     || u.Key.UserPair.OwnPermissions.IsPaused());
         Dictionary<Pair, List<GroupFullInfoDto>> BasicSortedDictionary(IEnumerable<KeyValuePair<Pair, List<GroupFullInfoDto>>> u)
-            => u.OrderByDescending(u => _pairManager.IsDj(u.Key))
-                .ThenByDescending(u => u.Key.IsVisible)
+            => u.OrderByDescending(u => u.Key.IsVisible)
                 .ThenByDescending(u => u.Key.IsOnline)
                 .ThenBy(AlphabeticalSort, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(u => u.Key, u => u.Value);
@@ -676,8 +675,7 @@ public class CompactUi : WindowMediatorSubscriberBase
 
             var filteredGroupPairs = filteredPairs
                 .Where(u => FilterGroupUsers(u, group) && FilterOnlineOrPausedSelf(u))
-                .OrderByDescending(u => _pairManager.IsDj(u.Key))
-                .ThenByDescending(u => u.Key.IsOnline)
+                .OrderByDescending(u => u.Key.IsOnline)
                 .ThenBy(u =>
                 {
                     if (string.Equals(u.Key.UserData.UID, group.OwnerUID, StringComparison.Ordinal)) return 0;

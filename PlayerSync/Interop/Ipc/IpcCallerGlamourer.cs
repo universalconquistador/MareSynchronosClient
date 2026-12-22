@@ -20,7 +20,6 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
     private readonly MareMediator _mareMediator;
 
     private readonly ApiVersion _glamourerApiVersions;
-    private readonly AutoReloadGearEnabled _glamourerAutoReloadGear;
     private readonly ApplyState? _glamourerApplyAll;
     private readonly ReapplyState _glamourerReapply;
     private readonly GetStateBase64? _glamourerGetAllCustomization;
@@ -32,10 +31,8 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
 
     private readonly EventSubscriber<nint, StateChangeType> _stateChangedWithType;
     private readonly EventSubscriber<nint, StateFinalizationType> _stateFinalized;
-    private readonly EventSubscriber<bool> _autoReloadGearChanged;
     private readonly EventSubscriber _initialized;
     private readonly EventSubscriber _disposed;
-    private volatile bool _autoReloadGearEnabled;
 
     private bool _shownGlamourerUnavailable = false;
     private readonly uint LockCode = 0x73796E63;
@@ -43,7 +40,6 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
     public IpcCallerGlamourer(ILogger<IpcCallerGlamourer> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator) : base(logger, mareMediator)
     {
         _glamourerApiVersions = new ApiVersion(pi);
-        _glamourerAutoReloadGear = new AutoReloadGearEnabled(pi);
         _glamourerGetAllCustomization = new GetStateBase64(pi);
         _glamourerApplyAll = new ApplyState(pi);
         _glamourerReapply = new ReapplyState(pi);
@@ -56,7 +52,6 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         _pi = pi;
         _dalamudUtil = dalamudUtil;
         _mareMediator = mareMediator;
-        _autoReloadGearChanged = AutoReloadGearChanged.Subscriber(pi, enabled => _autoReloadGearEnabled = enabled);
         _initialized = Initialized.Subscriber(pi, () =>
         {
             // Glamourer can initialize before Dalamud reports it as loaded!
@@ -68,7 +63,6 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         _disposed = Disposed.Subscriber(pi, () =>
         {
             APIAvailable = false;
-            _autoReloadGearEnabled = false;
         });
         _pi.ActivePluginsChanged += UpdatePluginState;
         UpdatePluginState();
@@ -89,14 +83,12 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
 
         _initialized.Dispose();
         _disposed.Dispose();
-        _autoReloadGearChanged.Dispose();
         _stateChangedWithType.Dispose();
         _stateFinalized.Dispose();
         _glamourerStateChanged?.Dispose();
     }
 
     public bool APIAvailable { get; private set; }
-    public bool AutoReloadGearEnabled => APIAvailable && _autoReloadGearEnabled;
     public string Description => "Adds functionality to change and store appearance of players, customization and equip. Requires Penumbra to be installed and activated to work. Can also add preview options to the Changed Items tab for Penumbra.";
     public string RepoUrl => "https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json";
 
@@ -118,11 +110,6 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         catch
         {
             apiAvailable = false;
-        }
-
-        if (apiAvailable && !APIAvailable)
-        {
-            _autoReloadGearEnabled = GetAutoReloadGearEnabled();
         }
 
         APIAvailable = apiAvailable;
@@ -277,20 +264,6 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Error during Glamourer RevertByName");
-        }
-    }
-
-    private bool GetAutoReloadGearEnabled()
-    {
-        try
-        {
-            return _glamourerAutoReloadGear.Invoke();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogTrace(ex, "[MUSIC] Glamourer Auto-Reload Gear unavailable");
-
-            return false;
         }
     }
 
