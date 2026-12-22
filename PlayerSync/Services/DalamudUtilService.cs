@@ -55,6 +55,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
 
     private readonly Dictionary<ulong, (string Ident, string Name, uint HomeWorldId)> _frameworkCharacters = new(100);
     private readonly List<ObjectTablePlayersFrameworkUpdate> _frameworkCharacterChanges = new(100);
+    private readonly List<(ulong ContentId, string Ident)> _visiblePlayerIdents = new(100);
     private HashSet<ulong> _playersSeenThisFrame = new(100);
     private HashSet<ulong> _playersSeenPreviousFrame = new(100);
     private readonly ConcurrentQueue<(GameObjectHandler Handler, bool TrackedOnFramework)> _handlersTrackedOnFrameworkQueue = new();
@@ -1273,11 +1274,17 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return _frameworkCharacters.FirstOrDefault(p => p.Value.Ident == ident).Value.Name;
     }
 
-    internal List<string> GetVisiblePlayerIdents()
+    // the next call reuses this list
+    internal List<(ulong ContentId, string Ident)> GetVisiblePlayerIdents()
     {
         EnsureIsOnFramework();
+        _visiblePlayerIdents.Clear();
+        foreach (var contentId in _playersSeenThisFrame)
+        {
+            _visiblePlayerIdents.Add((contentId, _frameworkCharacters[contentId].Ident));
+        }
 
-        return _playersSeenThisFrame.Select(contentId => _frameworkCharacters[contentId].Ident).ToList();
+        return _visiblePlayerIdents;
     }
 
     internal unsafe HashSet<string> GetVisibleAllianceAndPartyMembers()

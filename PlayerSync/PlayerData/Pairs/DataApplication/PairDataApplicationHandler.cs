@@ -47,8 +47,10 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         public bool FilteredByThreshold;
         public string? ExceededThreshold;
         public bool FilteredByIpc;
+        public bool FilteredTemporarily;
         public bool FilteredByModFiltering;
         public AppearanceFilterReason FilterReasons => (FilteredByIpc ? AppearanceFilterReason.Ipc : AppearanceFilterReason.None)
+            | (FilteredTemporarily ? AppearanceFilterReason.Temporary : AppearanceFilterReason.None)
             | (FilteredByThreshold ? AppearanceFilterReason.Threshold : AppearanceFilterReason.None)
             | (FilteredByModFiltering ? AppearanceFilterReason.ModFiltering : AppearanceFilterReason.None);
         public bool IsAppearanceFiltered => FilterReasons != AppearanceFilterReason.None;
@@ -402,7 +404,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             _performanceConfigurationManager.ChangeOverride(PairOverrideList.AutoThresholdPausing, Pair.UserData, add: true);
         }
 
-        if (filters.HasFlag(AppearanceFilterReason.Ipc))
+        if ((filters & (AppearanceFilterReason.Ipc | AppearanceFilterReason.Temporary)) != AppearanceFilterReason.None)
         {
             _performanceConfigurationManager.ChangeOverride(PairOverrideList.PairVisibility, Pair.UserData, add: true);
         }
@@ -791,8 +793,10 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         await ValidatePairDataApplicationReadiness(dataApplication, appliedData, linkedToken).ConfigureAwait(false);
 
         dataApplication.FilteredByIpc = !filterMods && ipcFilter == PairFilterType.Adaptive;
+        dataApplication.FilteredTemporarily = !filterMods && loadMode == AppearanceLoadMode.Normal && Pair.IsTemporarilyFiltered;
         var manualThresholdFilter = Pair.IsManuallyFiltered;
-        dataApplication.FilteredByThreshold = manualThresholdFilter || (dataApplication.FilteredByIpc && dataApplication.FilterInsteadOfPausing && IsFilteredByThreshold);
+        dataApplication.FilteredByThreshold = manualThresholdFilter
+            || ((dataApplication.FilteredByIpc || dataApplication.FilteredTemporarily) && dataApplication.FilterInsteadOfPausing && IsFilteredByThreshold);
 
         if (_pendingAppearanceCheck == null && !dataApplication.FilterInsteadOfPausing && !dataApplication.IsAppearanceFiltered && !IsAppearanceFiltered && !_keepVanillaAppearance 
             && dataApplication.CharacterDataToUpdate.Count == 1 && dataApplication.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var playerChanges) && playerChanges.Count == 1)
@@ -916,7 +920,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         {
             if (previousFilters != dataApplication.FilterReasons && dataApplication.ExceededThreshold == null)
             {
-                string message = manualThresholdFilter || ipcFilter != PairFilterType.None ? "Appearance filtered manually." : "Appearance filtered by your filtering settings.";
+                string message = manualThresholdFilter || ipcFilter != PairFilterType.None ? "Appearance filtered manually."
+                    : dataApplication.FilteredTemporarily ? "Appearance temporarily filtered." : "Appearance filtered by your filtering settings.";
                 Pair.PublishEvent(nameof(PairDataApplicationHandler), message);
             }
             else if (!cached && previousFilters == dataApplication.FilterReasons)
@@ -951,7 +956,8 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             Pair.PublishEvent(nameof(PairDataApplicationHandler), message);
         }
 
-        if (ipcFilter != Pair.IpcFilter || (loadMode != AppearanceLoadMode.Once && filterMods != Pair.ShouldFilterMods))
+        if (ipcFilter != Pair.IpcFilter || (loadMode != AppearanceLoadMode.Once && filterMods != Pair.ShouldFilterMods)
+            || (!filterMods && loadMode == AppearanceLoadMode.Normal && dataApplication.FilteredTemporarily != Pair.IsTemporarilyFiltered))
         {
             Mediator.Publish(new ReapplyCachedPairDataMessage(Pair, DoAppearanceChecking: true));
         }

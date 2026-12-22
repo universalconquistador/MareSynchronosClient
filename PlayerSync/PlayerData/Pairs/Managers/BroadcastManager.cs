@@ -300,7 +300,7 @@ namespace MareSynchronos.PlayerData.Pairs
                         return ((List<string>?)null, default(WorldData), _zoneUpdateTracker);
                     }
 
-                    var idents = _dalamudUtilService.GetVisiblePlayerIdents();
+                    var idents = _dalamudUtilService.GetVisiblePlayerIdents().ConvertAll(player => player.Ident);
                     var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, player.Rotation);
                     var worldData = new WorldData
                     {
@@ -327,7 +327,6 @@ namespace MareSynchronos.PlayerData.Pairs
                 string locationString = $"Server {location.LocationInfo.ServerId} / Map {location.LocationInfo.MapId} / Territory {location.LocationInfo.TerritoryId} / Division {location.LocationInfo.DivisionId} / Ward {location.LocationInfo.WardId} / House {location.LocationInfo.HouseId} / Room {location.LocationInfo.RoomId}";
                 string? broadcastGroupId = BroadcastingGroupId;
                 List<GroupBroadcastDto> broadcasts;
-                //List<string> visibleIdents = _dalamudUtilService.GetVisiblePlayerIdents().ToList();
                 if (broadcastGroupId != null)
                 {
                     Logger.LogTrace("Sending and receiving broadcast groups for {location}...", locationString);

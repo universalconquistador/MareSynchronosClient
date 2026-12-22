@@ -152,7 +152,7 @@ public class IdDisplayHandler
                 bool showProfile = _mareConfigService.Current.ProfilesShow && _popupTime < DateTime.UtcNow;
                 if (isAppearanceFiltered)
                 {
-                    UiSharedService.AttachPairNameToolTip(filterReasons, truncated ? playerText : null);
+                    UiSharedService.AttachPairNameToolTip(pair, filterReasons, truncated ? playerText : null);
                 }
                 else if (!showProfile)
                 {

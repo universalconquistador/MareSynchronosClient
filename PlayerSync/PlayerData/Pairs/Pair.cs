@@ -28,6 +28,7 @@ public class Pair
     private volatile UserFullPairDto _userPair;
     private volatile string? _ident;
     private volatile bool _manualThresholdFilter;
+    private volatile string? _temporaryAppearanceFilterReason;
     private bool? _hasProfile = null;
 
     public Pair(ILogger<Pair> logger, UserFullPairDto userPair, PairHandlerFactory cachedPlayerFactory, PairDataApplicationHandlerFactory pairDataApplicationHandlerFactory,
@@ -47,6 +48,7 @@ public class Pair
     public bool HasCachedData => DataHandler?.HasCachedData ?? false;
     public IndividualPairStatus IndividualPairStatus => UserPair.IndividualPairStatus;
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
+    internal bool IsBidirectionalPair => IndividualPairStatus == IndividualPairStatus.Bidirectional;
     public bool IsOneSidedPair => IndividualPairStatus == IndividualPairStatus.OneSided;
     public bool IsOnline => _ident != null;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
@@ -72,8 +74,11 @@ public class Pair
     public bool IsFilteredByThreshold => DataHandler?.IsFilteredByThreshold ?? false;
     public bool IsAppearanceFiltered => AppearanceFilterReasons != AppearanceFilterReason.None;
     public AppearanceFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? AppearanceFilterReason.None;
-    private bool CanChangeAppearance => IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
+    private bool CanApplyAppearance => IsOnline && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
+    private bool CanChangeAppearance => IsVisible && CanApplyAppearance;
     public bool IsManuallyFiltered => _manualThresholdFilter;
+    internal bool IsTemporarilyFiltered => _temporaryAppearanceFilterReason != null;
+    internal string? TemporaryAppearanceFilterReason => _temporaryAppearanceFilterReason;
     public bool CanFilterAppearance => HasAppliedUnfilteredAppearance && !IsAppearanceFiltered && !IsManuallyFiltered && CanChangeAppearance;
     public bool CanForceLoadAppearance => IsAppearanceFiltered && CanChangeAppearance;
     public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
@@ -150,6 +155,11 @@ public class Pair
 
     public void UpdateVisibility(bool visible)
     {
+        if (!visible)
+        {
+            _temporaryAppearanceFilterReason = null;
+        }
+
         CachedPlayer?.UpdateVisibility(visible);
         DataHandler?.UpdateVisibility(visible);
     }
@@ -270,6 +280,21 @@ public class Pair
         }
     }
 
+    internal void SetTemporaryAppearanceFilter(string? reason)
+    {
+        if (reason != null && (!CanApplyAppearance || PerformanceConfigurationManager.HasOverride(_serverConfigurationManager.CurrentNotesStorage().UIDsToOverrideVisibility, UserData)))
+        {
+            reason = null;
+        }
+
+        bool wasFiltered = IsTemporarilyFiltered;
+        _temporaryAppearanceFilterReason = reason;
+        if (wasFiltered != IsTemporarilyFiltered)
+        {
+            ReapplyCachedData(doAppearanceChecking: true);
+        }
+    }
+
     public bool SetIpcFilter(PairFilterType type)
     {
         var filters = _serverConfigurationManager.CurrentNotesStorage().IpcPairFilters;
@@ -316,6 +341,7 @@ public class Pair
         SetIpcFilter(PairFilterType.None);
         if (addOverrides)
         {
+            _temporaryAppearanceFilterReason = null;
             DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
         }
 
@@ -383,6 +409,7 @@ public class Pair
         var dataHandler = DataHandler;
         DataHandler = null;
         _manualThresholdFilter = false;
+        _temporaryAppearanceFilterReason = null;
         try
         {
             dataHandler?.Dispose();

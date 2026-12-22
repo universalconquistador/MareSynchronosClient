@@ -11,6 +11,7 @@ public class PerformanceConfigurationManager
 {
     public static IReadOnlyList<(PairOverrideList List, string Label)> OverrideMenuItems { get; } =
     [
+        (PairOverrideList.PairVisibility, "Pair Visibility"),
         (PairOverrideList.ModFiltering, "Mod Filtering"),
         (PairOverrideList.AutoTextureCompression, "Auto Compression"),
         (PairOverrideList.AutoThresholdPausing, "Auto Threshold Pausing"),
@@ -119,6 +120,10 @@ public class PerformanceConfigurationManager
             {
                 case PairOverrideList.PairVisibility:
                     notes.UIDsToOverrideVisibility = updated;
+                    if (add)
+                    {
+                        pair?.SetTemporaryAppearanceFilter(null);
+                    }
                     break;
                 case PairOverrideList.ModFiltering:
                     notes.UIDsToOverrideFilter = updated;
@@ -149,8 +154,13 @@ public class PerformanceConfigurationManager
             {
                 _mediator.Publish(new FilteringSettingChangeMessage(PairUidOrAlias: user.UID));
             }
-
-            return true;
         }
+
+        if (list == PairOverrideList.PairVisibility)
+        {
+            _mediator.Publish(new VisibilityOverridesChangedMessage());
+        }
+
+        return true;
     }
 }

@@ -44,6 +44,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
     private readonly Task _unpausePairTask;
     private readonly ConcurrentDictionary<string, byte> _initializingPairs = new(StringComparer.Ordinal);
     private bool _isConnected = false;
+    private volatile bool _filterDirectPairsTemporarily;
     private bool _isZoning = false;
 
     public PairManager(ILogger<PairManager> logger, PairFactory pairFactory, MareConfigService configurationService, DalamudUtilService dalamudUtilService,
@@ -411,6 +412,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
 
         var previous = pair.UserPair;
         pair.UserPair = dto;
+        UpdateTemporaryAppearanceFilter(pair);
         if (pair.IsOnline && (previous.OwnPermissions != dto.OwnPermissions || previous.OtherPermissions != dto.OtherPermissions))
         {
             pair.ReapplyCachedData();
@@ -430,6 +432,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
             pair.UserPair.IndividualPairStatus = dto.IndividualPairStatus;
             pair.UserPair.OwnPermissions = dto.OwnPermissions;
             pair.UserPair.OtherPermissions = dto.OtherPermissions;
+            UpdateTemporaryAppearanceFilter(pair);
             pair.ReapplyCachedData();
         }
 
@@ -459,6 +462,53 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         _identToUserPairs.Clear();
         _initializingPairs.Clear();
         RecreateLazy();
+    }
+
+    internal void GetVisibleDirectPairs(HashSet<ulong> contentIds)
+    {
+        contentIds.Clear();
+        if (!_isConnected)
+        {
+            return;
+        }
+
+        foreach (var (contentId, ident) in _dalamudUtilService.GetVisiblePlayerIdents())
+        {
+            if (_identToUserPairs.TryGetValue(ident, out var pair) && pair.IsBidirectionalPair)
+            {
+                contentIds.Add(contentId);
+            }
+        }
+    }
+
+    internal bool SetTemporaryAppearanceFilters(ReadOnlySpan<ulong> contentIds, bool includeDirectPairs, string? reason = null)
+    {
+        if (!_isConnected || _applicationStopping.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        _filterDirectPairsTemporarily = includeDirectPairs;
+        reason = reason?.Trim() ?? string.Empty;
+        foreach (var (contentId, ident) in _dalamudUtilService.GetVisiblePlayerIdents())
+        {
+            if (_identToUserPairs.TryGetValue(ident, out var pair))
+            {
+                UpdateTemporaryAppearanceFilter(pair, contentIds.Contains(contentId), reason);
+            }
+        }
+
+        return true;
+    }
+
+    private void UpdateTemporaryAppearanceFilter(Pair pair, bool? requested = null, string? reason = null)
+    {
+        bool filtered = (requested ?? pair.IsTemporarilyFiltered) && (_filterDirectPairsTemporarily || !pair.IsBidirectionalPair);
+        var filter = filtered ? reason ?? pair.TemporaryAppearanceFilterReason : null;
+        if (!requested.HasValue || !string.Equals(filter, pair.TemporaryAppearanceFilterReason, StringComparison.Ordinal))
+        {
+            pair.SetTemporaryAppearanceFilter(filter);
+        }
     }
 
     public IEnumerable<Pair> EnumerateOnlinePairs() => _identToUserPairs.Select(entry => entry.Value);
@@ -539,7 +589,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         RecreateLazy();
     }
 
-    private static void RemoveGroupFromPair(Pair pair, string groupId)
+    private void RemoveGroupFromPair(Pair pair, string groupId)
     {
         var data = pair.UserPair;
         var index = data.Groups.IndexOf(groupId);
@@ -556,6 +606,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
             groups,
             data.OwnPermissions,
             data.OtherPermissions);
+        UpdateTemporaryAppearanceFilter(pair);
     }
 
     public void RemoveGroup(GroupData data)
@@ -651,6 +702,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         }
 
         pair.UserPair.OtherPermissions = dto.Permissions;
+        UpdateTemporaryAppearanceFilter(pair);
 
         Logger.LogTrace("Paused: {paused}, Anims: {anims}, Sounds: {sounds}, VFX: {vfx}",
             pair.UserPair.OtherPermissions.IsPaused(),
@@ -683,6 +735,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         }
 
         pair.UserPair.OwnPermissions = dto.Permissions;
+        UpdateTemporaryAppearanceFilter(pair);
 
         Logger.LogTrace("Paused: {paused}, Anims: {anims}, Sounds: {sounds}, VFX: {vfx}",
             pair.UserPair.OwnPermissions.IsPaused(),
@@ -737,6 +790,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         if (_allClientPairs.TryGetValue(dto.User, out var pair))
         {
             pair.UserPair.IndividualPairStatus = dto.IndividualPairStatus;
+            UpdateTemporaryAppearanceFilter(pair);
             RecreateLazy();
         }
     }
@@ -879,7 +933,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
             return;
         }
 
-        if (pair.CachedPlayer != null)
+        if (!change.IsVisible || pair.CachedPlayer != null)
         {
             UpdatePairVisibility(pair, change.IsVisible);
         }

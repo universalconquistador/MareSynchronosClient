@@ -309,11 +309,23 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         return (shouldHighlight, highlightColor);
     }
 
-    public static void AttachPairNameToolTip(AppearanceFilterReason filterReasons, string? actions = null)
+    private static string GetAppearanceFilterText(AppearanceFilterReason filterReasons, string? temporaryReason)
+    {
+        if (!filterReasons.HasFlag(AppearanceFilterReason.Temporary) || string.IsNullOrEmpty(temporaryReason))
+        {
+            return filterReasons.ToString();
+        }
+
+        var otherReasons = filterReasons & ~AppearanceFilterReason.Temporary;
+
+        return otherReasons == AppearanceFilterReason.None ? temporaryReason : $"{otherReasons}, {temporaryReason}";
+    }
+
+    public static void AttachPairNameToolTip(Pair pair, AppearanceFilterReason filterReasons, string? actions = null)
     {
         if (filterReasons != AppearanceFilterReason.None && ImGui.IsItemHovered())
         {
-            var reasons = filterReasons.ToString();
+            var reasons = GetAppearanceFilterText(filterReasons, pair.TemporaryAppearanceFilterReason);
             var message = $"Appearance is being filtered ({reasons})";
             if (actions == null)
             {

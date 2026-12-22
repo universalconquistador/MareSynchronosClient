@@ -217,6 +217,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     public override void OnOpen()
     {
         _displayLimitsDirty = true;
+        _ipcManager.Tweaks.Refresh();
         _nextAuthTokenTitleUpdate = 0;
         _gatewayLoadRequested = false;
         _uiShared.ResetOAuthTasksState();
@@ -243,6 +244,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         General,
         Pairing,
         Performance,
+        Tweaks,
         Viewer,
         Analysis,
         Hub,
@@ -266,6 +268,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             new(SettingsNav.General, "Interface", DrawInterfaceSettings, FontAwesomeIcon.Display),
             new(SettingsNav.Pairing, "Sync Settings", DrawSyncSettings, FontAwesomeIcon.Link),
             new(SettingsNav.Performance, "Performance", DrawPerformanceSettings, FontAwesomeIcon.TachometerAlt),
+            new(SettingsNav.Tweaks, "Tweaks", () => _ipcManager.Tweaks.OpenSettings(UiSharedService.CtrlPressed()), FontAwesomeIcon.SlidersH) { Shortcut = GetTweaksButton },
         }),
         ("Character", new List<UiNav.NavItem<SettingsNav>>
         {
@@ -328,7 +331,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         ImGuiHelpers.ScaledDummy(5);
 
         // we could have 'out' the selected item, but it was messy to keep state in ImGui when we wanted to be able to "link" to other windows
-        _selectedNavItem = UiNav.DrawSidebar(_theme, "Settings", NavItems, _selectedNavItem, widthPx: 240f, iconFont: _uiShared.IconFont);
+        _selectedNavItem = UiNav.DrawSidebar(_theme, "Settings", NavItems, _selectedNavItem, widthPx: 240f, iconFont: _uiShared.IconFont, scrollable: true);
 
         var panePad = UiScale.ScaledFloat(_theme.PanelPad);
         var paneGap = UiScale.ScaledFloat(_theme.PanelGap);
