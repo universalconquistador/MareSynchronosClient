@@ -277,6 +277,15 @@ public partial class SettingsUi
             "A lower number may help smooth loading and prevent lag/lockups for PCs with modest specs.");
 
         ImGuiHelpers.ScaledDummy(5f);
+        _uiShared.HeaderText("Behavior");
+        bool includeTemporarySettings = config.IncludeTemporaryPenumbraSettings;
+        if (ImGui.Checkbox("Include temporary settings for Penumbra mod options", ref includeTemporarySettings))
+        {
+            config.IncludeTemporaryPenumbraSettings = includeTemporarySettings;
+            _configService.Save();
+        }
+        ImGuiHelpers.ScaledDummy(5f);
+
         _uiShared.HeaderText("Experimental");
         bool redraw = config.ExperimentalRedrawEnabled;
         using (ImRaii.Disabled(config.DebugDisableExperimentalRedrawHooks))

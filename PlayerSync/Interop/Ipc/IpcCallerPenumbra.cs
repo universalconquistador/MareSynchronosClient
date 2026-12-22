@@ -2,6 +2,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc.Exceptions;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using Luna;
+using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Configuration;
@@ -20,6 +21,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly IDalamudPluginInterface _pi;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly MareMediator _mareMediator;
+    private readonly MareConfigService _configService;
     private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private bool _shownPenumbraUnavailable = false;
     private string? _penumbraModDirectory;
@@ -62,11 +64,12 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private Func<nint, nint>? _actorFromDrawObject;
 
     public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator,
-        PerformanceConfigurationManager performanceConfigurationManager) : base(logger, mareMediator)
+        MareConfigService configService, PerformanceConfigurationManager performanceConfigurationManager) : base(logger, mareMediator)
     {
         _pi = pi;
         _dalamudUtil = dalamudUtil;
         _mareMediator = mareMediator;
+        _configService = configService;
         _performanceConfigurationManager = performanceConfigurationManager;
         _penumbraInit = Initialized.Subscriber(pi, PenumbraInit);
         _penumbraDispose = Disposed.Subscriber(pi, PenumbraDispose);
@@ -95,7 +98,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
             {
                 _mareMediator.Publish(new PenumbraModSettingChangedMessage());
             }
-            else if (change == ModSettingChange.Setting)
+            else if (change == ModSettingChange.Setting || (change == ModSettingChange.TemporarySetting && _configService.Current.IncludeTemporaryPenumbraSettings))
             {
                 _mareMediator.Publish(new PenumbraModOptionChangedMessage());
             }
