@@ -309,24 +309,39 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         return (shouldHighlight, highlightColor);
     }
 
-    private static string GetAppearanceFilterText(AppearanceFilterReason filterReasons, string? temporaryReason)
+    internal static readonly (CharacterDataFilterReason Reason, string Name)[] FilteringFeatures =
+    [
+        (CharacterDataFilterReason.None, "All features"),
+        (CharacterDataFilterReason.Ipc, "IPC filter"),
+        (CharacterDataFilterReason.Manual, "Manual filter"),
+        (CharacterDataFilterReason.Temporary, "Temporary filter"),
+        (CharacterDataFilterReason.Threshold, "Auto Threshold Pausing"),
+        (CharacterDataFilterReason.ModFiltering, "Mod Filtering")
+    ];
+
+    internal static string GetAppearanceFilterText(CharacterDataFilterReason filterReasons, string? temporaryReason)
     {
-        if (!filterReasons.HasFlag(AppearanceFilterReason.Temporary) || string.IsNullOrEmpty(temporaryReason))
+        var text = string.Empty;
+        foreach (var (reason, name) in FilteringFeatures)
         {
-            return filterReasons.ToString();
+            if ((filterReasons & reason) == CharacterDataFilterReason.None)
+            {
+                continue;
+            }
+
+            var label = reason == CharacterDataFilterReason.Temporary && !string.IsNullOrEmpty(temporaryReason) ? temporaryReason : name;
+            text = text.Length == 0 ? label : $"{text}, {label}";
         }
 
-        var otherReasons = filterReasons & ~AppearanceFilterReason.Temporary;
-
-        return otherReasons == AppearanceFilterReason.None ? temporaryReason : $"{otherReasons}, {temporaryReason}";
+        return text;
     }
 
-    public static void AttachPairNameToolTip(Pair pair, AppearanceFilterReason filterReasons, string? actions = null)
+    public static void AttachPairNameToolTip(Pair pair, CharacterDataFilterReason filterReasons, string? actions = null)
     {
-        if (filterReasons != AppearanceFilterReason.None && ImGui.IsItemHovered())
+        if ((filterReasons != CharacterDataFilterReason.None || pair.HasFilteredFiles) && ImGui.IsItemHovered())
         {
-            var reasons = GetAppearanceFilterText(filterReasons, pair.TemporaryAppearanceFilterReason);
-            var message = $"Appearance is being filtered ({reasons})";
+            var message = filterReasons == CharacterDataFilterReason.None ? "Some mod files are filtered."
+                : $"Appearance is being filtered ({GetAppearanceFilterText(filterReasons, pair.TemporaryAppearanceFilterReason)})";
             if (actions == null)
             {
                 ImGui.SetTooltip(message);
@@ -343,9 +358,9 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         }
     }
 
-    public (bool Enabled, uint Color) GetPairNameColorForUiList(Pair pair, AppearanceFilterReason filterReasons = AppearanceFilterReason.None)
+    public (bool Enabled, uint Color) GetPairNameColorForUiList(Pair pair, CharacterDataFilterReason filterReasons = CharacterDataFilterReason.None)
     {
-        if (filterReasons != AppearanceFilterReason.None)
+        if (filterReasons != CharacterDataFilterReason.None)
         {
             return (true, ImGui.GetColorU32(ImGuiCol.TextDisabled));
         }

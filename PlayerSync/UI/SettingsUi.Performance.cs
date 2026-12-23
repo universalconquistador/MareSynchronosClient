@@ -80,6 +80,7 @@ public partial class SettingsUi
             {
                 _playerPerformanceConfigService.Current.TextureCompressionMode = textureCompressionMode;
                 _playerPerformanceConfigService.Save();
+                Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Resources));
             }
             _uiShared.DrawHelpText("Downloads and applies the exact textures uploaded by other players, even if uncompressed.\nThis is the the same behavior as before server compression was introduced.\n\nThis choice uses more bandwidth, storage, and VRAM.");
 
@@ -87,6 +88,7 @@ public partial class SettingsUi
             {
                 _playerPerformanceConfigService.Current.TextureCompressionMode = textureCompressionMode;
                 _playerPerformanceConfigService.Save();
+                Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Resources));
             }
             _uiShared.DrawHelpText("Downloads and applies automatically-compressed versions of other players' uncompressed textures, unless the original texture has already been downloaded.\n\nThis choice saves bandwidth, storage, and VRAM, but only with new downloads.");
 
@@ -94,6 +96,7 @@ public partial class SettingsUi
             {
                 _playerPerformanceConfigService.Current.TextureCompressionMode = textureCompressionMode;
                 _playerPerformanceConfigService.Save();
+                Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Resources));
             }
             _uiShared.DrawHelpText("Downloads and applies automatically-compressed versions of other players' uncompressed textures.\n\nThis choice saves the most bandwidth, storage, and VRAM, but it does not clear out any uncompressed textures that have been already downloaded.");
         }
@@ -169,13 +172,9 @@ public partial class SettingsUi
         {
             _playerPerformanceConfigService.Current.AutoPausePlayersExceedingThresholds = autoPause;
             _playerPerformanceConfigService.Save();
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Performance));
             if (!autoPause)
             {
-                foreach (var pair in _pairManager.EnumerateOnlinePairs().Where(pair => pair.IsFilteredByThreshold))
-                {
-                    Mediator.Publish(new ReapplyCachedPairDataMessage(pair, ForceApplyMods: false, DoAppearanceChecking: true));
-                }
-
                 Mediator.Publish(new UnpauseByReasonMessage(PauseReason.ThresholdVram, PauseReason.ThresholdTriangles));
             }
         }
@@ -187,6 +186,7 @@ public partial class SettingsUi
             {
                 _playerPerformanceConfigService.Current.FilterPairDataExceedingThresholds = filterPairData;
                 _playerPerformanceConfigService.Save();
+                Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Performance));
             }
             _uiShared.DrawHelpText("Filters appearance mod data while a pair exceeds either threshold. Other addons still sync. A later glam within thresholds will still apply.");
             if (ImGui.Checkbox("Warn when an automatic performance threshold is triggered", ref notifyOnPause))
@@ -199,6 +199,7 @@ public partial class SettingsUi
             {
                 _playerPerformanceConfigService.Current.AutoPausePlayersWithPreferredPermissionsExceedingThresholds = autoPauseEveryone;
                 _playerPerformanceConfigService.Save();
+                Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Performance));
             }
             _uiShared.DrawHelpText("Applies the selected action to pairs with preferred permissions as well.");
             var vramAuto = _playerPerformanceConfigService.Current.VRAMSizeAutoPauseThresholdMiB;
@@ -209,6 +210,7 @@ public partial class SettingsUi
                 _playerPerformanceConfigService.Current.VRAMSizeAutoPauseThresholdMiB = vramAuto;
                 _playerPerformanceConfigService.Save();
             }
+            RefreshThresholdsAfterEdit();
             ImGui.SameLine();
             ImGui.Text("(MiB)");
             _uiShared.DrawHelpText("VRAM usage above this limit triggers the selected action." + UiSharedService.TooltipSeparator + "Default: 550 MiB");
@@ -218,6 +220,7 @@ public partial class SettingsUi
                 _playerPerformanceConfigService.Current.TrisAutoPauseThresholdThousands = trisAuto;
                 _playerPerformanceConfigService.Save();
             }
+            RefreshThresholdsAfterEdit();
             ImGui.SameLine();
             ImGui.Text("(thousand triangles)");
             _uiShared.DrawHelpText("Triangle count above this limit triggers the selected action." + UiSharedService.TooltipSeparator + "Default: 250 thousand");
@@ -271,27 +274,19 @@ public partial class SettingsUi
         {
             _playerPerformanceConfigService.Current.AutoPausePlayersExceedingHeightThresholds = shouldPauseHeight;
             _playerPerformanceConfigService.Save();
-            if (shouldPauseHeight)
-            {
-                Mediator.Publish(new FilteringSettingChangeMessage());
-            }
-            else
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Performance));
+            if (!shouldPauseHeight)
             {
                 Mediator.Publish(new UnpauseByReasonMessage(PauseReason.ThresholdHeight));
             }
         }
-        UiSharedService.ColorTextWrapped("Toggle this feature off/on again after changing values to refresh pairs immediately.", ImGuiColors.DalamudRed);
 
         if (ImGui.Checkbox("Don't auto pause direct pairs exceeding thresholds", ref noAutoPausePairs))
         {
             _playerPerformanceConfigService.Current.NoAutoPauseDirectPairs = noAutoPausePairs;
             _playerPerformanceConfigService.Save();
-            if (!noAutoPausePairs && shouldPauseHeight)
-            {
-                Mediator.Publish(new FilteringSettingChangeMessage());
-            }
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Performance));
         }
-
         if (ImGui.Checkbox("Warn when automatically pausing a pair##height", ref notifyOnPausedHeightThreshold))
         {
             _playerPerformanceConfigService.Current.WarnOnPausedAutoHeightExceedingThreshold = notifyOnPausedHeightThreshold;
@@ -335,6 +330,7 @@ public partial class SettingsUi
                 _playerPerformanceConfigService.Current.MaxHeightMultiplier = maxHeightMultiplier;
                 _playerPerformanceConfigService.Save();
             }
+            RefreshThresholdsAfterEdit();
             ImGui.SameLine();
             ImGui.TextUnformatted("their normal max height.");
         }
@@ -343,6 +339,7 @@ public partial class SettingsUi
         {
             _playerPerformanceConfigService.Current.MaxHeightManual = maxHeightManual;
             _playerPerformanceConfigService.Save();
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Performance));
         }
         _uiShared.DrawHelpText("This will effectivley pause all players beyond a specified height.");
 
@@ -361,6 +358,7 @@ public partial class SettingsUi
             // Feet
             ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
             changedImperial |= ImGui.InputInt("##maxFeet", ref _maxHeightFeet);
+            RefreshThresholdsAfterEdit();
             ImGui.SameLine();
             ImGui.TextUnformatted("feet");
 
@@ -369,6 +367,7 @@ public partial class SettingsUi
             // Inches
             ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
             changedImperial |= ImGui.InputInt("##maxInches", ref _maxHeightInches);
+            RefreshThresholdsAfterEdit();
             ImGui.SameLine();
             ImGui.TextUnformatted("inches or");
 
@@ -377,6 +376,7 @@ public partial class SettingsUi
             // Centimeters
             ImGui.SetNextItemWidth(40 * ImGuiHelpers.GlobalScale);
             changedMetric |= ImGui.InputInt("##maxCm", ref _maxHeightCm);
+            RefreshThresholdsAfterEdit();
             ImGui.SameLine();
             ImGui.TextUnformatted("cm");
 
@@ -460,6 +460,14 @@ public partial class SettingsUi
                     _displayLimitsDirty = true;
                 }
             }
+        }
+    }
+
+    private void RefreshThresholdsAfterEdit()
+    {
+        if (ImGui.IsItemDeactivatedAfterEdit())
+        {
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Performance));
         }
     }
 }

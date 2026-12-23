@@ -201,7 +201,7 @@ public partial class SettingsUi
         {
             config.ZoneSyncFilterSounds = filterSounds;
             _zoneSyncConfigService.Save();
-            Mediator.Publish(new FilteringSettingChangeMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.ZoneSync));
         }
         _uiShared.DrawHelpText("Prevent the loading of modded sounds for players only paired via ZoneSync.");
 
@@ -209,7 +209,7 @@ public partial class SettingsUi
         {
             config.ZoneSyncFilterVfx = filterVfx;
             _zoneSyncConfigService.Save();
-            Mediator.Publish(new FilteringSettingChangeMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.ZoneSync));
         }
         _uiShared.DrawHelpText("Prevent the loading of modded VFX for players only paired via ZoneSync.");
 
@@ -217,7 +217,7 @@ public partial class SettingsUi
         {
             config.ZoneSyncFilterAnimations = filterAnimations;
             _zoneSyncConfigService.Save();
-            Mediator.Publish(new FilteringSettingChangeMessage());
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.ZoneSync));
         }
         _uiShared.DrawHelpText("Prevent the loading of modded animations for players only paired via ZoneSync.");
 
@@ -415,6 +415,7 @@ public partial class SettingsUi
         {
             _configService.Current.EnableValidationChecks = filterInvalidFiles;
             _configService.Save();
+            Mediator.Publish(new FilteringSettingChangeMessage(FilteringType.Resources));
         }
         _uiShared.DrawHelpText("Checks incoming files for issues that are known to cause crashes." + UiSharedService.TooltipSeparator +
             "Files filtered to prevent crashing will be noted as Warnings in the Dalamud log.");

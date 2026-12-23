@@ -44,15 +44,6 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
     private string _filteredPairFilter = string.Empty;
     private bool _pinuserprofiles = false;
 
-    private static readonly (AppearanceFilterReason Reason, string Name)[] FilteringFeatures =
-    [
-        (AppearanceFilterReason.None, "All features"),
-        (AppearanceFilterReason.Ipc, "IPC filter"),
-        (AppearanceFilterReason.Temporary, "Temporary filter"),
-        (AppearanceFilterReason.Threshold, "Auto Threshold Pausing"),
-        (AppearanceFilterReason.ModFiltering, "Mod Filtering")
-    ];
-
     public PairAnalysisViewerUI(ILogger<PairAnalysisViewerUI> logger, MareMediator mediator, PerformanceCollectorService performanceCollector,
         UiSharedService uiSharedService, PairManager pairManager, PlayerPerformanceConfigService playerPerformanceConfigService, ServerConfigurationManager serverConfigurationManager,
         ApiController apiController, DalamudUtilService dalamudUtilService, UiTheme theme) : base(logger, mediator, "Pair Analysis Viewer", performanceCollector)
@@ -535,7 +526,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     // Button options Column
                     ImGui.TableSetColumnIndex(8);
                     ImGui.AlignTextToFramePadding();
-                    if (filterReasons != AppearanceFilterReason.None)
+                    if (filterReasons != CharacterDataFilterReason.None)
                     {
                         using (ImRaii.Disabled(!pair.CanForceLoadAppearance || !UiSharedService.CtrlPressed()))
                         {
@@ -660,13 +651,13 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
         ImGui.Separator();
 
         string? selectedReason = null;
-        var selectedFeature = AppearanceFilterReason.None;
+        var selectedFeature = CharacterDataFilterReason.None;
         if (filtered)
         {
             UiSharedService.TextWrapped("This shows pairs whose appearance is currently filtered.");
             UiSharedService.TextWrapped("Load restores their appearance without adding overrides. Automatic filters can apply again.");
             ImGuiHelpers.ScaledDummy(2f);
-            selectedFeature = _uiSharedService.DrawPairFilters("pairAnalysisFilteredFeature", ref _filteredPairFilter, FilteringFeatures, static feature => feature.Name).Reason;
+            selectedFeature = _uiSharedService.DrawPairFilters("pairAnalysisFilteredFeature", ref _filteredPairFilter, UiSharedService.FilteringFeatures, feature => feature.Name).Reason;
         }
         else
         {
@@ -703,20 +694,12 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
             string reason;
             if (filtered)
             {
-                if (filterReasons == AppearanceFilterReason.None || (selectedFeature != AppearanceFilterReason.None && !filterReasons.HasFlag(selectedFeature)))
+                if (filterReasons == CharacterDataFilterReason.None || (selectedFeature != CharacterDataFilterReason.None && !filterReasons.HasFlag(selectedFeature)))
                 {
                     continue;
                 }
 
-                reason = string.Empty;
-                foreach (var (feature, name) in FilteringFeatures)
-                {
-                    if ((filterReasons & feature) != AppearanceFilterReason.None)
-                    {
-                        var label = feature == AppearanceFilterReason.Temporary && pair.TemporaryAppearanceFilterReason is { Length: > 0 } temporaryReason ? temporaryReason : name;
-                        reason = reason.Length == 0 ? label : $"{reason}, {label}";
-                    }
-                }
+                reason = UiSharedService.GetAppearanceFilterText(filterReasons, pair.TemporaryAppearanceFilterReason);
             }
             else
             {

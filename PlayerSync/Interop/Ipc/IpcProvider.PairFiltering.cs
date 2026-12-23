@@ -22,12 +22,12 @@ public partial class IpcProvider
         {
             var reasons = pair.AppearanceFilterReasons;
             string ident = pair.HashedCID;
-            if (reasons == AppearanceFilterReason.None || string.IsNullOrEmpty(ident))
+            if (reasons == CharacterDataFilterReason.None || string.IsNullOrEmpty(ident))
             {
                 continue;
             }
 
-            var type = reasons.HasFlag(AppearanceFilterReason.ModFiltering) ? PairFilterType.ModFiltering : PairFilterType.Adaptive;
+            var type = reasons.HasFlag(CharacterDataFilterReason.ModFiltering) ? PairFilterType.ModFiltering : PairFilterType.Adaptive;
             filtered.Add((pair.UserData.UID, ident, type));
         }
 
@@ -63,7 +63,7 @@ public partial class IpcProvider
             return pair.IpcFilter == type;
         }
 
-        pair.ReapplyCachedData(forced: true, doAppearanceChecking: true);
+        pair.ReapplyCachedData();
 
         return true;
     }

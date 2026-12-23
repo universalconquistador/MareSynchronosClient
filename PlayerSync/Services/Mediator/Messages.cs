@@ -38,7 +38,7 @@ public record GposeStartMessage : SameThreadMessage;
 public record GposeEndMessage : MessageBase;
 public record CutsceneEndMessage : MessageBase;
 public record ResumeSyncMessage : MessageBase;
-public record FilteringSettingChangeMessage(FilteringType Type = FilteringType.All, string? PairUidOrAlias = null) : MessageBase;
+public record FilteringSettingChangeMessage(FilteringType Type = FilteringType.All) : MessageBase;
 public record VisibilityOverridesChangedMessage : MessageBase;
 public record UnpauseByReasonMessage(PauseReason Reason, PauseReason? OtherReason = null) : MessageBase;
 public record CutsceneFrameworkUpdateMessage : SameThreadMessage;
@@ -70,7 +70,7 @@ public record ResumeScanMessage(string Source) : MessageBase;
 public record NotificationMessage
     (string Title, string Message, NotificationType Type, TimeSpan? TimeShownOnScreen = null, string? UpdatedStageFilename = null, string? UpdatedStageId = null) : MessageBase;
 public record SendCharacterSelectNameNotificationsChangedMessage(bool Enabled) : SameThreadMessage;
-public record ReapplyCachedPairDataMessage(Pair Pair, bool ForceApplyMods = true, bool DoAppearanceChecking = false, AppearanceLoadMode LoadMode = AppearanceLoadMode.Normal) : MessageBase;
+public record ReapplyCachedPairDataMessage(Pair Pair, bool ForceApplyMods = false, AppearanceLoadMode LoadMode = AppearanceLoadMode.Normal) : MessageBase;
 public record CreateCacheForObjectMessage(GameObjectHandler ObjectToCreateFor) : SameThreadMessage;
 public record CreateCacheForEverythingMessage() : MessageBase;
 public record ClearCacheForObjectMessage(GameObjectHandler ObjectToCreateFor) : SameThreadMessage;

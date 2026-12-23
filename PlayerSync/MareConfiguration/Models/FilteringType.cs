@@ -4,5 +4,8 @@ public enum FilteringType
 {
     All,
     ModFiltering,
-    Teleports
+    Teleports,
+    ZoneSync,
+    Resources,
+    Performance
 }

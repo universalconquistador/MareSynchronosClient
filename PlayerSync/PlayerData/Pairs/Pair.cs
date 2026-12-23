@@ -27,7 +27,8 @@ public class Pair
 
     private volatile UserFullPairDto _userPair;
     private volatile string? _ident;
-    private volatile bool _manualThresholdFilter;
+    private volatile bool _manualFilter;
+    private int _filterVersion;
     private volatile string? _temporaryAppearanceFilterReason;
     private bool? _hasProfile = null;
 
@@ -45,6 +46,7 @@ public class Pair
 
     public bool HasCachedPlayer => CachedPlayer != null && !string.IsNullOrEmpty(CachedPlayer.PlayerName) && IsOnline;
     public bool HasDataHandler => DataHandler != null;
+    internal CharacterData? ReceivedData => DataHandler?.ReceivedData;
     public bool HasCachedData => DataHandler?.HasCachedData ?? false;
     public IndividualPairStatus IndividualPairStatus => UserPair.IndividualPairStatus;
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
@@ -71,19 +73,36 @@ public class Pair
     }
 
     public bool IsPaused => UserPair.OwnPermissions.IsPaused();
-    public bool IsFilteredByThreshold => DataHandler?.IsFilteredByThreshold ?? false;
-    public bool IsAppearanceFiltered => AppearanceFilterReasons != AppearanceFilterReason.None;
-    public AppearanceFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? AppearanceFilterReason.None;
+    internal int FilterVersion => Volatile.Read(ref _filterVersion);
+    internal bool HasFilteredFiles => DataHandler?.HasFilteredFiles == true;
+    public bool IsAppearanceFiltered => AppearanceFilterReasons != CharacterDataFilterReason.None;
+    public CharacterDataFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? CharacterDataFilterReason.None;
     private bool CanApplyAppearance => IsOnline && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
     private bool CanChangeAppearance => IsVisible && CanApplyAppearance;
-    public bool IsManuallyFiltered => _manualThresholdFilter;
+    public bool IsManuallyFiltered => _manualFilter;
     internal bool IsTemporarilyFiltered => _temporaryAppearanceFilterReason != null;
     internal string? TemporaryAppearanceFilterReason => _temporaryAppearanceFilterReason;
     public bool CanFilterAppearance => HasAppliedUnfilteredAppearance && !IsAppearanceFiltered && !IsManuallyFiltered && CanChangeAppearance;
     public bool CanForceLoadAppearance => IsAppearanceFiltered && CanChangeAppearance;
     public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
-    public PairFilterType IpcFilter => _serverConfigurationManager.CurrentNotesStorage().IpcPairFilters.GetValueOrDefault(UserData.UID);
-    public bool ShouldFilterMods => IpcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
+    public PairFilterType IpcFilter
+    {
+        get
+        {
+            var notes = _serverConfigurationManager.CurrentNotesStorage();
+            var type = notes.IpcPairFilters.GetValueOrDefault(UserData.UID);
+
+            return type switch
+            {
+                PairFilterType.ModFiltering when PerformanceConfigurationManager.HasOverride(notes.UIDsToOverrideFilter, UserData) => PairFilterType.None,
+                PairFilterType.Adaptive when PerformanceConfigurationManager.HasOverride(notes.UIDsToOverrideVisibility, UserData) => PairFilterType.None,
+                _ => type
+            };
+        }
+    }
+
+    internal bool ShouldFilterMods(PairFilterType ipcFilter) => ipcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
+    internal bool ShouldReapplyModFilter => HasDataApplicationTaskRunning || ShouldFilterMods(IpcFilter) != AppearanceFilterReasons.HasFlag(CharacterDataFilterReason.ModFiltering);
     public bool ShouldReapplyTeleportFilter => DataHandler?.HasFilterableTeleports == true && !BypassesModFiltering;
     public bool BypassesModFiltering
     {
@@ -101,7 +120,6 @@ public class Pair
     public string PairUIDName => $"{UserData.UID}:{(string.IsNullOrWhiteSpace(PlayerName) ? "NULLPLAYER" : PlayerName)}";
     public ConcurrentDictionary<string, string> ActiveCompressionRedirects => DataHandler?.ActiveCompressionRedirects ?? [];
     public bool HasDataApplicationTaskRunning => DataHandler?.HasDataApplicationTaskRunning ?? false;
-    public long PendingDataSequenceNumber => DataHandler?.PendingDataSequenceNumber ?? 0;
     public long LastAppliedDataBytes => DataHandler?.LastAppliedDataBytes ?? -1;
     public DateTimeOffset LastDataApplicationTime => DataHandler?.LastDataApplicationTime ?? DateTimeOffset.MinValue;
     public IReadOnlyDictionary<ObjectKind, ConcurrentDictionary<PlayerChanges, double>>? DataApplicationTiming => DataHandler?.DataApplicationTiming;
@@ -232,9 +250,9 @@ public class Pair
         return DataHandler?.GetPairPlayerChanges() ?? [];
     }
 
-    public CharacterData? GetCopyOfPairCharacterData(bool includePending = false)
+    public CharacterData? GetCopyOfPairCharacterData()
     {
-        return DataHandler?.GetCopyOfPairCharacterData(includePending: includePending);
+        return DataHandler?.GetCopyOfPairCharacterData();
     }
 
     public Task<Dictionary<ObjectKind, List<FileReplacementData>>?> TryGetMissingFileReplacementData()
@@ -252,14 +270,14 @@ public class Pair
         DataHandler?.EndDataApplcation(appId);
     }
 
-    public Task ApplyAddonPluginUpdate(OnlineUserCharaDataDto data, CancellationToken cancellationToken)
+    public Task ApplyAddonPluginUpdate(AddonPlugin plugin, CharacterData data, CancellationToken cancellationToken)
     {
         var handler = DataHandler;
-        return CachedPlayer == null || handler == null ? Task.CompletedTask : handler.HandleOptionalPluginDataAsync(data.AddonPlugin!.Value, data.CharaData, cancellationToken);
+
+        return CachedPlayer == null || handler == null ? Task.CompletedTask : handler.HandleOptionalPluginDataAsync(plugin, data, cancellationToken);
     }
 
-    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false,
-        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
+    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         var handler = DataHandler;
         if (CachedPlayer == null || handler == null)
@@ -269,14 +287,15 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, $"Cannot apply data for {PairUIDName}, no cached player exists!");
         }
 
-        return handler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, appearanceFilter, loadMode);
+        return handler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, loadMode);
     }
 
-    public void ReapplyCachedData(bool forced = false, bool doAppearanceChecking = false)
+    public void ReapplyCachedData(bool forced = false, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         if (HasCachedData)
         {
-            _mediator.Publish(new ReapplyCachedPairDataMessage(this, forced, doAppearanceChecking));
+            Interlocked.Increment(ref _filterVersion);
+            _mediator.Publish(new ReapplyCachedPairDataMessage(this, forced, loadMode));
         }
     }
 
@@ -291,7 +310,7 @@ public class Pair
         _temporaryAppearanceFilterReason = reason;
         if (wasFiltered != IsTemporarilyFiltered)
         {
-            ReapplyCachedData(doAppearanceChecking: true);
+            ReapplyCachedData();
         }
     }
 
@@ -326,8 +345,8 @@ public class Pair
             return;
         }
 
-        _manualThresholdFilter = true;
-        _mediator.Publish(new ReapplyCachedPairDataMessage(this, DoAppearanceChecking: true));
+        _manualFilter = true;
+        ReapplyCachedData();
     }
 
     public void ForceLoadAppearance(bool addOverrides = true)
@@ -337,7 +356,7 @@ public class Pair
             return;
         }
 
-        _manualThresholdFilter = false;
+        _manualFilter = false;
         SetIpcFilter(PairFilterType.None);
         if (addOverrides)
         {
@@ -345,11 +364,10 @@ public class Pair
             DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
         }
 
-        _mediator.Publish(new ReapplyCachedPairDataMessage(this, LoadMode: addOverrides ? AppearanceLoadMode.WithOverrides : AppearanceLoadMode.Once));
+        ReapplyCachedData(loadMode: addOverrides ? AppearanceLoadMode.WithOverrides : AppearanceLoadMode.Once);
     }
 
-    public Task ApplyCachedDataAync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false,
-        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
+    public Task ApplyCachedDataAsync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         var handler = DataHandler;
         if (CachedPlayer == null || handler == null)
@@ -359,7 +377,7 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Pair was in an invalid state during cached data application");
         }
 
-        return handler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, loadMode);
+        return handler.ApplyCachedCharacterDataAsync(applicationBase, topLevelToken, forceApplyCustomization, loadMode);
     }
 
     public void MarkOnline(string ident)
@@ -408,7 +426,7 @@ public class Pair
         // data handler cleanup still needs the cached character for reverting, so do this one first
         var dataHandler = DataHandler;
         DataHandler = null;
-        _manualThresholdFilter = false;
+        _manualFilter = false;
         _temporaryAppearanceFilterReason = null;
         try
         {

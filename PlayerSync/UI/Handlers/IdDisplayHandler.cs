@@ -116,7 +116,7 @@ public class IdDisplayHandler
             var (textIsUid, playerText) = GetPlayerText(pair);
 
             var filterReasons = pair.AppearanceFilterReasons;
-            bool isAppearanceFiltered = filterReasons != AppearanceFilterReason.None;
+            bool isAppearanceFiltered = filterReasons != CharacterDataFilterReason.None;
             var (usePairColor, pairColor) = _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
 
             bool truncated;
@@ -158,7 +158,7 @@ public class IdDisplayHandler
                 {
                     var actions = "Left click to switch between UID display and nick" + Environment.NewLine + "Right click to change nick for " + pair.UserData.AliasOrUID
                         + Environment.NewLine + "Middle Mouse Button to open their profile in a separate window";
-                    UiSharedService.AttachToolTip(truncated ? playerText + UiSharedService.TooltipSeparator + actions : actions);
+                    UiSharedService.AttachPairNameToolTip(pair, filterReasons, truncated ? playerText + UiSharedService.TooltipSeparator + actions : actions);
                 }
                 else if (truncated)
                 {

@@ -87,8 +87,8 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         });
 
         Mediator.Subscribe<ZoneSwitchStartMessage>(this, (_) => _isZoning = true);
-        Mediator.Subscribe<CutsceneEndMessage>(this, (_) => ReapplyPairData());
-        Mediator.Subscribe<FilteringSettingChangeMessage>(this, msg => ReapplyPairData(msg.Type, msg.PairUidOrAlias));
+        Mediator.Subscribe<CutsceneEndMessage>(this, _ => ReapplyPairData(FilteringType.Resources));
+        Mediator.Subscribe<FilteringSettingChangeMessage>(this, msg => ReapplyPairData(msg.Type));
         Mediator.Subscribe<UnpauseByReasonMessage>(this, (msg) => _ = UnpauseByReasonAsync(msg.Reason, msg.OtherReason));
 
         _directPairsInternal = DirectPairsLazy();
@@ -307,6 +307,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         else
         {
             var data = pair.UserPair;
+            bool zoneOnly = pair.IsZoneSyncOnlyPair;
             var joined = !data.Groups.Contains(dto.GID, StringComparer.Ordinal);
             var permissionsChanged = data.OwnPermissions != dto.SelfToOtherPermissions || data.OtherPermissions != dto.OtherToSelfPermissions;
             if (joined || permissionsChanged)
@@ -342,11 +343,12 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
 
                     return;
                 }
+            }
 
-                if (pair.IsOnline)
-                {
-                    pair.ReapplyCachedData();
-                }
+            if (permissionsChanged || zoneOnly != pair.IsZoneSyncOnlyPair)
+            {
+                UpdateTemporaryAppearanceFilter(pair);
+                pair.ReapplyCachedData();
             }
         }
 
@@ -410,10 +412,12 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
             return;
         }
 
+        bool zoneOnly = pair.IsZoneSyncOnlyPair;
         var previous = pair.UserPair;
         pair.UserPair = dto;
         UpdateTemporaryAppearanceFilter(pair);
-        if (pair.IsOnline && (previous.OwnPermissions != dto.OwnPermissions || previous.OtherPermissions != dto.OtherPermissions))
+        if (previous.OwnPermissions != dto.OwnPermissions || previous.OtherPermissions != dto.OtherPermissions
+            || previous.IndividualPairStatus != dto.IndividualPairStatus || zoneOnly != pair.IsZoneSyncOnlyPair)
         {
             pair.ReapplyCachedData();
         }
@@ -598,6 +602,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
             return;
         }
 
+        bool zoneOnly = pair.IsZoneSyncOnlyPair;
         var groups = data.Groups.ToList();
         groups.RemoveAt(index);
         pair.UserPair = new UserFullPairDto(
@@ -607,6 +612,10 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
             data.OwnPermissions,
             data.OtherPermissions);
         UpdateTemporaryAppearanceFilter(pair);
+        if (pair.IsPaired && zoneOnly != pair.IsZoneSyncOnlyPair)
+        {
+            pair.ReapplyCachedData();
+        }
     }
 
     public void RemoveGroup(GroupData data)
@@ -638,6 +647,11 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         if (groupId == null)
         {
             pair.UserPair.IndividualPairStatus = API.Data.Enum.IndividualPairStatus.None;
+            if (pair.IsPaired)
+            {
+                UpdateTemporaryAppearanceFilter(pair);
+                pair.ReapplyCachedData();
+            }
         }
         else
         {
@@ -789,8 +803,14 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
     {
         if (_allClientPairs.TryGetValue(dto.User, out var pair))
         {
+            bool direct = pair.IsBidirectionalPair;
             pair.UserPair.IndividualPairStatus = dto.IndividualPairStatus;
             UpdateTemporaryAppearanceFilter(pair);
+            if (direct != pair.IsBidirectionalPair)
+            {
+                pair.ReapplyCachedData();
+            }
+
             RecreateLazy();
         }
     }
@@ -852,29 +872,27 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         });
     }
 
-    private void ReapplyPairData(FilteringType type = FilteringType.All, string? pairUidOrAlias = null)
+    private void ReapplyPairData(FilteringType type)
     {
-        foreach (var pair in _allClientPairs.Values)
+        foreach (var pair in EnumerateOnlinePairs())
         {
-            if (pairUidOrAlias != null && !string.Equals(pair.UserData.UID, pairUidOrAlias, StringComparison.OrdinalIgnoreCase)  && !string.Equals(pair.UserData.Alias, pairUidOrAlias, StringComparison.OrdinalIgnoreCase))
+            if (!pair.HasCachedData || pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused())
             {
                 continue;
             }
 
-            if (type == FilteringType.Teleports)
+            bool affected = type switch
             {
-                if (pair.ShouldReapplyTeleportFilter)
-                {
-                    pair.ReapplyCachedData(forced: true);
-                }
+                FilteringType.Teleports => pair.ShouldReapplyTeleportFilter,
+                FilteringType.ZoneSync => pair.IsZoneSyncOnlyPair,
+                FilteringType.Performance => pair.HasDataApplicationTaskRunning || !pair.AppearanceFilterReasons.HasFlag(CharacterDataFilterReason.ModFiltering),
+                FilteringType.ModFiltering => pair.ShouldReapplyModFilter,
+                _ => true
+            };
 
-                continue;
-            }
-
-            bool modFilteringChanged = pair.ShouldFilterMods != pair.AppearanceFilterReasons.HasFlag(AppearanceFilterReason.ModFiltering);
-            if (type == FilteringType.All || modFilteringChanged)
+            if (affected)
             {
-                pair.ReapplyCachedData(forced: true, doAppearanceChecking: modFilteringChanged);
+                pair.ReapplyCachedData(forced: type == FilteringType.Resources);
             }
         }
     }

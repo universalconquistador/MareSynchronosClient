@@ -1,5 +1,4 @@
 using MareSynchronos.API.Data;
-using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Mediator;
@@ -73,42 +72,21 @@ public class PerformanceConfigurationManager
         return uid.Equals(user.UID, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrEmpty(user.Alias) && uid.Equals(user.Alias, StringComparison.OrdinalIgnoreCase));
     }
 
-    public void AddOverrideFromMenu(PairOverrideList list, Pair pair)
+    public void AddOverrideFromMenu(PairOverrideList list, Pair pair) => ChangeOverride(list, pair.UserData, add: true);
+
+    public bool ChangeOverride(PairOverrideList list, UserData user, bool add, bool reapply = true)
     {
-        var user = pair.UserData;
-        if (!ChangeOverride(list, user, add: true))
-        {
-            return;
-        }
-
-        if (list is not (PairOverrideList.PairVisibility or PairOverrideList.ModFiltering) && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
-        {
-            _mediator.Publish(new CyclePauseMessage(user));
-        }
-    }
-
-    public bool ChangeOverride(PairOverrideList list, UserData user, bool add, bool reapplyModFilter = true)
-        => ChangeOverride(list, user, add, out _, reapplyModFilter);
-
-    public bool ChangeOverride(PairOverrideList list, UserData user, bool add, out Pair? pair, bool reapplyModFilter = true)
-    {
-        pair = null;
-        // Blank entries from hand-edited settings must remain selectable for removal.
         if (user.UID == null || (add && string.IsNullOrWhiteSpace(user.UID)))
         {
             return false;
         }
 
-        if (user.UID.Length > 0)
-        {
-            pair = _pairManager.Value.GetPairByAliasOrUID(user.UID);
-        }
-
+        var pair = user.UID.Length > 0 ? _pairManager.Value.GetPairByAliasOrUID(user.UID) : null;
         user = pair?.UserData ?? user;
 
+        var notes = _serverConfigurationManager.CurrentNotesStorage();
         lock (_overrideLock)
         {
-            var notes = _serverConfigurationManager.CurrentNotesStorage();
             var current = GetOverrideUids(notes, list);
             if (HasOverride(current, user) == add)
             {
@@ -120,10 +98,6 @@ public class PerformanceConfigurationManager
             {
                 case PairOverrideList.PairVisibility:
                     notes.UIDsToOverrideVisibility = updated;
-                    if (add)
-                    {
-                        pair?.SetTemporaryAppearanceFilter(null);
-                    }
                     break;
                 case PairOverrideList.ModFiltering:
                     notes.UIDsToOverrideFilter = updated;
@@ -150,15 +124,24 @@ public class PerformanceConfigurationManager
             }
 
             _serverConfigurationManager.SaveNotes();
-            if (list == PairOverrideList.ModFiltering && reapplyModFilter && user.UID.Length > 0)
-            {
-                _mediator.Publish(new FilteringSettingChangeMessage(PairUidOrAlias: user.UID));
-            }
         }
 
         if (list == PairOverrideList.PairVisibility)
         {
+            if (add && pair?.IsTemporarilyFiltered == true)
+            {
+                pair.SetTemporaryAppearanceFilter(null);
+            }
+            else if (reapply && pair != null && notes.IpcPairFilters.GetValueOrDefault(user.UID) == PairFilterType.Adaptive)
+            {
+                pair.ReapplyCachedData();
+            }
+
             _mediator.Publish(new VisibilityOverridesChangedMessage());
+        }
+        else if (reapply)
+        {
+            pair?.ReapplyCachedData(forced: list == PairOverrideList.AutoTextureCompression);
         }
 
         return true;
