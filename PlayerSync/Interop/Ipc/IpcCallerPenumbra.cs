@@ -9,6 +9,7 @@ using MareSynchronos.Services.Models;
 using Microsoft.Extensions.Logging;
 using Penumbra.Api.Enums;
 using Penumbra.Api.IpcSubscribers;
+using Penumbra.Api.Wrappers;
 
 namespace MareSynchronos.Interop.Ipc;
 
@@ -40,7 +41,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly EventSubscriber<ModSettingChange, Guid, string, bool> _penumbraModSettingChanged;
     private readonly EventSubscriber<nint, int> _penumbraObjectIsRedrawn;
     private readonly EventSubscriber<nint, Guid, nint> _createdCharacterBase;
-    private readonly GetCollectionForObject _actorCollection;
+    private readonly CollectionManagerWrapper _collections = new();
     private readonly AddTemporaryMod _penumbraAddTemporaryMod;
     private readonly AssignTemporaryCollection _penumbraAssignTemporaryCollection;
     private readonly ConvertTextureFile _penumbraConvertTextureFile;
@@ -72,7 +73,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _penumbraObjectIsRedrawn = GameObjectRedrawn.Subscriber(pi, RedrawEvent);
         _createdCharacterBase = CreatedCharacterBase.Subscriber(pi, (actor, collection, draw) =>
             Logger.LogTrace("[REDRAW] observed Penumbra.CreatedCharacterBase actor: {actor:X} collection: {collection} draw: {draw:X}", actor, collection, draw));
-        _actorCollection = new(pi);
         _penumbraGetMetaManipulations = new GetPlayerMetaManipulations(pi);
         _penumbraRemoveTemporaryMod = new RemoveTemporaryMod(pi);
         _penumbraAddTemporaryMod = new AddTemporaryMod(pi);
@@ -189,6 +189,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _penumbraDispose.Dispose();
         _penumbraInit.Dispose();
         _penumbraObjectIsRedrawn.Dispose();
+        _collections.Dispose();
     }
 
     public Guid? AssignTemporaryCollection(ILogger logger, Guid collName, int idx)
@@ -312,9 +313,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
 
     public Guid? GetCollectionOnFramework(ushort index)
     {
-        var (valid, _, effective) = _actorCollection.Invoke(index);
-
-        return valid ? effective.Id : null;
+        return _collections.HasAdapter || _collections.Reconnect(_pi) ? _collections.ObjectCollectionId(index).Identifier : null;
     }
 
     public bool UsesCollectionOnFramework(ushort index, Guid collection)
@@ -524,6 +523,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private void PenumbraDispose()
     {
         APIAvailable = false;
+        _collections.Disconnect();
         ModDirectory = string.Empty;
         _mareMediator.Publish(new PenumbraDisposedMessage());
     }
