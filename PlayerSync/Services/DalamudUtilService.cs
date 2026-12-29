@@ -168,12 +168,6 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
     }
 
-    private IEnumerable<World> GetPlayerWorlds(Dalamud.Game.ClientLanguage? language = null)
-    {
-        // Fix for CN and KR worlds
-        return _gameData.GetExcelSheet<World>(language).Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.InternalName.ToString().FirstOrDefault())));
-    }
-
     private ILookup<string, uint>? _zoneSyncZones;
 
     public ILookup<string, uint> ZoneSyncZones
@@ -199,12 +193,6 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
 
         return territory?.Name.ToString() ?? "Unknown territory";
-    }
-
-    // Unknown0 is special use case like matchmaking
-    private static uint GetZoneSyncDataCenterId(World world)
-    {
-        return world.Unknown0 == 0 ? world.DataCenter.RowId : world.Unknown0;
     }
 
     public uint GetZoneSyncDataCenterId(uint worldId)
@@ -310,7 +298,8 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     private unsafe bool HasGposeTarget => GposeTarget != null;
     private unsafe int GPoseTargetIdx => !HasGposeTarget ? -1 : GposeTarget->ObjectIndex;
 
-    public bool IsInCutscene { get; private set; } = false;
+    private volatile bool _isInCutscene;
+    public bool IsInCutscene => _isInCutscene;
     public bool IsOccupiedInCutSceneEvent => _condition[ConditionFlag.OccupiedInCutSceneEvent];
     public bool IsInGpose { get; private set; } = false;
     public bool IsLoggedIn { get; private set; }
@@ -321,7 +310,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     public bool IsZoning => _condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51];
     public bool IsBoundByDuty { get; set; } = false;
     public bool IsBoundByPvP { get; set; } = false;
-    internal bool IsInInstancedContent => IsBoundByDuty || IsBoundByPvP;
+    public bool IsInInstancedContent => IsBoundByDuty || IsBoundByPvP;
     public bool IsPvPExcludingDen => _clientState.IsPvPExcludingDen;
     public bool IsSyncPausedByDuty => IsBoundByDuty && _configService.Current.DisableSyncDuringDuty;
     public bool IsSyncPausedByPvP => IsBoundByPvP && _configService.Current.DisableSyncDuringPvP;
@@ -382,7 +371,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return false;
     }
 
-    internal unsafe List<nint> GetPlayerAddressesOnFramework(IEnumerable<ulong> contentIds)
+    public unsafe List<nint> GetPlayerAddressesOnFramework(IEnumerable<ulong> contentIds)
     {
         EnsureIsOnFramework();
         // Look up all tracked players in one pass vs scanning the object table once per handler
@@ -489,41 +478,6 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return GetCharacterDrawStateFromFrameworkInternal(address, requireRenderable);
     }
 
-    /// <summary>
-    /// Gets the character's draw state
-    /// </summary>
-    private static unsafe CharacterDrawState GetCharacterDrawStateFromFrameworkInternal(nint address, bool requireRenderable)
-    {
-        if (address == nint.Zero)
-        {
-            return new(DrawState.Missing, DrawCondition.ObjectZero);
-        }
-        var gameObject = (GameObject*)address;
-        if (gameObject->DrawObject == null)
-        {
-            return new(DrawState.Loading, DrawCondition.DrawObjectZero);
-        }
-        var model = gameObject->GetCharacterBase();
-        if (model == null)
-        {
-            return new(DrawState.Loading, DrawCondition.CharacterBaseZero);
-        }
-        if (model->HasModelInSlotLoaded != 0)
-        {
-            return new(DrawState.Loading, DrawCondition.ModelInSlotLoaded);
-        }
-        if (model->HasModelFilesInSlotLoaded != 0)
-        {
-            return new(DrawState.Loading, DrawCondition.ModelFilesInSlotLoaded);
-        }
-        if (requireRenderable && !(gameObject->Visibility == 0 && gameObject->RenderFlags == VisibilityFlags.None))
-        {
-            return new(DrawState.Loading, DrawCondition.NotRenderable);
-        }
-
-        return new(DrawState.Ready, DrawCondition.None);
-    }
-
     public ICharacter? GetCharacterFromObjectTableByAddressWhenAlreadyOnFrameworkThread(nint address)
     {
         EnsureIsOnFramework();
@@ -549,7 +503,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return _objectTable[index] is ICharacter character && character.IsValid() ? character : null;
     }
 
-    internal IPlayerCharacter? FindUniquePlayerByNameOnFramework(string playerName, string? world)
+    public IPlayerCharacter? FindUniquePlayerByNameOnFramework(string playerName, string? world)
     {
         EnsureIsOnFramework();
         if (IsZoning)
@@ -818,12 +772,6 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     {
         EnsureIsOnFramework();
         return _objectTable.LocalPlayer?.HomeWorld.RowId ?? 0;
-    }
-
-    private uint GetWorldId()
-    {
-        EnsureIsOnFramework();
-        return _objectTable.LocalPlayer!.CurrentWorld.RowId;
     }
 
     public unsafe bool TryGetCurrentPlotInfo(out int ward, out int plot)
@@ -1262,7 +1210,7 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return gameObject != null && gameObject.IsValid() ? gameObject : null;
     }
 
-    internal uint GetPlayerHomeWorldIdOnFramework(ulong contentId)
+    public uint GetPlayerHomeWorldIdOnFramework(ulong contentId)
     {
         EnsureIsOnFramework();
 
@@ -1275,7 +1223,12 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
     }
 
     // the next call reuses this list
-    internal List<(ulong ContentId, string Ident)> GetVisiblePlayerIdents()
+    public string? GetVisiblePlayerIdent(ulong contentId)
+    {
+        return IsOnFrameworkThread && _playersSeenThisFrame.Contains(contentId) ? _frameworkCharacters.GetValueOrDefault(contentId).Ident : null;
+    }
+
+    public List<(ulong ContentId, string Ident)> GetVisiblePlayerIdents()
     {
         EnsureIsOnFramework();
         _visiblePlayerIdents.Clear();
@@ -1287,7 +1240,35 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         return _visiblePlayerIdents;
     }
 
-    internal unsafe HashSet<string> GetVisibleAllianceAndPartyMembers()
+    public unsafe void UpdatePairPriorities(Pair[] pairs, Dictionary<Pair, (int Priority, float Distance)> priorities)
+    {
+        EnsureIsOnFramework();
+        var position = _objectTable.LocalPlayer?.Position;
+        foreach (var pair in pairs)
+        {
+            if (priorities.ContainsKey(pair))
+            {
+                continue;
+            }
+
+            var index = pair.ObjectIndex;
+            if (position.HasValue && index < _objectTable.Length && _objectTable[index] is IPlayerCharacter { Address: not 0 } actor)
+            {
+                var pc = (BattleChara*)actor.Address;
+                if (pc->Character.ContentId == pair.ContendId)
+                {
+                    int priority = ((Character*)pc)->IsFriend ? 0 : pc->IsPartyMember || pc->IsAllianceMember ? 1 : 2;
+                    priorities[pair] = (priority, Vector3.Distance(position.Value, actor.Position));
+
+                    continue;
+                }
+            }
+
+            priorities[pair] = (2, float.PositiveInfinity);
+        }
+    }
+
+    public unsafe HashSet<string> GetVisibleAllianceAndPartyMembers()
     {
         EnsureIsOnFramework();
         HashSet<string> result = new(StringComparer.OrdinalIgnoreCase);
@@ -1304,6 +1285,60 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         }
 
         return result;
+    }
+
+    private IEnumerable<World> GetPlayerWorlds(Dalamud.Game.ClientLanguage? language = null)
+    {
+        // Fix for CN and KR worlds
+        return _gameData.GetExcelSheet<World>(language).Where(w => !w.Name.IsEmpty && w.DataCenter.RowId != 0 && (w.IsPublic || char.IsUpper(w.InternalName.ToString().FirstOrDefault())));
+    }
+
+    // Unknown0 is special use case like matchmaking
+    private static uint GetZoneSyncDataCenterId(World world)
+    {
+        return world.Unknown0 == 0 ? world.DataCenter.RowId : world.Unknown0;
+    }
+
+    /// <summary>
+    /// Gets the character's draw state
+    /// </summary>
+    private static unsafe CharacterDrawState GetCharacterDrawStateFromFrameworkInternal(nint address, bool requireRenderable)
+    {
+        if (address == nint.Zero)
+        {
+            return new(DrawState.Missing, DrawCondition.ObjectZero);
+        }
+        var gameObject = (GameObject*)address;
+        if (gameObject->DrawObject == null)
+        {
+            return new(DrawState.Loading, DrawCondition.DrawObjectZero);
+        }
+        var model = gameObject->GetCharacterBase();
+        if (model == null)
+        {
+            return new(DrawState.Loading, DrawCondition.CharacterBaseZero);
+        }
+        if (model->HasModelInSlotLoaded != 0)
+        {
+            return new(DrawState.Loading, DrawCondition.ModelInSlotLoaded);
+        }
+        if (model->HasModelFilesInSlotLoaded != 0)
+        {
+            return new(DrawState.Loading, DrawCondition.ModelFilesInSlotLoaded);
+        }
+        if (requireRenderable && !(gameObject->Visibility == 0 && gameObject->RenderFlags == VisibilityFlags.None))
+        {
+            return new(DrawState.Loading, DrawCondition.NotRenderable);
+        }
+
+        return new(DrawState.Ready, DrawCondition.None);
+    }
+
+    private uint GetWorldId()
+    {
+        EnsureIsOnFramework();
+
+        return _objectTable.LocalPlayer!.CurrentWorld.RowId;
     }
 
     private void TargetPairByTargetType(Pair? pair, TargetType targetType)
@@ -1592,14 +1627,14 @@ public class DalamudUtilService : IHostedService, IMediatorSubscriber
         if ((_condition[ConditionFlag.WatchingCutscene] || _condition[ConditionFlag.OccupiedInCutSceneEvent]) && !IsInCutscene)
         {
             _logger.LogDebug("Cutscene start");
-            IsInCutscene = true;
+            _isInCutscene = true;
             Mediator.Publish(new CutsceneStartMessage());
             Mediator.Publish(new HaltScanMessage(nameof(IsInCutscene)));
         }
         else if (!(_condition[ConditionFlag.WatchingCutscene] || _condition[ConditionFlag.OccupiedInCutSceneEvent]) && IsInCutscene)
         {
             _logger.LogDebug("Cutscene end");
-            IsInCutscene = false;
+            _isInCutscene = false;
             Mediator.Publish(new CutsceneEndMessage());
             Mediator.Publish(new ResumeScanMessage(nameof(IsInCutscene)));
         }

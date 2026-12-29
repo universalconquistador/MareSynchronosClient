@@ -15,6 +15,7 @@ public sealed partial class PairDataApplicationHandler
     }
     private AppearanceCheck? _pendingAppearanceCheck;
     private Dictionary<string, string> _registeredPaths = [];
+    private HashSet<string>? _registeredVfxFiles;
     private string _registeredMetadata = string.Empty;
     private bool _registrationUncommitted;
 
@@ -32,7 +33,7 @@ public sealed partial class PairDataApplicationHandler
             return false;
         }
 
-        return _registeredPaths.Any(entry => entry.Key.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase) && string.Equals(entry.Value.Replace('\\', '/'), file, StringComparison.OrdinalIgnoreCase));
+        return _registeredVfxFiles?.Contains(file) == true;
     }
 
     private AppearanceCheck? PrepareAppearanceCheck(DataApplication application, Dictionary<string, string> paths, string metadata, Guid collection)

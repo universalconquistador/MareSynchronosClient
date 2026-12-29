@@ -29,11 +29,7 @@ public sealed partial class IpcManager : DisposableMediatorSubscriberBase
             Mediator.Publish(new PenumbraInitializedMessage());
         }
 
-        Mediator.Subscribe<DelayedFrameworkUpdateMessage>(this, _ =>
-        {
-            Tweaks.UpdateDirectPairs();
-            PeriodicApiStateCheck();
-        });
+        Mediator.Subscribe<DelayedFrameworkUpdateMessage>(this, _ => PeriodicApiStateCheck());
 
         try
         {

@@ -26,6 +26,7 @@ public sealed class CommandManagerService : IDisposable
     private readonly PerformanceCollectorService _performanceCollectorService;
     private readonly CacheMonitor _cacheMonitor;
     private readonly ServerConfigurationManager _serverConfigurationManager;
+    private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
     private readonly GroupZoneSyncManager _zoneSyncManager;
 
     private readonly IChatGui _chat;
@@ -45,6 +46,7 @@ public sealed class CommandManagerService : IDisposable
         MareMediator mediator,
         MareConfigService mareConfigService,
         GroupZoneSyncManager zoneSyncManager,
+        PlayerPerformanceConfigService playerPerformanceConfigService,
         IChatGui chat,
         IPluginLog log)
     {
@@ -56,6 +58,7 @@ public sealed class CommandManagerService : IDisposable
         _mediator = mediator;
         _mareConfigService = mareConfigService;
         _zoneSyncManager = zoneSyncManager;
+        _playerPerformanceConfigService = playerPerformanceConfigService;
         _chat = chat;
         _log = log;
 
@@ -117,6 +120,7 @@ public sealed class CommandManagerService : IDisposable
         $"\t {alias} broadcast on|off - Enables or disables the Syncshell Broadcast feature" + Environment.NewLine +
         $"\t {alias} zonesync - Toggles the ZoneSync feature" + Environment.NewLine +
         $"\t {alias} zonesync on|off - Enables or disables the ZoneSync feature" + Environment.NewLine +
+        $"\t {alias} apv [on|off] - Toggle or set Adaptive Pair Visibility state" + Environment.NewLine +
         $"\t {alias} settings - Opens the PlayerSync Settings window";
 
     // Build the help string for the secondary if both commands are available
@@ -295,6 +299,23 @@ public sealed class CommandManagerService : IDisposable
             _chat.Print(chatMsg);
         }
 
+        else if (string.Equals(splitArgs[0], "apv", StringComparison.OrdinalIgnoreCase))
+        {
+            var config = _playerPerformanceConfigService.Current;
+            bool enabled = splitArgs.ElementAtOrDefault(1) switch
+            {
+                "on" => true,
+                "off" => false,
+                _ => !config.EnableAdaptivePairVisibility,
+            };
+            if (enabled != config.EnableAdaptivePairVisibility)
+            {
+                config.EnableAdaptivePairVisibility = enabled;
+                _playerPerformanceConfigService.Save();
+            }
+
+            _chat.Print($"[PlayerSync] Adaptive Pair Visibility is {(enabled ? "on" : "off")}");
+        }
         else if (string.Equals(splitArgs[0], "settings", StringComparison.OrdinalIgnoreCase))
         {
             _mediator.Publish(new UiToggleMessage(typeof(SettingsUi)));

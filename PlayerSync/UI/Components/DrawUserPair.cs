@@ -27,12 +27,12 @@ public class DrawUserPair
 {
     private static Pair? _lastHoverTarget;
 
-    protected readonly ApiController _apiController;
-    protected readonly IdDisplayHandler _displayHandler;
-    protected readonly MareMediator _mediator;
-    protected readonly List<GroupFullInfoDto> _syncedGroups;
+    private readonly ApiController _apiController;
+    private readonly IdDisplayHandler _displayHandler;
+    private readonly MareMediator _mediator;
+    private readonly List<GroupFullInfoDto> _syncedGroups;
     private readonly GroupFullInfoDto? _currentGroup;
-    protected Pair _pair;
+    private readonly Pair _pair;
     private readonly string _id;
     private readonly SelectTagForPairUi _selectTagForPairUi;
     private readonly ServerConfigurationManager _serverConfigurationManager;
@@ -86,8 +86,9 @@ public class DrawUserPair
             DrawLeftSide();
             ImGui.SameLine();
             var posX = ImGui.GetCursorPosX();
-            var rightSide = DrawRightSide();
-            _displayHandler.DrawPairText(_id, _pair, posX, rightSide - posX);
+            var row = _ipcManager.Tweaks.PairRows.ByUid.GetValueOrDefault(_pair.UserData.UID);
+            var rightSide = DrawRightSide(row);
+            _displayHandler.DrawPairText(_id, _pair, posX, rightSide - posX, row?.RgbName == true);
         }
         color.Dispose();
 
@@ -554,7 +555,7 @@ public class DrawUserPair
         }
     }
 
-    private float DrawRightSide()
+    private float DrawRightSide(PairRowOverride? row)
     {
         var config = _configService.Current;
         var pauseIcon = _pair.UserPair!.OwnPermissions.IsPaused() ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause;
@@ -721,14 +722,14 @@ public class DrawUserPair
             }
         }
 
-        if (config.ShowSfxIconInUiList)
+        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, true, config.ShowSfxIconInUiList, row?.SoundActivity);
+        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, false, config.ShowVfxIconInUiList, row?.VfxActivity);
+        if (row != null)
         {
-            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: true);
-        }
-
-        if (config.ShowVfxIconInUiList)
-        {
-            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isSound: false);
+            foreach (var item in row.Additional)
+            {
+                currentRightSide = DrawRowItem(currentRightSide, spacingX, item);
+            }
         }
 
         if (_charaDataManager.SharedWithYouData.TryGetValue(_pair.UserData, out var sharedData))
@@ -790,8 +791,38 @@ public class DrawUserPair
         return leftmostControlX - spacingX;
     }
 
-    private float DrawResourceIndicator(float rightSide, float spacingX, bool isSound)
+    private float DrawRowItem(float rightSide, float spacingX, PairRowItem item, bool isSound = false)
     {
+        var width = _uiSharedService.GetIconSize(item.Icon).X;
+        if (isSound)
+        {
+            width = Math.Max(width, _uiSharedService.GetIconSize(FontAwesomeIcon.VolumeMute).X);
+        }
+
+        var position = rightSide - width - spacingX;
+        ImGui.SameLine(position);
+        _uiSharedService.IconText(item.Icon, item.Color);
+        UiSharedService.AttachToolTip(item.Tooltip);
+        if (item.ClickIndex.HasValue && ImGui.IsItemClicked(ImGuiMouseButton.Left))
+        {
+            _ipcManager.Tweaks.ClickRowItem(_pair.UserData.UID, item);
+        }
+
+        return position;
+    }
+
+    private float DrawResourceIndicator(float rightSide, float spacingX, bool isSound, bool enabled, PairRowItem? item)
+    {
+        if (item != null)
+        {
+            return DrawRowItem(rightSide, spacingX, item, isSound);
+        }
+
+        if (!enabled)
+        {
+            return rightSide;
+        }
+
         var icon = isSound ? FontAwesomeIcon.VolumeOff : FontAwesomeIcon.WandMagicSparkles;
         var position = rightSide - _uiSharedService.GetIconSize(icon).X - spacingX;
         var loadedAt = isSound ? Pair.LastLoadedSoundSinceRedrawTime : Pair.LastLoadedVFXSinceRedrawTime;

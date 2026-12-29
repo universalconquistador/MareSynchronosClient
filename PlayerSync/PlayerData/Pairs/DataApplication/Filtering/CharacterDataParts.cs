@@ -1,7 +1,7 @@
 namespace MareSynchronos.PlayerData.Pairs;
 
 [Flags]
-internal enum CharacterDataParts
+public enum CharacterDataParts
 {
     None = 0,
     FileReplacements = 1,

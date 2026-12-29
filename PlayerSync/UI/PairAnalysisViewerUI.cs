@@ -22,7 +22,7 @@ using System.Numerics;
 
 namespace MareSynchronos.UI;
 
-internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
+public class PairAnalysisViewerUI : WindowMediatorSubscriberBase
 {
     private readonly UiSharedService _uiSharedService;
     private readonly PairManager _pairManager;
@@ -36,7 +36,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
     private bool _manualRefresh = false;
     private readonly HashSet<string> _pauseClicked = new();
     private readonly Dictionary<string, UserPermissions> _edited = new(StringComparer.Ordinal);
-    public float idmaxl = ImGui.CalcTextSize("WWWWWWWWWWWW").X; //calculate width of 11 W's, UID are only 10 and w are usually max width as far as the glyphs advance is concerned, so using it as a width anchor, is fine. so this provides ample padding but still consistent. The number of W's can be adjusted to your liking but 11 suffices visually.
+    private readonly float _idWidth = ImGui.CalcTextSize("WWWWWWWWWWWW").X; //calculate width of 11 W's, UID are only 10 and w are usually max width as far as the glyphs advance is concerned, so using it as a width anchor, is fine. so this provides ample padding but still consistent. The number of W's can be adjusted to your liking but 11 suffices visually.
     private readonly UiTheme _theme;
     private Pair? _lastSoftTarget = null;
     private bool _softTargetOnRowSelect = false;
@@ -406,7 +406,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     if (!(!pair.HasProfile || pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused() || pair.IsOneSidedPair))
                     {
                         ImGui.SameLine();
-                        ImGui.SetCursorPosX(idmaxl);
+                        ImGui.SetCursorPosX(_idWidth);
                         //ImGui.AlignTextToFramePadding();
 
                         _uiSharedService.IconText(FontAwesomeIcon.Portrait);
@@ -699,7 +699,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     continue;
                 }
 
-                reason = UiSharedService.GetAppearanceFilterText(filterReasons, pair.TemporaryAppearanceFilterReason);
+                reason = UiSharedService.GetAppearanceFilterText(filterReasons);
             }
             else
             {

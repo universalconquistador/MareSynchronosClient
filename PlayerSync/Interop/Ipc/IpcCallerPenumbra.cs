@@ -57,7 +57,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly ResolvePath _resolveCollectionPath;
     private readonly GetGameObjectResourcePaths _penumbraResourcePaths;
     private readonly ResolveGameObjectPath _resolveGameObjectPath;
-    private Func<nint, nint>? _actorFromDrawObject;
 
     public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator) : base(logger, mareMediator)
     {
@@ -306,13 +305,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         return APIAvailable ? _penumbraResourcePaths.Invoke(index).FirstOrDefault() : null;
     }
 
-    public nint GetActorFromDrawObject(nint drawObject)
-    {
-        var resolve = _actorFromDrawObject ??= new GetGameObjectFromDrawObjectFunc(_pi).Invoke();
-
-        return resolve(drawObject);
-    }
-
     public string ResolveGameObjectPath(string gamePath, ushort index)
     {
         return _resolveGameObjectPath.Invoke(gamePath, index);
@@ -532,7 +524,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private void PenumbraDispose()
     {
         APIAvailable = false;
-        _actorFromDrawObject = null;
         ModDirectory = string.Empty;
         _mareMediator.Publish(new PenumbraDisposedMessage());
     }

@@ -7,7 +7,7 @@ public enum CharacterDataFilterReason
     Ipc = 1,
     Threshold = 2,
     ModFiltering = 4,
-    Temporary = 8,
+    Adaptive = 8,
     Manual = 16,
     Permissions = 32,
     Global = 64,

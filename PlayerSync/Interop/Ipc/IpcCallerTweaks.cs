@@ -1,8 +1,7 @@
 using Dalamud.Interface;
 using Dalamud.Plugin;
-using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
-using MareSynchronos.PlayerData.Pairs;
+using MareSynchronos.UI.Components;
 using Microsoft.Extensions.Logging;
 
 namespace MareSynchronos.Interop.Ipc;
@@ -17,27 +16,47 @@ public sealed class IpcCallerTweaks : IDisposable
     private readonly IDalamudPluginInterface _pi;
     private readonly IFramework _framework;
     private readonly ILogger<IpcCallerTweaks> _logger;
-    private readonly Lazy<PairManager> _pairManager;
-    private ICallGateSubscriber<ulong[], object>? _setDirectPairs;
-    private HashSet<ulong> _directPairs = [];
-    private HashSet<ulong>? _sentDirectPairs;
+    private readonly Lock _refreshLock = new();
     private int _pending;
+    private volatile bool _installed;
+    private volatile bool _loaded;
+    private volatile bool _hasConfigUi;
     private volatile bool _disposed;
 
-    public IpcCallerTweaks(ILogger<IpcCallerTweaks> logger, IDalamudPluginInterface pluginInterface, IFramework framework, Lazy<PairManager> pairManager)
+    public IpcCallerTweaks(ILogger<IpcCallerTweaks> logger, IDalamudPluginInterface pluginInterface, IFramework framework)
     {
         _logger = logger;
         _pi = pluginInterface;
         _framework = framework;
-        _pairManager = pairManager;
         _pi.ActivePluginsChanged += OnActivePluginsChanged;
         Refresh();
     }
 
-    public bool IsInstalled { get; private set; }
-    public bool IsLoaded { get; private set; }
-    public bool HasConfigUi { get; private set; }
+    public bool IsInstalled => _installed;
+    public bool IsLoaded => _loaded && !_disposed;
+    public bool HasConfigUi => _hasConfigUi;
     public event Action<bool>? LoadedChanged;
+    internal PairRowOverrides PairRows { get; } = new();
+
+    internal void ClickRowItem(string uid, PairRowItem item)
+    {
+        if (IsLoaded && item.ClickIndex is { } index && PairRows.ByUid.TryGetValue(uid, out var row))
+        {
+            if (!ReferenceEquals(item, row.SoundActivity) && !ReferenceEquals(item, row.VfxActivity) && !Array.Exists(row.Additional, button => ReferenceEquals(button, item)))
+            {
+                return;
+            }
+
+            try
+            {
+                row.OnClick(index, uid);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not invoke PlayerSync Tweaks row action");
+            }
+        }
+    }
 
     private void OnActivePluginsChanged(IActivePluginsChangedEventArgs args)
     {
@@ -53,67 +72,46 @@ public sealed class IpcCallerTweaks : IDisposable
     {
         if (!_disposed && Interlocked.Or(ref _pending, change) == 0)
         {
-            _ = _framework.RunOnTick(RefreshOnFramework, delayTicks: 1);
+            _ = _framework.RunOnTick(() => Task.Run(RefreshState), delayTicks: 1);
         }
     }
 
-    private void RefreshOnFramework()
+    private void RefreshState()
     {
-        var changes = Interlocked.Exchange(ref _pending, 0);
-        if (_disposed)
+        lock (_refreshLock)
         {
-            return;
-        }
+            var changes = Interlocked.Exchange(ref _pending, 0);
+            if (_disposed)
+            {
+                return;
+            }
 
-        var plugin = FindPlugin();
-        IsInstalled = plugin != null;
+            var plugin = FindPlugin();
+            if (_disposed)
+            {
+                return;
+            }
 
-        // a reload can finish before the next framework tick
-        if (IsLoaded && (changes & UnloadPending) != 0)
-        {
-            HasConfigUi = false;
-            SetLoaded(false);
-        }
+            _installed = plugin != null;
+            if (IsLoaded && (changes & UnloadPending) != 0)
+            {
+                _hasConfigUi = false;
+                SetLoaded(false);
+            }
 
-        bool loaded = !_disposed && plugin?.IsLoaded == true;
-        HasConfigUi = loaded && plugin?.HasConfigUi == true;
-        if (loaded != IsLoaded)
-        {
-            SetLoaded(loaded);
+            bool loaded = !_disposed && plugin?.IsLoaded == true;
+            _hasConfigUi = loaded && plugin?.HasConfigUi == true;
+            if (loaded != IsLoaded)
+            {
+                SetLoaded(loaded);
+            }
         }
     }
 
     private void SetLoaded(bool loaded)
     {
-        IsLoaded = loaded;
-        _setDirectPairs = loaded ? _pi.GetIpcSubscriber<ulong[], object>($"{PluginName}.SetDirectPairs") : null;
-        _sentDirectPairs = null;
+        _loaded = loaded;
         LoadedChanged?.Invoke(loaded);
-    }
-
-    internal void UpdateDirectPairs()
-    {
-        if (_disposed || _setDirectPairs?.HasAction != true)
-        {
-            return;
-        }
-
-        try
-        {
-            _pairManager.Value.GetVisibleDirectPairs(_directPairs);
-            if (_sentDirectPairs != null && _sentDirectPairs.SetEquals(_directPairs))
-            {
-                return;
-            }
-
-            _setDirectPairs.InvokeAction(_directPairs.ToArray());
-            (_directPairs, _sentDirectPairs) = (_sentDirectPairs ?? [], _directPairs);
-        }
-        catch (Exception ex)
-        {
-            _sentDirectPairs = null;
-            _logger.LogDebug(ex, "Could not update direct pairs in PlayerSync Tweaks");
-        }
     }
 
     private IExposedPlugin? FindPlugin()
@@ -137,40 +135,47 @@ public sealed class IpcCallerTweaks : IDisposable
         return installed;
     }
 
-    public void OpenSettings(bool openInstaller)
+    public async Task OpenSettings(bool openInstaller)
     {
         if (_disposed)
         {
             return;
         }
 
-        var plugin = FindPlugin();
-        if (plugin is { IsLoaded: true, HasConfigUi: true })
+        var plugin = await Task.Run(FindPlugin).ConfigureAwait(false);
+        await _framework.RunOnFrameworkThread(() =>
         {
-            try
+            if (_disposed)
             {
-                plugin.OpenConfigUi();
+                return;
             }
-            catch (InvalidOperationException ex)
+
+            if (plugin is { IsLoaded: true, HasConfigUi: true })
             {
-                _logger.LogDebug(ex, "PlayerSync Tweaks settings are no longer available");
-                Refresh();
+                try
+                {
+                    plugin.OpenConfigUi();
+                }
+                catch (InvalidOperationException ex)
+                {
+                    _logger.LogDebug(ex, "PlayerSync Tweaks settings are no longer available");
+                    Refresh();
+                }
             }
-        }
-        else if (openInstaller && plugin?.IsLoaded != true)
-        {
-            _pi.OpenPluginInstallerTo(plugin == null ? PluginInstallerOpenKind.AllPlugins : PluginInstallerOpenKind.InstalledPlugins, "PlayerSync Tweaks");
-        }
+            else if (openInstaller && plugin?.IsLoaded != true)
+            {
+                _pi.OpenPluginInstallerTo(plugin == null ? PluginInstallerOpenKind.AllPlugins : PluginInstallerOpenKind.InstalledPlugins, "PlayerSync Tweaks");
+            }
+        }).ConfigureAwait(false);
     }
 
     public void Dispose()
     {
         _disposed = true;
         _pi.ActivePluginsChanged -= OnActivePluginsChanged;
-        _setDirectPairs = null;
         LoadedChanged = null;
-        IsInstalled = false;
-        IsLoaded = false;
-        HasConfigUi = false;
+        _installed = false;
+        _loaded = false;
+        _hasConfigUi = false;
     }
 }

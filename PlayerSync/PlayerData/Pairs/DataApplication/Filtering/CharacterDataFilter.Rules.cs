@@ -6,7 +6,7 @@ using PlayerSync.Api;
 
 namespace MareSynchronos.PlayerData.Pairs;
 
-internal partial struct CharacterDataFilter
+public partial struct CharacterDataFilter
 {
     // teleport and return share the cast effect
     private static readonly HashSet<string> _teleportPaths = new(StringComparer.OrdinalIgnoreCase)
@@ -20,11 +20,9 @@ internal partial struct CharacterDataFilter
         "vfx/common/eff/pop_tlep1t1h.avfx"
     };
 
-    internal static bool HasModdedTeleports(CharacterData? data) => data != null && data.FileReplacements.Values.Any(files => files.Exists(file => Array.Exists(file.GamePaths, IsTeleportPath)));
+    public static bool HasModdedTeleports(CharacterData? data) => data != null && data.FileReplacements.Values.Any(files => files.Exists(file => Array.Exists(file.GamePaths, IsTeleportPath)));
 
-    private static bool IsTeleportPath(string path) => _teleportPaths.Contains(path.Replace('\\', '/'));
-
-    internal static CharacterDataFilter Create(Pair pair, MareConfig config, ZoneSyncConfig zone, AppearanceLoadMode mode, PairFilterType ipcFilter)
+    public static CharacterDataFilter Create(Pair pair, MareConfig config, ZoneSyncConfig zone, AppearanceLoadMode mode, PairFilterType ipcFilter)
     {
         CharacterDataFilter filter = new();
         if (mode != AppearanceLoadMode.Once && pair.ShouldFilterMods(ipcFilter))
@@ -35,11 +33,6 @@ internal partial struct CharacterDataFilter
         if (ipcFilter == PairFilterType.Adaptive)
         {
             filter.Exclude(CharacterDataParts.Appearance, CharacterDataFilterReason.Ipc);
-        }
-
-        if (mode == AppearanceLoadMode.Normal && pair.IsTemporarilyFiltered)
-        {
-            filter.Exclude(CharacterDataParts.Appearance, CharacterDataFilterReason.Temporary);
         }
 
         if (pair.IsManuallyFiltered)
@@ -54,6 +47,8 @@ internal partial struct CharacterDataFilter
 
         return filter;
     }
+
+    private static bool IsTeleportPath(string path) => _teleportPaths.Contains(path.Replace('\\', '/'));
 
     private void AddFileRules(Pair pair, MareConfig config, ZoneSyncConfig zone)
     {
@@ -111,8 +106,7 @@ internal partial struct CharacterDataFilter
 
     private static bool IsAnimation(ObjectKind kind, FileReplacementData file)
     {
-        return kind != ObjectKind.MinionOrMount
-            && Array.Exists(file.GamePaths, path => path.EndsWith("tmb", StringComparison.OrdinalIgnoreCase) || path.EndsWith("pap", StringComparison.OrdinalIgnoreCase));
+        return kind != ObjectKind.MinionOrMount && Array.Exists(file.GamePaths, path => path.EndsWith("tmb", StringComparison.OrdinalIgnoreCase) || path.EndsWith("pap", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsVfx(ObjectKind kind, FileReplacementData file)

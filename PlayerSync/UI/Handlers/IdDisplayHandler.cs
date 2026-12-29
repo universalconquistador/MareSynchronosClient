@@ -91,7 +91,7 @@ public class IdDisplayHandler
         }
     }
 
-    public void DrawPairText(string id, Pair pair, float textPosX, float availableWidth)
+    public void DrawPairText(string id, Pair pair, float textPosX, float availableWidth, bool rgbName = false)
     {
         if (availableWidth <= 0)
         {
@@ -117,7 +117,7 @@ public class IdDisplayHandler
 
             var filterReasons = pair.AppearanceFilterReasons;
             bool isAppearanceFiltered = filterReasons != CharacterDataFilterReason.None;
-            var (usePairColor, pairColor) = _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
+            var (usePairColor, pairColor) = rgbName ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave())) : _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
 
             bool truncated;
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
@@ -349,13 +349,13 @@ public class IdDisplayHandler
         }
     }
 
-    internal void Clear()
+    public void Clear()
     {
         _editEntry = string.Empty;
         _editComment = string.Empty;
     }
 
-    internal void OpenProfile(Pair entry)
+    public void OpenProfile(Pair entry)
     {
         _mediator.Publish(new ProfileOpenStandaloneMessage(entry));
     }

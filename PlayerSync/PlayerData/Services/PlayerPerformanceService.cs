@@ -16,7 +16,7 @@ using System.Collections.Concurrent;
 
 namespace MareSynchronos.Services;
 
-public class PlayerPerformanceService
+public partial class PlayerPerformanceService
 {
     private readonly FileCacheManager _fileCacheManager;
     private readonly XivDataAnalyzer _xivDataAnalyzer;
@@ -106,11 +106,6 @@ public class PlayerPerformanceService
 
         return null;
     }
-
-    private static IEnumerable<string> GetModelHashes(IEnumerable<FileReplacementData> replacements) => replacements
-        .Where(p => string.IsNullOrWhiteSpace(p.FileSwapPath) && !string.IsNullOrWhiteSpace(p.Hash) && p.GamePaths.Any(g => g.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
-        .Select(p => p.Hash)
-        .Distinct(StringComparer.OrdinalIgnoreCase);
 
     public async Task<string?> CheckTriangleUsageThresholds(Pair pair, CharacterData charaData, bool filterInsteadOfPausing, CancellationToken cancellationToken)
     {
@@ -272,31 +267,6 @@ public class PlayerPerformanceService
         return null;
     }
 
-    private void PauseForPerformanceThreshold(Pair pair, PauseReason reason, PauseDuration pauseDuration)
-    {
-        _mediator.Publish(new PauseMessage(pair.UserData, reason, pauseDuration, OnPaused: () =>
-        {
-            if (!_playerPerformanceConfigService.Current.AutoPausePlayersExceedingThresholds)
-            {
-                _mediator.Publish(new UnpauseByReasonMessage(reason));
-            }
-        }));
-    }
-
-    private static IEnumerable<FileReplacementData>? GetThresholdReplacements(CharacterData charaData, bool includeMinionOrMount)
-    {
-        var playerReplacements = charaData.FileReplacements.GetValueOrDefault(API.Data.Enum.ObjectKind.Player);
-        if (includeMinionOrMount && charaData.FileReplacements.TryGetValue(API.Data.Enum.ObjectKind.MinionOrMount, out var mountReplacements))
-        {
-            return playerReplacements?.Concat(mountReplacements) ?? mountReplacements;
-        }
-
-        return playerReplacements;
-    }
-
-    private static bool CheckForThreshold(bool thresholdEnabled, long threshold, long value, bool checkForPrefPerm, bool isPrefPerm) =>
-        thresholdEnabled && threshold > 0 && threshold < value && ((checkForPrefPerm && isPrefPerm) || !isPrefPerm);
-
     // Height check
     public bool CheckForRspHeight(Pair pair, CharacterData charaData)
     {
@@ -381,6 +351,36 @@ public class PlayerPerformanceService
 
         return true;
     }
+
+    private static IEnumerable<string> GetModelHashes(IEnumerable<FileReplacementData> replacements) => replacements
+        .Where(p => string.IsNullOrWhiteSpace(p.FileSwapPath) && !string.IsNullOrWhiteSpace(p.Hash) && p.GamePaths.Any(g => g.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
+        .Select(p => p.Hash)
+        .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    private void PauseForPerformanceThreshold(Pair pair, PauseReason reason, PauseDuration pauseDuration)
+    {
+        _mediator.Publish(new PauseMessage(pair.UserData, reason, pauseDuration, OnPaused: () =>
+        {
+            if (!_playerPerformanceConfigService.Current.AutoPausePlayersExceedingThresholds)
+            {
+                _mediator.Publish(new UnpauseByReasonMessage(reason));
+            }
+        }));
+    }
+
+    private static IEnumerable<FileReplacementData>? GetThresholdReplacements(CharacterData charaData, bool includeMinionOrMount)
+    {
+        var playerReplacements = charaData.FileReplacements.GetValueOrDefault(API.Data.Enum.ObjectKind.Player);
+        if (includeMinionOrMount && charaData.FileReplacements.TryGetValue(API.Data.Enum.ObjectKind.MinionOrMount, out var mountReplacements))
+        {
+            return playerReplacements?.Concat(mountReplacements) ?? mountReplacements;
+        }
+
+        return playerReplacements;
+    }
+
+    private static bool CheckForThreshold(bool thresholdEnabled, long threshold, long value, bool checkForPrefPerm, bool isPrefPerm) =>
+        thresholdEnabled && threshold > 0 && threshold < value && ((checkForPrefPerm && isPrefPerm) || !isPrefPerm);
 
     private static string GetPauseDurationText(PauseDuration pauseDuration)
     {

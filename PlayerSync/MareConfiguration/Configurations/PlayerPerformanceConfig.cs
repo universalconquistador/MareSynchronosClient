@@ -39,6 +39,21 @@ public class PlayerPerformanceConfig : IMareConfiguration
     public const CompressedAlternateUsage DefaultTextureCompressionMode = CompressedAlternateUsage.AlwaysCompressed;
 
     public int Version { get; set; } = 1;
+    public bool EnableAdaptivePairVisibility { get; set; } = false;
+    public bool ApplyAdaptiveFilteringToDirectPairs { get; set; } = false;
+    public bool IncludeTriangleCountInAdaptiveVisibility { get; set; } = true;
+    public bool EnableAdaptivePairVisibilityDuringInstancedContent { get; set; } = true;
+    public int MaxLoadedPairs { get; set; }
+    public int PairVisibilityUpdateFrequencySeconds { get; set; } = 15;
+    public int MaxPairLoadingVramPercent { get; set; } = 95;
+    public int? MaxPairLoadingSharedMemoryPercent { get; set; }
+    public int? MinPairLoadingFreeMemoryPercent { get; set; }
+
+    public (int Dedicated, int Shared, int AvailableRam) GetAdaptiveMemoryPercentages()
+    {
+        return (Math.Clamp(MaxPairLoadingVramPercent, 1, 100), Math.Clamp(MaxPairLoadingSharedMemoryPercent ?? 0, 0, 100), Math.Clamp(MinPairLoadingFreeMemoryPercent ?? 10, 0, 100));
+    }
+
     public CompressedAlternateUsage? TextureCompressionMode { get; set; } = null;
     public bool ShowPerformanceIndicator { get; set; } = true;
     public bool WarnOnExceedingThresholds { get; set; } = true;

@@ -246,30 +246,6 @@ public partial class SettingsUi
             _configService.Save();
         }
         _uiShared.DrawHelpText("Prevents animations with a missing resource handle from entering the queue. Other animations continue loading normally.");
-
-        ImGuiHelpers.ScaledDummy(5);
-        if (DrawMitigationCheckbox("Shader buffer guard", _mitigationsManager.ShaderBufferGuard.IsEnabled, out var shader)
-            && _mitigationsManager.ShaderBufferGuard.TrySetEnabled(shader))
-        {
-            _configService.Current.EnableShaderBufferGuard = shader;
-            _configService.Save();
-        }
-        _uiShared.DrawHelpText("Skips a draw when the pixel shader is missing a required constant buffer. Part of a character's appearance may be hidden until the buffer is available.");
-
-        ImGuiHelpers.ScaledDummy(5);
-        if (DrawMitigationCheckbox("VFX pool guard", _mitigationsManager.VfxPoolGuard.IsEnabled, out var vfx)
-            && _mitigationsManager.VfxPoolGuard.TrySetEnabled(vfx))
-        {
-            _configService.Current.EnableVfxPoolGuard = vfx;
-            _configService.Save();
-        }
-        _uiShared.DrawHelpText("Checks the VFX pool every 10 seconds. At 95% or higher this will cycle pauses the offending pair.");
-
-        if (_mitigationsManager.VfxPoolGuard.PoolUsageText is { } usage)
-        {
-            ImGui.SameLine();
-            ImGui.TextUnformatted(usage);
-        }
     }
 
     private static bool DrawMitigationCheckbox(string label, bool? current, out bool enabled)

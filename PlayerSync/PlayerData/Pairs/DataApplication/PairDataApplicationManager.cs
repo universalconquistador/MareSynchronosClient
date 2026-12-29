@@ -4,12 +4,14 @@ using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto.User;
 using MareSynchronos.Interop.Ipc;
 using MareSynchronos.MareConfiguration;
+using MareSynchronos.Services.VramTools;
 using MareSynchronos.Services;
 using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Utils;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PlayerSync.Api;
 using System.Diagnostics;
 
 namespace MareSynchronos.PlayerData.Pairs;
@@ -63,9 +65,13 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     private bool _isPlayerIdle = false;
 
     public PairDataApplicationManager(ILogger<PairDataApplicationManager> logger, DalamudUtilService dalamudUtilService, IpcManager ipcManager,
-        MareConfigService configurationService, MareMediator mediator, PairManager pairManager, IFramework framework, IHostApplicationLifetime lifetime)
+        MareConfigService configurationService, MareMediator mediator, PairManager pairManager, IFramework framework, IHostApplicationLifetime lifetime,
+        PlayerPerformanceConfigService performanceConfig, PlayerPerformanceService performance, IVramSystemMonitor monitor)
         : base(logger, mediator)
     {
+        _performanceConfig = performanceConfig;
+        _performance = performance;
+        _monitor = monitor;
         _framework = framework;
         _applicationStopping = lifetime.ApplicationStopping;
         _configurationService = configurationService;
@@ -74,6 +80,14 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         _pairManager = pairManager;
         _maxConcurrentApplyData = _configurationService.Current.MaxConcurrentApplications < 1 ? 1 : _configurationService.Current.MaxConcurrentApplications;
 
+        Mediator.Subscribe<VisibilityOverridesChangedMessage>(this, msg =>
+        {
+            if (AdaptiveEnabled)
+            {
+                msg.Pair?.ReapplyCachedData();
+                RefreshAdaptiveVisibility();
+            }
+        });
         Mediator.Subscribe<DelayedFrameworkUpdateMessage>(this, _ => UpdatePendingPairRevertsOnFramework());
         Mediator.Subscribe<ReapplyCachedPairDataMessage>(this, msg => QueueAppearanceReapply(msg.Pair, msg.ForceApplyMods, msg.LoadMode));
         Mediator.Subscribe<DisconnectedMessage>(this, (_) =>
@@ -108,11 +122,12 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         {
             lock (_applyDataLock)
             {
+                ForgetAppearance(msg.Pair);
                 _queuedData.Remove(msg.Pair);
                 _pendingReapplies.Remove(msg.Pair);
             }
         });
-        Mediator.Subscribe<ConnectedMessage>(this, (_) => _isConnected = !IsStopping);
+        Mediator.Subscribe<ConnectedMessage>(this, _ => _isConnected = !IsStopping);
         Mediator.Subscribe<ZoneSwitchEndMessage>(this, (_) => _isZoning = false);
         Mediator.Subscribe<PlayerIdleStartMessage>(this, _ => _isPlayerIdle = true);
         Mediator.Subscribe<PlayerIdleEndMessage>(this, _ => _isPlayerIdle = false);
@@ -134,18 +149,6 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 return _dataApplicationPipelineTopLevelCts?.Token ?? new CancellationToken(canceled: true);
             }
         }
-    }
-
-    private void CancelDataApplications()
-    {
-        CancellationTokenSource? previous;
-        lock (_applyDataLock)
-        {
-            previous = _dataApplicationPipelineTopLevelCts;
-            _dataApplicationPipelineTopLevelCts = IsStopping ? null : new();
-        }
-
-        previous.CancelDispose();
     }
 
     public int MaxConcurrentApplyData
@@ -176,7 +179,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         && _dalamudUtilService.IsPerforming) || _dalamudUtilService.IsInCombat;
     private string? DeferralReason => IsDeferredDueToCombatOrPerforming ? "during combat or a performance"
         : _isPlayerIdle ? "until you return"
-        : _dalamudUtilService.IsInCutscene || _dalamudUtilService.IsOccupiedInCutSceneEvent || _dalamudUtilService.IsInGpose ? "during GPose or a cutscene"
+        : _dalamudUtilService.IsInCutscene || _dalamudUtilService.IsInGpose ? "during GPose or a cutscene"
         : !_ipcManager.Penumbra.APIAvailable || !_ipcManager.Glamourer.APIAvailable ? "until Penumbra and Glamourer are available"
         : null;
     private bool DeferringDataApplications => DeferralReason != null;
@@ -227,12 +230,6 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         QueueData(pair, new(dto, Interlocked.Increment(ref _dataApplicationSequence)));
     }
 
-    private bool CanApply(Pair pair)
-    {
-        return _isConnected && !_isZoning && pair.IsOnline && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused()
-            && !_dalamudUtilService.IsSyncPausedByDuty && !_dalamudUtilService.IsSyncPausedByPvP;
-    }
-
     public bool HasNewerFullUpdate(Pair pair, long sequence)
     {
         lock (_applyDataLock)
@@ -241,10 +238,56 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         }
     }
 
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        UnsubscribeAll();
+        var pairWork = _pairManager.PendingPairWork;
+        var pending = Task.WhenAll(_dataApplicationManagerTask, pairWork);
+        try
+        {
+            await pending.WaitAsync(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (pending.IsCanceled)
+        {
+            // normal shutdown
+        }
+        catch (Exception ex) when (ex is TimeoutException || ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
+        {
+            Logger.LogWarning("Pair work still running during shutdown. Application: {application}, pair tasks: {pairs}",
+                !_dataApplicationManagerTask.IsCompleted, !pairWork.IsCompleted);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(pending.Exception ?? ex, "Pair background tasks failed during disposal");
+        }
+
+        await RevertPairsOnShutdownAsync(cancellationToken).ConfigureAwait(false);
+        ClearDataApplicationQueues();
+    }
+
+    private void CancelDataApplications()
+    {
+        CancellationTokenSource? previous;
+        lock (_applyDataLock)
+        {
+            previous = _dataApplicationPipelineTopLevelCts;
+            _dataApplicationPipelineTopLevelCts = IsStopping ? null : new();
+        }
+
+        previous.CancelDispose();
+    }
+
+    private bool CanApply(Pair pair)
+    {
+        return _isConnected && !_isZoning && pair.IsOnline && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused()
+            && !_dalamudUtilService.IsSyncPausedByDuty && !_dalamudUtilService.IsSyncPausedByPvP;
+    }
+
     private void ClearDataApplicationQueues(bool clearAppearanceReapplies = true)
     {
         lock (_applyDataLock)
         {
+            ResetAdaptiveVisibility();
             _queuedData.Clear();
             if (clearAppearanceReapplies)
             {
@@ -257,16 +300,20 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     {
         lock (_applyDataLock)
         {
-            if (!IsStopping && _isConnected && pair.IsOnline && (pair.HasCachedData || loadMode != AppearanceLoadMode.Normal))
+            if (IsStopping || !_isConnected || !pair.IsOnline || (!pair.HasCachedData && loadMode == AppearanceLoadMode.Normal))
             {
-                var pending = _pendingReapplies.GetValueOrDefault(pair);
-                if (loadMode == AppearanceLoadMode.Normal)
-                {
-                    loadMode = pending.LoadMode;
-                }
-
-                _pendingReapplies[pair] = (force || pending.Force || loadMode != AppearanceLoadMode.Normal, loadMode);
+                return;
             }
+
+            _waitingForCapacity = false;
+            var pending = _pendingReapplies.GetValueOrDefault(pair);
+            bool userRequest = loadMode is AppearanceLoadMode.Once or AppearanceLoadMode.WithOverrides;
+            if (!userRequest && pending.LoadMode is AppearanceLoadMode.Once or AppearanceLoadMode.WithOverrides)
+            {
+                loadMode = pending.LoadMode;
+            }
+
+            _pendingReapplies[pair] = (force || pending.Force || userRequest, loadMode);
         }
     }
 
@@ -283,6 +330,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         }
 
         bool deferred;
+        bool rank = UseAdaptiveTriangles && incomingQueuedData.Addons == null;
+        long triangles = rank ? _performance.GetCachedTriangles(incomingQueuedData.Dto.CharaData) : -1;
         lock (_applyDataLock)
         {
             if (IsStopping)
@@ -290,7 +339,13 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 return;
             }
 
-            if (_queuedData.TryGetValue(pair, out var pending))
+            _queuedData.TryGetValue(pair, out var pending);
+            if (incomingQueuedData.Addons == null && (pending == null || incomingQueuedData.DataApplicationSequence >= pending.DataApplicationSequence))
+            {
+                pair.AppearanceTriangles = triangles;
+            }
+
+            if (pending != null)
             {
                 _queuedData[pair] = pending.Merge(incomingQueuedData);
 
@@ -316,86 +371,157 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
 
-        while (!cancellationToken.IsCancellationRequested)
+        try
         {
-            try
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
-                while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+                try
                 {
-                    if (!_isConnected || _isZoning)
-                    {
-                        await Task.Delay(150, cancellationToken).ConfigureAwait(false);
-
-                        continue;
-                    }
-
-                    foreach (var (pair, queuedData, force, loadMode) in GetAvailableAndReadyDataApplications())
-                    {
-                        _ = _pairManager.RunPairWorkAsync(() => ApplyPairDataAsync(pair, queuedData, force, loadMode, PipelineToken));
-                    }
+                    await UpdateAdaptiveVisibilityAsync().ConfigureAwait(false);
                 }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-        }
-    }
-
-    private IReadOnlyList<(Pair Pair, CharacterDataApplication? Data, bool Force, AppearanceLoadMode LoadMode)> GetAvailableAndReadyDataApplications()
-    {
-        lock (_applyDataLock)
-        {
-            if (_runningApplyDataTasks.Count >= _maxConcurrentApplyData || (_queuedData.Count == 0 && _pendingReapplies.Count == 0)
-                || DeferringDataApplications || _dalamudUtilService.IsSyncPausedByDuty || _dalamudUtilService.IsSyncPausedByPvP)
-            {
-                return [];
-            }
-
-            List<(Pair, CharacterDataApplication?, bool, AppearanceLoadMode)> applications = [];
-            var ready = _queuedData.Keys.Union(_pendingReapplies.Keys)
-                .Where(pair => !_runningApplyDataTasks.Contains(pair) && pair.IsOnline && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused() && pair.CanApplyModdedData)
-                .OrderByDescending(pair => pair.IsDirectlyPaired ? _queuedData.GetValueOrDefault(pair)?.DataApplicationSequence ?? 0 : -1);
-
-            foreach (var pair in ready.ToArray())
-            {
-                if (_runningApplyDataTasks.Count >= _maxConcurrentApplyData)
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
-                    break;
+                    Logger.LogWarning(ex, "Could not update adaptive pair visibility");
                 }
 
-                bool hasDto = _queuedData.TryGetValue(pair, out var data);
-                bool reapply = _pendingReapplies.TryGetValue(pair, out var request);
-                var (force, loadMode) = request;
-                if (reapply && data?.Addons != null && pair.ReceivedData is { } source)
+                if (!_isConnected || _isZoning)
                 {
-                    var full = new CharacterDataApplication(new(pair.UserData, source), -1);
-                    data = full.Merge(data);
-                }
-                if (!hasDto && !pair.HasCachedData)
-                {
-                    _pendingReapplies.Remove(pair);
+                    await Task.Delay(150, cancellationToken).ConfigureAwait(false);
 
                     continue;
                 }
 
-                _queuedData.Remove(pair);
-                _pendingReapplies.Remove(pair);
-                _runningApplyDataTasks.Add(pair);
-                applications.Add((pair, data, force, loadMode));
+                foreach (var (pair, queuedData, force, loadMode, reserved) in await GetAvailableAndReadyDataApplications().ConfigureAwait(false))
+                {
+                    _ = _pairManager.RunPairWorkAsync(() => ApplyPairDataAsync(pair, queuedData, force, loadMode, reserved, PipelineToken));
+                }
             }
-
-            return applications;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // normal shutdown
         }
     }
 
+    private bool CanDispatch => _runningApplyDataTasks.Count < _maxConcurrentApplyData && (_queuedData.Count > 0 || _pendingReapplies.Count > 0 && !_waitingForCapacity)
+        && !DeferringDataApplications && !_dalamudUtilService.IsSyncPausedByDuty && !_dalamudUtilService.IsSyncPausedByPvP;
+
+    private bool IsReady(Pair pair) => !_runningApplyDataTasks.Contains(pair) && pair.IsOnline && !pair.IsPaused && !pair.UserPair.OtherPermissions.IsPaused() && pair.CanApplyModdedData;
+
+    private async ValueTask<IReadOnlyList<(Pair Pair, CharacterDataApplication? Data, bool Force, AppearanceLoadMode LoadMode, bool Reserved)>> GetAvailableAndReadyDataApplications()
+    {
+        Pair[] ready;
+        lock (_applyDataLock)
+        {
+            if (!CanDispatch)
+            {
+                return [];
+            }
+
+            var eligible = _queuedData.Keys.Union(_pendingReapplies.Keys).Where(IsReady);
+            if (!AdaptiveEnabled)
+            {
+                return TakeApplications(eligible.OrderByDescending(Sequence).ToArray());
+            }
+
+            ready = eligible.ToArray();
+            if (ready.Length < 2)
+            {
+                return TakeApplications(ready);
+            }
+        }
+
+        await UpdatePrioritiesAsync(ready).ConfigureAwait(false);
+        lock (_applyDataLock)
+        {
+            if (!_isConnected || _isZoning || !CanDispatch)
+            {
+                return [];
+            }
+
+            var ordered = OrderAdaptivePairs(ready.Where(IsReady)).OrderByDescending(pair => _pendingReapplies.GetValueOrDefault(pair).LoadMode switch
+            {
+                AppearanceLoadMode.Once or AppearanceLoadMode.WithOverrides => 2,
+                AppearanceLoadMode.AdaptiveFilter => 1,
+                _ => 0
+            });
+
+            return TakeApplications(ordered.ToArray());
+        }
+
+        long Sequence(Pair pair) => pair.IsDirectlyPaired ? _queuedData.GetValueOrDefault(pair)?.DataApplicationSequence ?? 0 : -1;
+    }
+
+    private IReadOnlyList<(Pair, CharacterDataApplication?, bool, AppearanceLoadMode, bool)> TakeApplications(Pair[] ready)
+    {
+        int waiting = 0;
+        List<(Pair, CharacterDataApplication?, bool, AppearanceLoadMode, bool)> applications = [];
+        foreach (var pair in ready)
+        {
+            if (_runningApplyDataTasks.Count >= _maxConcurrentApplyData)
+            {
+                break;
+            }
+
+            bool hasDto = _queuedData.TryGetValue(pair, out var data);
+            bool reapply = _pendingReapplies.TryGetValue(pair, out var request);
+            if (!hasDto && !reapply)
+            {
+                continue;
+            }
+
+            var (force, loadMode) = request;
+            if (reapply && data?.Addons != null && pair.ReceivedData is { } source)
+            {
+                var full = new CharacterDataApplication(new(pair.UserData, source), -1);
+                data = full.Merge(data);
+            }
+            if (!hasDto && !pair.HasCachedData)
+            {
+                _pendingReapplies.Remove(pair);
+
+                continue;
+            }
+
+            if (loadMode == AppearanceLoadMode.AdaptiveRestore)
+            {
+                if (!hasDto && !Fits(pair, Math.Max(0, pair.AppearanceBytes)) && !BypassAdaptiveFiltering(pair))
+                {
+                    waiting++;
+
+                    continue;
+                }
+
+                loadMode = AppearanceLoadMode.Normal;
+            }
+
+            bool reserved = false;
+            if (AdaptiveEnabled && _performanceConfig.Current.MaxLoadedPairs > 0 && _loadedPairs.Count < PairLimit && data?.Addons == null && loadMode != AppearanceLoadMode.AdaptiveFilter
+                && !pair.IsManuallyFiltered && pair.IpcFilter == PairFilterType.None && !pair.ShouldFilterMods(PairFilterType.None))
+            {
+                // reserve the slot in queue order before looking up missing files
+                reserved = _loadedPairs.TryAdd(pair, 0);
+            }
+
+            _queuedData.Remove(pair);
+            _pendingReapplies.Remove(pair);
+            _runningApplyDataTasks.Add(pair);
+
+            applications.Add((pair, data, force, loadMode, reserved));
+        }
+
+        _waitingForCapacity = waiting > 0 && waiting == _pendingReapplies.Count;
+
+        return applications;
+    }
+
     // This handles running and awaiting the data application pipeline
-    private async Task ApplyPairDataAsync(Pair pair, CharacterDataApplication? queuedData, bool force, AppearanceLoadMode loadMode, CancellationToken cancellationToken)
+    private async Task ApplyPairDataAsync(Pair pair, CharacterDataApplication? queuedData, bool force, AppearanceLoadMode loadMode, bool reserved, CancellationToken cancellationToken)
     {
         Stopwatch? stopwatch = null;
         bool hadErrors = false;
         bool hasStarted = false;
-        bool forceLoad = loadMode != AppearanceLoadMode.Normal;
+        bool forceLoad = loadMode is AppearanceLoadMode.Once or AppearanceLoadMode.WithOverrides;
         Guid applicationBase = Guid.NewGuid();
 
         try
@@ -528,38 +654,8 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
                 await Task.Delay(20 + Random.Shared.Next(1, 10)).ConfigureAwait(false);
             }
 
-            lock (_applyDataLock)
-            {
-                _runningApplyDataTasks.Remove(pair); // ensure we always remove the entry, pass or fail
-            }
+            CompleteAppearance(pair, reserved && hasStarted && !hadErrors);
         }
-    }
-
-    public async Task StopAsync(CancellationToken cancellationToken)
-    {
-        UnsubscribeAll();
-        var pairWork = _pairManager.PendingPairWork;
-        var pending = Task.WhenAll(_dataApplicationManagerTask, pairWork);
-        try
-        {
-            await pending.WaitAsync(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (pending.IsCanceled)
-        {
-            // normal shutdown
-        }
-        catch (Exception ex) when (ex is TimeoutException || ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
-        {
-            Logger.LogWarning("Pair work still running during shutdown. Application: {application}, pair tasks: {pairs}",
-                !_dataApplicationManagerTask.IsCompleted, !pairWork.IsCompleted);
-        }
-        catch (Exception ex)
-        {
-            Logger.LogWarning(pending.Exception ?? ex, "Pair background tasks failed during disposal");
-        }
-
-        await RevertPairsOnShutdownAsync(cancellationToken).ConfigureAwait(false);
-        ClearDataApplicationQueues();
     }
 }
 

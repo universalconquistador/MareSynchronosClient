@@ -29,7 +29,6 @@ public class Pair
     private volatile string? _ident;
     private volatile bool _manualFilter;
     private int _filterVersion;
-    private volatile string? _temporaryAppearanceFilterReason;
     private bool? _hasProfile = null;
 
     public Pair(ILogger<Pair> logger, UserFullPairDto userPair, PairHandlerFactory cachedPlayerFactory, PairDataApplicationHandlerFactory pairDataApplicationHandlerFactory,
@@ -46,11 +45,11 @@ public class Pair
 
     public bool HasCachedPlayer => CachedPlayer != null && !string.IsNullOrEmpty(CachedPlayer.PlayerName) && IsOnline;
     public bool HasDataHandler => DataHandler != null;
-    internal CharacterData? ReceivedData => DataHandler?.ReceivedData;
+    public CharacterData? ReceivedData => DataHandler?.ReceivedData;
     public bool HasCachedData => DataHandler?.HasCachedData ?? false;
     public IndividualPairStatus IndividualPairStatus => UserPair.IndividualPairStatus;
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
-    internal bool IsBidirectionalPair => IndividualPairStatus == IndividualPairStatus.Bidirectional;
+    public bool IsBidirectionalPair => IndividualPairStatus == IndividualPairStatus.Bidirectional;
     public bool IsOneSidedPair => IndividualPairStatus == IndividualPairStatus.OneSided;
     public bool IsOnline => _ident != null;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
@@ -73,15 +72,13 @@ public class Pair
     }
 
     public bool IsPaused => UserPair.OwnPermissions.IsPaused();
-    internal int FilterVersion => Volatile.Read(ref _filterVersion);
-    internal bool HasFilteredFiles => DataHandler?.HasFilteredFiles == true;
+    public int FilterVersion => Volatile.Read(ref _filterVersion);
+    public bool HasFilteredFiles => DataHandler?.HasFilteredFiles == true;
     public bool IsAppearanceFiltered => AppearanceFilterReasons != CharacterDataFilterReason.None;
     public CharacterDataFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? CharacterDataFilterReason.None;
     private bool CanApplyAppearance => IsOnline && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
-    private bool CanChangeAppearance => IsVisible && CanApplyAppearance;
+    public bool CanChangeAppearance => IsVisible && CanApplyAppearance;
     public bool IsManuallyFiltered => _manualFilter;
-    internal bool IsTemporarilyFiltered => _temporaryAppearanceFilterReason != null;
-    internal string? TemporaryAppearanceFilterReason => _temporaryAppearanceFilterReason;
     public bool CanFilterAppearance => HasAppliedUnfilteredAppearance && !IsAppearanceFiltered && !IsManuallyFiltered && CanChangeAppearance;
     public bool CanForceLoadAppearance => IsAppearanceFiltered && CanChangeAppearance;
     public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
@@ -101,8 +98,8 @@ public class Pair
         }
     }
 
-    internal bool ShouldFilterMods(PairFilterType ipcFilter) => ipcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
-    internal bool ShouldReapplyModFilter => HasDataApplicationTaskRunning || ShouldFilterMods(IpcFilter) != AppearanceFilterReasons.HasFlag(CharacterDataFilterReason.ModFiltering);
+    public bool ShouldFilterMods(PairFilterType ipcFilter) => ipcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
+    public bool ShouldReapplyModFilter => HasDataApplicationTaskRunning || ShouldFilterMods(IpcFilter) != AppearanceFilterReasons.HasFlag(CharacterDataFilterReason.ModFiltering);
     public bool ShouldReapplyTeleportFilter => DataHandler?.HasFilterableTeleports == true && !BypassesModFiltering;
     public bool BypassesModFiltering
     {
@@ -113,7 +110,7 @@ public class Pair
         }
     }
     public bool IsVisible => CachedPlayer?.IsVisible ?? false;
-    public bool CanApplyModdedData => HasCachedPlayer && IsVisible && IsModelReady && DataHandler is { HasDataApplicationTaskRunning: false, IsZoneSyncLoadDelayed: false }
+    public bool CanApplyModdedData => HasCachedPlayer && IsVisible && IsModelReady && DataHandler is { IsZoneSyncLoadDelayed: false } && !HasDataApplicationTaskRunning
         && DateTimeOffset.UtcNow - LastDataApplicationTime > TimeSpan.FromMilliseconds(250);
     public string? PlayerName => CachedPlayer?.PlayerName ?? string.Empty;
     public string? PlayerNameWorld => CachedPlayer?.PlayerNameWorld ?? string.Empty;
@@ -173,11 +170,6 @@ public class Pair
 
     public void UpdateVisibility(bool visible)
     {
-        if (!visible)
-        {
-            _temporaryAppearanceFilterReason = null;
-        }
-
         CachedPlayer?.UpdateVisibility(visible);
         DataHandler?.UpdateVisibility(visible);
     }
@@ -290,27 +282,20 @@ public class Pair
         return handler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, loadMode);
     }
 
+    public ushort ObjectIndex => DataHandler?.ObjectIndex ?? ushort.MaxValue;
+    public long AppearanceBytes { get; set; } = -1;
+    public bool IsFilteredByAdaptiveVisibility => AppearanceFilterReasons.HasFlag(CharacterDataFilterReason.Adaptive);
+    public long AppearanceTriangles { get; set; } = -1;
+    public bool HasVisibilityOverride => PerformanceConfigurationManager.HasOverride(_serverConfigurationManager.CurrentNotesStorage().UIDsToOverrideVisibility, UserData);
+
+    public void ForgetAppearance() => DataHandler?.ForgetAppearance();
+
     public void ReapplyCachedData(bool forced = false, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         if (HasCachedData)
         {
             Interlocked.Increment(ref _filterVersion);
             _mediator.Publish(new ReapplyCachedPairDataMessage(this, forced, loadMode));
-        }
-    }
-
-    internal void SetTemporaryAppearanceFilter(string? reason)
-    {
-        if (reason != null && (!CanApplyAppearance || PerformanceConfigurationManager.HasOverride(_serverConfigurationManager.CurrentNotesStorage().UIDsToOverrideVisibility, UserData)))
-        {
-            reason = null;
-        }
-
-        bool wasFiltered = IsTemporarilyFiltered;
-        _temporaryAppearanceFilterReason = reason;
-        if (wasFiltered != IsTemporarilyFiltered)
-        {
-            ReapplyCachedData();
         }
     }
 
@@ -360,7 +345,6 @@ public class Pair
         SetIpcFilter(PairFilterType.None);
         if (addOverrides)
         {
-            _temporaryAppearanceFilterReason = null;
             DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
         }
 
@@ -421,13 +405,22 @@ public class Pair
         }
     }
 
+    public void SetNote(string note)
+    {
+        _serverConfigurationManager.SetNoteForUid(UserData.UID, note);
+    }
+
+    public void SetIsUploading()
+    {
+        DataHandler?.SetUploading();
+    }
+
     private void DisposeHandlers()
     {
         // data handler cleanup still needs the cached character for reverting, so do this one first
         var dataHandler = DataHandler;
         DataHandler = null;
         _manualFilter = false;
-        _temporaryAppearanceFilterReason = null;
         try
         {
             dataHandler?.Dispose();
@@ -447,16 +440,6 @@ public class Pair
         {
             _logger.LogWarning(ex, "Failed to dispose cached player for {uid}", UserData.UID);
         }
-    }
-
-    public void SetNote(string note)
-    {
-        _serverConfigurationManager.SetNoteForUid(UserData.UID, note);
-    }
-
-    internal void SetIsUploading()
-    {
-        DataHandler?.SetUploading();
     }
 
     private void CreateCachedPlayer()

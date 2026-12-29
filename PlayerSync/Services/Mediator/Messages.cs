@@ -39,7 +39,7 @@ public record GposeEndMessage : MessageBase;
 public record CutsceneEndMessage : MessageBase;
 public record ResumeSyncMessage : MessageBase;
 public record FilteringSettingChangeMessage(FilteringType Type = FilteringType.All) : MessageBase;
-public record VisibilityOverridesChangedMessage : MessageBase;
+public record VisibilityOverridesChangedMessage(Pair? Pair) : MessageBase;
 public record UnpauseByReasonMessage(PauseReason Reason, PauseReason? OtherReason = null) : MessageBase;
 public record CutsceneFrameworkUpdateMessage : SameThreadMessage;
 public record ConnectedMessage(ConnectionDto Connection) : MessageBase;

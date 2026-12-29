@@ -40,16 +40,6 @@ public class PerformanceConfigurationManager
         }
     }
 
-    private static IReadOnlyList<string> GetOverrideUids(ServerNotesStorage notes, PairOverrideList list) => list switch
-    {
-        PairOverrideList.PairVisibility => notes.UIDsToOverrideVisibility,
-        PairOverrideList.ModFiltering => notes.UIDsToOverrideFilter,
-        PairOverrideList.AutoTextureCompression => notes.UIDsToOverride,
-        PairOverrideList.AutoThresholdPausing => notes.UIDsToIgnore,
-        PairOverrideList.AutoHeightPausing => notes.UIDsToIgnoreForHeightPausing,
-        _ => throw new ArgumentOutOfRangeException(nameof(list))
-    };
-
     public bool HasOverride(PairOverrideList list, UserData user) => HasOverride(GetOverrideUids(_serverConfigurationManager.CurrentNotesStorage(), list), user);
 
     public static bool HasOverride(IReadOnlyList<string> overrides, UserData user)
@@ -63,13 +53,6 @@ public class PerformanceConfigurationManager
         }
 
         return false;
-    }
-
-    private static bool MatchesOverride(string? entry, UserData user)
-    {
-        var uid = entry.AsSpan().Trim();
-
-        return uid.Equals(user.UID, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrEmpty(user.Alias) && uid.Equals(user.Alias, StringComparison.OrdinalIgnoreCase));
     }
 
     public void AddOverrideFromMenu(PairOverrideList list, Pair pair) => ChangeOverride(list, pair.UserData, add: true);
@@ -128,16 +111,13 @@ public class PerformanceConfigurationManager
 
         if (list == PairOverrideList.PairVisibility)
         {
-            if (add && pair?.IsTemporarilyFiltered == true)
-            {
-                pair.SetTemporaryAppearanceFilter(null);
-            }
-            else if (reapply && pair != null && notes.IpcPairFilters.GetValueOrDefault(user.UID) == PairFilterType.Adaptive)
+            if (reapply && pair != null && notes.IpcPairFilters.GetValueOrDefault(user.UID) == PairFilterType.Adaptive)
             {
                 pair.ReapplyCachedData();
+                reapply = false;
             }
 
-            _mediator.Publish(new VisibilityOverridesChangedMessage());
+            _mediator.Publish(new VisibilityOverridesChangedMessage(reapply ? pair : null));
         }
         else if (reapply)
         {
@@ -145,5 +125,22 @@ public class PerformanceConfigurationManager
         }
 
         return true;
+    }
+
+    private static IReadOnlyList<string> GetOverrideUids(ServerNotesStorage notes, PairOverrideList list) => list switch
+    {
+        PairOverrideList.PairVisibility => notes.UIDsToOverrideVisibility,
+        PairOverrideList.ModFiltering => notes.UIDsToOverrideFilter,
+        PairOverrideList.AutoTextureCompression => notes.UIDsToOverride,
+        PairOverrideList.AutoThresholdPausing => notes.UIDsToIgnore,
+        PairOverrideList.AutoHeightPausing => notes.UIDsToIgnoreForHeightPausing,
+        _ => throw new ArgumentOutOfRangeException(nameof(list))
+    };
+
+    private static bool MatchesOverride(string? entry, UserData user)
+    {
+        var uid = entry.AsSpan().Trim();
+
+        return uid.Equals(user.UID, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrEmpty(user.Alias) && uid.Equals(user.Alias, StringComparison.OrdinalIgnoreCase));
     }
 }

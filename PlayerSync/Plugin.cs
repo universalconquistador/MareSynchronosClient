@@ -36,6 +36,7 @@ using PlayerSync.Services;
 using PlayerSync.Validation;
 using PlayerSync.Interop.Mitigations;
 using PlayerSync.Interop.Dalamud;
+using MareSynchronos.Services.VramTools;
 
 namespace MareSynchronos;
 
@@ -145,6 +146,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddSingleton<FileCompactor>();
             collection.AddSingleton<TagHandler>();
             collection.AddSingleton<IdDisplayHandler>();
+            collection.AddSingleton<IVramSystemMonitor, WindowsVramMonitor>();
             collection.AddSingleton<PlayerPerformanceService>();
             collection.AddSingleton<TransientResourceManager>();
             collection.AddSingleton<CompressedAlternateManager>();
@@ -165,8 +167,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddSingleton<AnimationBindGuard>();
             collection.AddSingleton<AnimationQueueGuard>();
             collection.AddSingleton<SkeletonMappingFix>();
-            collection.AddSingleton<ShaderBufferGuard>();
-            collection.AddSingleton<VfxPoolGuard>();
             collection.AddSingleton<MitigationsManager>();
             collection.AddSingleton<IpcProvider>();
             collection.AddSingleton<SelectPairForTagUi>();
@@ -297,7 +297,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 s.GetRequiredService<FileDialogManager>(), s.GetRequiredService<MareMediator>(), s.GetRequiredService<ApiController>()));
             collection.AddScoped((s) => new CommandManagerService(commandManager, s.GetRequiredService<PerformanceCollectorService>(),
                 s.GetRequiredService<ServerConfigurationManager>(), s.GetRequiredService<CacheMonitor>(), s.GetRequiredService<ApiController>(),
-                s.GetRequiredService<MareMediator>(), s.GetRequiredService<MareConfigService>(), s.GetRequiredService<GroupZoneSyncManager>(), chatGui, pluginLog));
+                s.GetRequiredService<MareMediator>(), s.GetRequiredService<MareConfigService>(), s.GetRequiredService<GroupZoneSyncManager>(), s.GetRequiredService<PlayerPerformanceConfigService>(), chatGui, pluginLog));
             collection.AddScoped((s) => new UiSharedService(s.GetRequiredService<ILogger<UiSharedService>>(), s.GetRequiredService<IpcManager>(), s.GetRequiredService<ApiController>(),
                 s.GetRequiredService<CacheMonitor>(), s.GetRequiredService<FileDialogManager>(), s.GetRequiredService<MareConfigService>(), s.GetRequiredService<DalamudUtilService>(),
                 pluginInterface, textureProvider, s.GetRequiredService<Dalamud.Localization>(), s.GetRequiredService<ServerConfigurationManager>(),
@@ -326,8 +326,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddHostedService<StageSavedNotificationService>();
             //collection.AddHostedService(p => p.GetRequiredService<PlayerIdleStatusService>());
             collection.AddHostedService(p => p.GetRequiredService<SkeletonMappingFix>());
-            collection.AddHostedService(p => p.GetRequiredService<ShaderBufferGuard>());
-            collection.AddHostedService(p => p.GetRequiredService<VfxPoolGuard>());
         })
         .Build();
 

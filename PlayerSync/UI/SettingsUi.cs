@@ -195,9 +195,6 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         DrawSettingsContent();
     }
 
-    /// <summary>Reloads state in SettingsUi.Transfers.cs.</summary>
-    partial void OnOpenTransfers();
-
     public override void PreDraw()
     {
         base.PreDraw();
@@ -268,7 +265,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             new(SettingsNav.General, "Interface", DrawInterfaceSettings, FontAwesomeIcon.Display),
             new(SettingsNav.Pairing, "Sync Settings", DrawSyncSettings, FontAwesomeIcon.Link),
             new(SettingsNav.Performance, "Performance", DrawPerformanceSettings, FontAwesomeIcon.TachometerAlt),
-            new(SettingsNav.Tweaks, "Tweaks", () => _ipcManager.Tweaks.OpenSettings(UiSharedService.CtrlPressed()), FontAwesomeIcon.SlidersH) { Shortcut = GetTweaksButton },
+            new(SettingsNav.Tweaks, "Tweaks", () => _ = _ipcManager.Tweaks.OpenSettings(UiSharedService.CtrlPressed()), FontAwesomeIcon.SlidersH) { Shortcut = GetTweaksButton },
         }),
         ("Character", new List<UiNav.NavItem<SettingsNav>>
         {
@@ -292,6 +289,8 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             new(SettingsNav.About, "About", DrawAboutSettings, FontAwesomeIcon.QuestionCircle),
         }),
     };
+
+    partial void OnOpenTransfers();
 
     private void DrawSettingsContent()
     {

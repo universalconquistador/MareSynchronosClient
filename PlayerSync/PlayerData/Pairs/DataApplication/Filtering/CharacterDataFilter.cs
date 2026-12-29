@@ -3,23 +3,21 @@ using MareSynchronos.API.Data.Enum;
 
 namespace MareSynchronos.PlayerData.Pairs;
 
-internal partial struct CharacterDataFilter
+public partial struct CharacterDataFilter
 {
     private Dictionary<ObjectKind, CharacterDataParts>? _objects;
     private List<Func<ObjectKind, FileReplacementData, bool>>? _files;
     private List<Func<ObjectKind, string, bool>>? _paths;
 
-    internal CharacterDataParts Excluded { get; private set; }
-    internal CharacterDataFilterReason Reasons { get; private set; }
-    internal CharacterDataFilterReason AppearanceReasons { get; private set; }
-    internal bool FiltersAppearance => Excludes(CharacterDataParts.Appearance);
-    internal bool FiltersAll => Excludes(CharacterDataParts.All);
+    private CharacterDataParts Excluded { get; set; }
+    private CharacterDataFilterReason Reasons { get; set; }
+    public CharacterDataFilterReason AppearanceReasons { get; private set; }
+    public bool FiltersAppearance => Excludes(CharacterDataParts.Appearance);
+    public bool FiltersAll => Excludes(CharacterDataParts.All);
 
-    internal readonly bool Excludes(CharacterDataParts parts) => (Excluded & parts) == parts;
+    public readonly CharacterDataParts ExcludedFor(ObjectKind kind) => Excluded | (_objects?.GetValueOrDefault(kind) ?? CharacterDataParts.None);
 
-    internal readonly CharacterDataParts ExcludedFor(ObjectKind kind) => Excluded | (_objects?.GetValueOrDefault(kind) ?? CharacterDataParts.None);
-
-    internal void Exclude(CharacterDataParts parts, CharacterDataFilterReason reason)
+    public void Exclude(CharacterDataParts parts, CharacterDataFilterReason reason)
     {
         Excluded |= parts;
         Reasons |= reason;
@@ -29,28 +27,7 @@ internal partial struct CharacterDataFilter
         }
     }
 
-    internal void Exclude(CharacterDataParts parts, ObjectKind kind, CharacterDataFilterReason reason)
-    {
-        _objects ??= [];
-        _objects[kind] = _objects.GetValueOrDefault(kind) | parts;
-        Reasons |= reason;
-    }
-
-    internal void ExcludeFiles(Func<ObjectKind, FileReplacementData, bool> predicate, CharacterDataFilterReason reason)
-    {
-        _files ??= [];
-        _files.Add(predicate);
-        Reasons |= reason;
-    }
-
-    internal void ExcludeGamePaths(Func<ObjectKind, string, bool> predicate, CharacterDataFilterReason reason)
-    {
-        _paths ??= [];
-        _paths.Add(predicate);
-        Reasons |= reason;
-    }
-
-    internal readonly CharacterData Apply(CharacterData source)
+    public readonly CharacterData Apply(CharacterData source)
     {
         if (Reasons == CharacterDataFilterReason.None)
         {
@@ -82,6 +59,29 @@ internal partial struct CharacterDataFilter
             LociData = FilterObjects(source.LociData, CharacterDataParts.Loci),
             PetNamesData = player.HasFlag(CharacterDataParts.PetNames) ? string.Empty : source.PetNamesData
         };
+    }
+
+    private readonly bool Excludes(CharacterDataParts parts) => (Excluded & parts) == parts;
+
+    private void Exclude(CharacterDataParts parts, ObjectKind kind, CharacterDataFilterReason reason)
+    {
+        _objects ??= [];
+        _objects[kind] = _objects.GetValueOrDefault(kind) | parts;
+        Reasons |= reason;
+    }
+
+    private void ExcludeFiles(Func<ObjectKind, FileReplacementData, bool> predicate, CharacterDataFilterReason reason)
+    {
+        _files ??= [];
+        _files.Add(predicate);
+        Reasons |= reason;
+    }
+
+    private void ExcludeGamePaths(Func<ObjectKind, string, bool> predicate, CharacterDataFilterReason reason)
+    {
+        _paths ??= [];
+        _paths.Add(predicate);
+        Reasons |= reason;
     }
 
     private readonly Dictionary<ObjectKind, string> FilterObjects(Dictionary<ObjectKind, string> source, CharacterDataParts part)
