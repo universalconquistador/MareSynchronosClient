@@ -47,7 +47,7 @@ public sealed partial class PairDataApplicationManager
         }
     }
 
-    public bool BypassAdaptiveFiltering(Pair pair) => pair.IsBidirectionalPair && !_performanceConfig.Current.ApplyAdaptiveFilteringToDirectPairs || pair.HasVisibilityOverride;
+    public bool BypassAdaptiveFiltering(Pair pair) => pair.HasLoadingPriority || pair.IsBidirectionalPair && !_performanceConfig.Current.ApplyAdaptiveFilteringToDirectPairs || pair.HasVisibilityOverride;
 
     public bool CanLoadAdaptiveAppearance(Pair pair, long additionalBytes)
     {
@@ -173,7 +173,7 @@ public sealed partial class PairDataApplicationManager
     {
         var (priority, distance) = _nearbyPairs.GetValueOrDefault(pair, (2, float.PositiveInfinity));
 
-        return (pair.IsBidirectionalPair ? -2 : pair.HasVisibilityOverride ? -1 : priority, distance);
+        return (pair.IsBidirectionalPair || pair.HasLoadingPriority ? -2 : pair.HasVisibilityOverride ? -1 : priority, distance);
     }
 
     private IEnumerable<Pair> OrderAdaptivePairs(IEnumerable<Pair> pairs)

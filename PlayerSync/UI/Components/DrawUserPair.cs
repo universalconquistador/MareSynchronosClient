@@ -171,6 +171,17 @@ public class DrawUserPair
             UiSharedService.AttachToolTip("Loads this pair's appearance and adds the applicable filter overrides");
         }
 
+        if (_ipcManager.Tweaks.MenuAction is { } action)
+        {
+            if (_uiSharedService.IconTextButton(action.Icon, action.LabelFor(_pair.UserData.UID), _menuWidth, true))
+            {
+                _ipcManager.Tweaks.InvokePairAction(action, _pair.UserData.UID);
+                ImGui.CloseCurrentPopup();
+            }
+
+            UiSharedService.AttachToolTip(action.Tooltip);
+        }
+
         DrawAddToOverridesMenu();
         ImGui.Separator();
 

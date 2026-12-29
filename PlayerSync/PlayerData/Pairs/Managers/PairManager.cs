@@ -373,6 +373,11 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         FinishAddingPair(pair);
     }
 
+    public bool IsVisiblePriorityPair(ulong contentId)
+    {
+        return _isConnected && _dalamudUtilService.GetVisiblePlayerIdent(contentId) is { } ident && _identToUserPairs.TryGetValue(ident, out var pair) && pair.HasLoadingPriority;
+    }
+
     public bool IsVisibleDirectPair(ulong contentId)
     {
         return _isConnected && _dalamudUtilService.GetVisiblePlayerIdent(contentId) is { } ident && _identToUserPairs.TryGetValue(ident, out var pair) && pair.IsBidirectionalPair;
@@ -493,6 +498,7 @@ public sealed class PairManager : DisposableMediatorSubscriberBase, IAsyncDispos
         if (_allClientPairs.TryRemove(user, out var pair))
         {
             SetOffline(pair);
+            Mediator.Publish(new PairRemovedMessage(pair.UserData.UID));
             Mediator.Publish(new ClearProfileDataMessage(user));
             if (refresh)
             {

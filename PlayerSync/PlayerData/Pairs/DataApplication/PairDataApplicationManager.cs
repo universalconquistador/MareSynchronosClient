@@ -449,7 +449,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
             return TakeApplications(ordered.ToArray());
         }
 
-        long Sequence(Pair pair) => pair.IsDirectlyPaired ? _queuedData.GetValueOrDefault(pair)?.DataApplicationSequence ?? 0 : -1;
+        long Sequence(Pair pair) => pair.IsDirectlyPaired || pair.HasLoadingPriority ? _queuedData.GetValueOrDefault(pair)?.DataApplicationSequence ?? 0 : -1;
     }
 
     private IReadOnlyList<(Pair, CharacterDataApplication?, bool, AppearanceLoadMode, bool)> TakeApplications(Pair[] ready)

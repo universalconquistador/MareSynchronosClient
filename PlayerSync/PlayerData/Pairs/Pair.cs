@@ -72,6 +72,8 @@ public class Pair
     }
 
     public bool IsPaused => UserPair.OwnPermissions.IsPaused();
+    public bool HasLoadingPriority { get; private set; }
+    public string ExcludedExtension { get; private set; } = string.Empty;
     public int FilterVersion => Volatile.Read(ref _filterVersion);
     public bool HasFilteredFiles => DataHandler?.HasFilteredFiles == true;
     public bool IsAppearanceFiltered => AppearanceFilterReasons != CharacterDataFilterReason.None;
@@ -289,6 +291,16 @@ public class Pair
     public bool HasVisibilityOverride => PerformanceConfigurationManager.HasOverride(_serverConfigurationManager.CurrentNotesStorage().UIDsToOverrideVisibility, UserData);
 
     public void ForgetAppearance() => DataHandler?.ForgetAppearance();
+
+    public void SetLoadingPriority(bool priority, string excludedExtension)
+    {
+        HasLoadingPriority = priority;
+        if (!string.Equals(ExcludedExtension, excludedExtension, StringComparison.Ordinal))
+        {
+            ExcludedExtension = excludedExtension;
+            ReapplyCachedData();
+        }
+    }
 
     public void ReapplyCachedData(bool forced = false, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {

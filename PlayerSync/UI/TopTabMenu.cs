@@ -351,6 +351,15 @@ public class TopTabMenu : IMediatorSubscriber
         string warningText = "You must go to Pairing Settings first in the Settings to enable this feature.";
         UiSharedService.AttachToolTip(warningAccepted ? zoneSyncText : warningText);
 
+        if (_ipcManager.Tweaks.MenuAction is { } action)
+        {
+            using var disabled = ImRaii.Disabled(action.SelectedUid.Length == 0);
+            if (_uiSharedService.IconTextButton(action.Icon, action.Reset, availableXWidth))
+            {
+                _ipcManager.Tweaks.InvokePairAction(action, string.Empty);
+            }
+        }
+
         if (showBroadcastingSyncshells)
         {
             string? broadcastGroupId = _broadcastManager.BroadcastingGroupId;

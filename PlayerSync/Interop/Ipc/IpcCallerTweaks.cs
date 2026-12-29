@@ -36,7 +36,33 @@ public sealed class IpcCallerTweaks : IDisposable
     public bool IsLoaded => _loaded && !_disposed;
     public bool HasConfigUi => _hasConfigUi;
     public event Action<bool>? LoadedChanged;
+
+    internal delegate ResourcePlan PrepareResources(string uid, Guid collection, IEnumerable<string> gamePaths, IReadOnlyDictionary<string, string> mappings, HashSet<string>? excluded, HashSet<string>? changed);
+    internal readonly record struct ResourcePlan(HashSet<string>? Swaps, Func<ushort, nint, ulong, bool, bool>? Apply);
+    internal sealed record ResourceHandler(PrepareResources Prepare, Action<Guid> Release);
+    internal sealed record PairAction(FontAwesomeIcon Icon, string Label, string Clear, string Reset, string Tooltip, string SelectedUid, Action<string> OnClick)
+    {
+        public string LabelFor(string uid) => string.Equals(uid, SelectedUid, StringComparison.Ordinal) ? Clear : Label;
+    }
+
+    internal volatile ResourceHandler? Resources;
+    internal volatile PairAction? MenuAction;
     internal PairRowOverrides PairRows { get; } = new();
+
+    internal void InvokePairAction(PairAction action, string uid)
+    {
+        if (IsLoaded && MenuAction == action)
+        {
+            try
+            {
+                action.OnClick(uid);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not invoke PlayerSync Tweaks pair action");
+            }
+        }
+    }
 
     internal void ClickRowItem(string uid, PairRowItem item)
     {

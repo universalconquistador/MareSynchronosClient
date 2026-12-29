@@ -12,14 +12,23 @@ namespace MareSynchronos.Interop.Ipc;
 
 public partial class IpcProvider : ITweaksIpc
 {
+    private readonly HashSet<string> _priorityPairs = new(StringComparer.Ordinal);
     private IDisposable? _tweaksRegistration;
+    private volatile Action<string>? _pairRemoved;
+    private volatile Action<bool, bool>? _redrawChanged;
     private ICallGateProvider<Func<ulong, bool>?>? _connectTweaks;
     private ICallGateProvider<object>? _tweaksReady;
 
     private void RegisterTweaksIpcs()
     {
         _tweaks.PairRows.SortChanged += RefreshPairRows;
-        Mediator.Subscribe<DisconnectedMessage>(this, _ => _tweaks.PairRows.Clear(usersOnly: true));
+        Mediator.Subscribe<DisconnectedMessage>(this, _ =>
+        {
+            _tweaks.PairRows.Clear(usersOnly: true);
+            _pairRemoved?.Invoke(string.Empty);
+        });
+        Mediator.Subscribe<PairRemovedMessage>(this, message => _pairRemoved?.Invoke(message.Uid));
+        Mediator.Subscribe<RedrawSettingsChangedMessage>(this, _ => NotifyRedrawSettings());
         _tweaksRegistration = TweaksIpc.RegisterIpcProvider(this, _pi);
         _tweaksReady = _pi.GetIpcProvider<object>("PlayerSync.Tweaks.Ready");
         _connectTweaks = _pi.GetIpcProvider<Func<ulong, bool>?>("PlayerSync.Tweaks.DisplayPriority");
@@ -33,7 +42,7 @@ public partial class IpcProvider : ITweaksIpc
         _tweaks.LoadedChanged -= OnTweaksLoadedChanged;
         _tweaks.PairRows.SortChanged -= RefreshPairRows;
         Interlocked.Exchange(ref _tweaksRegistration, null)?.Dispose();
-        _tweaks.PairRows.Clear();
+        ClearTweaks();
         _connectTweaks?.UnregisterFunc();
         _connectTweaks = null;
         _tweaksReady = null;
@@ -43,7 +52,7 @@ public partial class IpcProvider : ITweaksIpc
     {
         if (!loaded)
         {
-            _tweaks.PairRows.Clear();
+            ClearTweaks();
 
             return;
         }
@@ -59,6 +68,111 @@ public partial class IpcProvider : ITweaksIpc
                 _logger.LogDebug(ex, "Could not notify PlayerSync Tweaks");
             }
         }
+    }
+
+    private void ClearTweaks()
+    {
+        _pairRemoved = null;
+        _redrawChanged = null;
+        _tweaks.Resources = null;
+        _tweaks.MenuAction = null;
+        _tweaks.PairRows.Clear();
+        SetPriorityPairs([], string.Empty);
+    }
+
+    bool ITweaksIpc.SubscribeToChanges(Action<string> pairRemoved, Action<bool, bool> redrawChanged)
+    {
+        if (_tweaksRegistration == null || !CalledByTweaks() || pairRemoved == null || redrawChanged == null)
+        {
+            return false;
+        }
+
+        _pairRemoved = pairRemoved;
+        _redrawChanged = redrawChanged;
+        NotifyRedrawSettings();
+
+        return true;
+    }
+
+    private void NotifyRedrawSettings() => _redrawChanged?.Invoke(_configService.Current.ExperimentalRedrawEnabled, _configService.Current.DebugDisableExperimentalRedrawHooks);
+
+    Func<ulong, bool>? ITweaksIpc.RegisterResources(Func<string, Guid, IEnumerable<string>, IReadOnlyDictionary<string, string>, HashSet<string>?, HashSet<string>?,
+        (HashSet<string>? Swaps, Func<ushort, nint, ulong, bool, bool>? Apply)> prepare, Action<Guid> release)
+    {
+        if (_tweaksRegistration == null || !CalledByTweaks() || prepare == null || release == null)
+        {
+            return null;
+        }
+
+        _tweaks.Resources = new((uid, collection, gamePaths, mappings, excluded, changed) =>
+        {
+            var (swaps, apply) = prepare(uid, collection, gamePaths, mappings, excluded, changed);
+
+            return new(swaps, apply);
+        }, release);
+        Mediator.Publish(new ResourceHandlerChangedMessage());
+
+        return id => _tweaks.Resources != null && _pairManager.IsVisiblePriorityPair(id);
+    }
+
+    bool ITweaksIpc.SetPriorityPairs(string[] uids, string excludedExtension)
+    {
+        if (_tweaks.Resources == null || !CalledByTweaks() || uids == null || excludedExtension == null || Array.Exists(uids, string.IsNullOrWhiteSpace))
+        {
+            return false;
+        }
+
+        SetPriorityPairs(uids, excludedExtension);
+
+        return true;
+    }
+
+    private void SetPriorityPairs(string[] uids, string excludedExtension)
+    {
+        lock (_priorityPairs)
+        {
+            bool changed = !_priorityPairs.SetEquals(uids);
+            foreach (var uid in _priorityPairs)
+            {
+                if (!uids.Contains(uid, StringComparer.Ordinal))
+                {
+                    _pairManager.GetPairByUID(uid)?.SetLoadingPriority(false, string.Empty);
+                }
+            }
+
+            _priorityPairs.Clear();
+            foreach (var uid in uids)
+            {
+                if (_pairManager.GetPairByUID(uid) is { } pair)
+                {
+                    _priorityPairs.Add(uid);
+                    pair.SetLoadingPriority(true, excludedExtension);
+                }
+            }
+
+            if (changed)
+            {
+                Mediator.Publish(new VisibilityOverridesChangedMessage(null));
+            }
+        }
+    }
+
+    string ITweaksIpc.SetPairAction(FontAwesomeIcon icon, string label, string clear, string reset, string tooltip, string selectedUid, Action<string>? onClick)
+    {
+        if (_tweaks.Resources == null || !CalledByTweaks())
+        {
+            return string.Empty;
+        }
+
+        if (selectedUid.Length != 0)
+        {
+            var name = _pairManager.GetPairByUID(selectedUid)?.PlayerName;
+            reset += $" ({(string.IsNullOrWhiteSpace(name) ? selectedUid : name)})";
+        }
+
+        _tweaks.MenuAction = onClick == null ? null : new(icon, label, clear, reset, tooltip, selectedUid, onClick);
+
+        return reset;
     }
 
     private void RefreshPairRows() => Mediator.Publish(new RefreshUiMessage());

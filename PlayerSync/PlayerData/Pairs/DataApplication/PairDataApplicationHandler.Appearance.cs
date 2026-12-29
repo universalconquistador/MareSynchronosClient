@@ -1,3 +1,4 @@
+using MareSynchronos.API.Data;
 using MareSynchronos.API.Data.Enum;
 using MareSynchronos.Interop;
 using MareSynchronos.Interop.Ipc;
@@ -36,15 +37,94 @@ public sealed partial class PairDataApplicationHandler
         return _registeredVfxFiles?.Contains(file) == true;
     }
 
-    private AppearanceCheck? PrepareAppearanceCheck(DataApplication application, Dictionary<string, string> paths, string metadata, Guid collection)
+    private void ReleaseResources()
     {
-        if (!application.IncrementalPlayer || application.IsAppearanceFiltered || _charaHandler is not { } handler
+        if (_penumbraCollection is { } collection)
+        {
+            _ipcManager.Tweaks.Resources?.Release(collection);
+        }
+    }
+
+    private IpcCallerTweaks.ResourcePlan PrepareResources(IpcCallerTweaks.ResourceHandler resources, Guid collection, CharacterData data, Dictionary<string, string> paths,
+        HashSet<string>? excluded, HashSet<string>? changed)
+    {
+        try
+        {
+            var playerPaths = data.FileReplacements.GetValueOrDefault(ObjectKind.Player)?.SelectMany(file => file.GamePaths) ?? [];
+
+            return resources.Prepare(Pair.UserData.UID, collection, playerPaths, paths, excluded, changed);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Could not prepare resource changes");
+
+            return default;
+        }
+    }
+
+    private bool ApplyResources(DataApplication application, ushort index, nint address, ulong objectId)
+    {
+        try
+        {
+            if (application.Resources != null && ReferenceEquals(application.Resources, _ipcManager.Tweaks.Resources))
+            {
+                if (application.ResourcePlan.Apply is { } apply)
+                {
+                    return apply(index, address, objectId, application.SwapResources);
+                }
+
+                ReleaseResources();
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Could not apply resource changes");
+        }
+
+        return !application.SwapResources;
+    }
+
+    private void RefreshResources(HashSet<string>? excluded = null)
+    {
+        if (_ipcManager.Tweaks.Resources is not { } resources || _penumbraCollection is not { } collection || _appliedData is not { } data || !Pair.IsVisible || IsAppearanceFiltered)
+        {
+            return;
+        }
+
+        var paths = _registeredPaths;
+        var apply = PrepareResources(resources, collection, data, paths, excluded, null).Apply;
+        if (apply == null && excluded == null)
+        {
+            return;
+        }
+
+        _ = _pairDataApplicationManager.RunPairActionOnFrameworkThread(() =>
+        {
+            if (_disposed || !Pair.IsVisible || _penumbraCollection != collection || paths != _registeredPaths || data != _appliedData || !ReferenceEquals(resources, _ipcManager.Tweaks.Resources))
+            {
+                return;
+            }
+
+            if (apply == null)
+            {
+                ReleaseResources();
+
+                return;
+            }
+
+            _dalamudUtil.TryActOnFramework(Pair.ContendId, (actor, address) => apply(actor.ObjectIndex, address, actor.GameObjectId, false), out _);
+        });
+    }
+
+    private HashSet<PlayerChanges>? GetIncrementalChanges(DataApplication application)
+    {
+        if (!application.IncrementalPlayer || application.IsAppearanceFiltered || _charaHandler == null
             || !application.CharacterDataToUpdate.TryGetValue(ObjectKind.Player, out var changes) || changes.Contains(PlayerChanges.ForcedRedraw))
         {
             return null;
         }
 
-        // The debug switch can change while the files are downloading
+        // the debug switch can change while the files are downloading
         if (_configService.Current.DebugDisableExperimentalRedrawHooks)
         {
             changes.Add(PlayerChanges.ForcedRedraw);
@@ -52,15 +132,16 @@ public sealed partial class PairDataApplicationHandler
             return null;
         }
 
-        var pending = _pendingAppearanceCheck;
-        if (!changes.Contains(PlayerChanges.ModFiles) && !changes.Contains(PlayerChanges.ModManip))
-        {
-            return pending;
-        }
+        return changes;
+    }
 
-        var changedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (changes.Contains(PlayerChanges.ModFiles))
+    private AppearanceCheck? PrepareAppearanceCheck(DataApplication application, Dictionary<string, string> paths, string metadata, Guid collection)
+    {
+        var changes = GetIncrementalChanges(application);
+        HashSet<string>? changedPaths = null;
+        if (changes?.Contains(PlayerChanges.ModFiles) == true)
         {
+            changedPaths = new(StringComparer.OrdinalIgnoreCase);
             foreach (var (path, target) in paths)
             {
                 if (!_registeredPaths.TryGetValue(path, out var previous) || !string.Equals(previous, target, StringComparison.OrdinalIgnoreCase))
@@ -80,6 +161,30 @@ public sealed partial class PairDataApplicationHandler
             if (application.PlayerFilePaths != null)
             {
                 changedPaths.IntersectWith(application.PlayerFilePaths);
+            }
+        }
+
+        if (application.Resources is { } resources && !application.IsAppearanceFiltered && (application.UpdateModdedPaths || application.UpdateManip))
+        {
+            application.ResourcePlan = PrepareResources(resources, collection, application.CharacterData, paths, application.ExcludedPaths, changedPaths);
+        }
+
+        if (changes == null || _charaHandler is not { } handler)
+        {
+            return null;
+        }
+
+        var pending = _pendingAppearanceCheck;
+        if (changedPaths == null && !changes.Contains(PlayerChanges.ModManip))
+        {
+            return pending;
+        }
+
+        if (changedPaths != null)
+        {
+            if (application.ResourcePlan.Swaps is { } swaps)
+            {
+                changedPaths.ExceptWith(swaps);
             }
 
             if (changedPaths.Any(path => !PairMetadataRedraw.IsAppearanceResource(path)))
@@ -109,10 +214,13 @@ public sealed partial class PairDataApplicationHandler
             }
         }
 
+        changedPaths ??= new(StringComparer.OrdinalIgnoreCase);
         if (pending != null)
         {
             changedPaths.UnionWith(pending.Paths);
         }
+
+        application.SwapResources = application.ResourcePlan.Swaps != null;
 
         return changedPaths.Count > 0 || delta is { IsEquivalent: false } ? new(handler, collection, changedPaths, delta) : null;
     }

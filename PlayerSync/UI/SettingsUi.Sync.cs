@@ -282,6 +282,7 @@ public partial class SettingsUi
             if (ImGui.Checkbox("Use experimental redraw handler to reduce redraws", ref redraw))
             {
                 config.UseExperimentalRedrawHandler = redraw;
+                Mediator.Publish(new RedrawSettingsChangedMessage());
                 _configService.Save();
             }
         }

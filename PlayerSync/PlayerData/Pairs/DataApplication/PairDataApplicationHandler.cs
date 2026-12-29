@@ -38,6 +38,10 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         public CharacterDataFilter Filter;
         public HashSet<string>? PlayerFilePaths;
         public HashSet<string>? VfxFiles;
+        public HashSet<string>? ExcludedPaths;
+        public bool SwapResources;
+        public IpcCallerTweaks.ResourceHandler? Resources;
+        public IpcCallerTweaks.ResourcePlan ResourcePlan;
         public ObjectKind[] ModdedKinds = [];
         public AppearanceCheck? Check;
         public bool ForceApplyCustomization = false;
@@ -153,6 +157,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         _configService = configService;
         _zoneSyncConfig = zoneSyncConfig;
 
+        Mediator.Subscribe<ResourceHandlerChangedMessage>(this, _ => RefreshResources());
         Mediator.Subscribe<PenumbraInitializedMessage>(this, (msg) => _pairDataApplicationManager.RunPairActionOnFrameworkThread(() =>
         {
             if (_disposed || !_pairDataApplicationManager.TrackPairOnFramework(this))
@@ -161,6 +166,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             }
 
             _pendingAppearanceCheck = null;
+            ReleaseResources();
             _registeredPaths = [];
             _registeredVfxFiles = null;
             _registeredMetadata = string.Empty;
@@ -297,6 +303,17 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                         //
                     }
                 }
+            }
+
+            if (_ipcManager.Tweaks.Resources != null)
+            {
+                _ = _pairDataApplicationManager.RunPairActionOnFrameworkThread(() =>
+                {
+                    if (!Pair.IsVisible)
+                    {
+                        ReleaseResources();
+                    }
+                });
             }
 
             return;
@@ -587,8 +604,10 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             filter.Exclude(CharacterDataParts.Appearance, CharacterDataFilterReason.Threshold);
         }
 
+        var excluded = !filter.FiltersAppearance && Pair.ExcludedExtension is { Length: > 0 } extension ? filter.ExcludeExtension(extension) : null;
         DataApplication dataApplication = new()
         {
+            ExcludedPaths = excluded,
             ApplicationBase = applicationBase,
             CharacterData = filter.Apply(characterData),
             Sequence = sequence,
@@ -745,6 +764,11 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         linkedToken.ThrowIfCancellationRequested();
         var previousFilters = _appliedAppearanceFilters;
         SetPairCharacterData(dataApplication, linkedToken);
+        if (!dataApplication.IsAppearanceFiltered && dataApplication.ExcludedPaths != null && !dataApplication.UpdateModdedPaths && !dataApplication.UpdateManip)
+        {
+            RefreshResources(dataApplication.ExcludedPaths);
+        }
+
         _registrationUncommitted = false;
         _appliedVersion = sequence;
         LastDataApplicationTime = DateTimeOffset.UtcNow;
@@ -839,6 +863,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         }
         finally
         {
+            ReleaseResources();
             _penumbraCollection = null;
             _appliedChanges.Clear();
             SetPairCharacterData(null);
@@ -1602,6 +1627,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
             }
 
             var metadata = dataApplication.UpdateManip ? PenumbraMetadata.NormalizeEmpty(charaData.ManipulationData) : _registeredMetadata;
+            dataApplication.Resources = _ipcManager.Tweaks.Resources;
             dataApplication.Check = PrepareAppearanceCheck(dataApplication, moddedPathsData, metadata, _penumbraCollection.Value);
 
             // This runs against each object kind, player, pet, etc. and applies the changes
@@ -1874,6 +1900,10 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
 
                                     _registeredPaths = moddedPathsData;
                                     _registeredMetadata = metadata;
+                                    if (!ApplyResources(dataApplication, playerIndex, playerAddress, player.GameObjectId))
+                                    {
+                                        changeGroup[^1] = [PlayerChanges.ForcedRedraw];
+                                    }
 
                                     _frameworkTimings[objectKind][updateModdedPaths ? PlayerChanges.ModFiles : PlayerChanges.ModManip] = penumbraAssignTempTime + penumbraSetTempTime;
                                     penumbraApplied = true;

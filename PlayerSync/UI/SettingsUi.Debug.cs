@@ -3,6 +3,7 @@ using Dalamud.Interface;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.MareConfiguration.Configurations;
+using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.ModernUi;
 using Microsoft.Extensions.Logging;
 using System.Numerics;
@@ -208,6 +209,7 @@ public partial class SettingsUi
         if (redraw != config.DebugDisableExperimentalRedrawHooks)
         {
             config.DebugDisableExperimentalRedrawHooks = redraw;
+            Mediator.Publish(new RedrawSettingsChangedMessage());
             _configService.Save();
         }
     }

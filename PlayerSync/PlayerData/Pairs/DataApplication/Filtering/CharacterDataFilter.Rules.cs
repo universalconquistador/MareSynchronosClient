@@ -48,6 +48,27 @@ public partial struct CharacterDataFilter
         return filter;
     }
 
+    public HashSet<string> ExcludeExtension(string extension)
+    {
+        var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ExcludeGamePaths((kind, path) =>
+        {
+            if (!path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (kind == ObjectKind.Player)
+            {
+                excluded.Add(path);
+            }
+
+            return true;
+        }, CharacterDataFilterReason.Ipc);
+
+        return excluded;
+    }
+
     private static bool IsTeleportPath(string path) => _teleportPaths.Contains(path.Replace('\\', '/'));
 
     private void AddFileRules(Pair pair, MareConfig config, ZoneSyncConfig zone)

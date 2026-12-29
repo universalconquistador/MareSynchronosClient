@@ -298,6 +298,14 @@ namespace MareSynchronos.PlayerData.Handlers
         private void DrawPairDataContenxtSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
         {
             var menuItems = new List<MenuItem>();
+            if (_ipcManager.Tweaks.MenuAction is { } action)
+            {
+                menuItems.Add(new MenuItem
+                {
+                    Name = new SeStringBuilder().AddText(action.LabelFor(pair.UserData.UID)).Build(),
+                    OnClicked = _ => _ipcManager.Tweaks.InvokePairAction(action, pair.UserData.UID)
+                });
+            }
 
             menuItems.Add(new MenuItem()
             {
