@@ -44,5 +44,4 @@ jobs:
           path: PlayerSync/bin/x64/Release/win-x64/MareSempiterne/MareSempiterne/
       - name: Deploy plugin to dev environment
         run: >
-          curl --header "X-Deploy-Secret: ${{ secrets.DEPLOY_DEV_SECRET }}" --request POST --data-binary "@PlayerSync/bin/x64/Release/win-x64/MareSempiterne/MareSempiterne.json" https://sync.playersync.dev/redux/deploy/client-manifest &&
-          curl --header "X-Deploy-Secret: ${{ secrets.DEPLOY_DEV_SECRET }}" --request POST --data-binary "@PlayerSync/bin/x64/Release/win-x64/MareSempiterne/latest.zip" https://sync.playersync.dev/redux/deploy/client-package/install
+          curl --fail-with-body --header "X-Deploy-Secret: ${{ secrets.DEPLOY_DEV_SECRET }}" --header "Content-Type: application/zip" --request POST --data-binary "@PlayerSync/bin/x64/Release/win-x64/MareSempiterne/latest.zip" https://sync.playersync.dev/redux/deploy/plugin/PlayerSync/stable
