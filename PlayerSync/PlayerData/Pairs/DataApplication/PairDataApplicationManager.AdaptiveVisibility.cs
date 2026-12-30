@@ -47,7 +47,7 @@ public sealed partial class PairDataApplicationManager
         }
     }
 
-    public bool BypassAdaptiveFiltering(Pair pair) => pair.HasLoadingPriority || pair.IsBidirectionalPair && !_performanceConfig.Current.ApplyAdaptiveFilteringToDirectPairs || pair.HasVisibilityOverride;
+    public bool BypassAdaptiveFiltering(Pair pair) => HasTopAdaptivePriority(pair) || pair.HasVisibilityOverride;
 
     public bool CanLoadAdaptiveAppearance(Pair pair, long additionalBytes)
     {
@@ -169,11 +169,13 @@ public sealed partial class PairDataApplicationManager
         }
     }
 
+    private bool HasTopAdaptivePriority(Pair pair) => pair.HasLoadingPriority || pair.IsBidirectionalPair && !_performanceConfig.Current.ApplyAdaptiveFilteringToDirectPairs;
+
     private (int Priority, float Distance) GetAdaptivePriority(Pair pair)
     {
         var (priority, distance) = _nearbyPairs.GetValueOrDefault(pair, (2, float.PositiveInfinity));
 
-        return (pair.IsBidirectionalPair || pair.HasLoadingPriority ? -2 : pair.HasVisibilityOverride ? -1 : priority, distance);
+        return (HasTopAdaptivePriority(pair) ? -2 : pair.HasVisibilityOverride ? -1 : priority, distance);
     }
 
     private IEnumerable<Pair> OrderAdaptivePairs(IEnumerable<Pair> pairs)
@@ -425,6 +427,11 @@ public sealed partial class PairDataApplicationManager
             loaded = _loadedPairs.Keys.Where(pair => pair.HasAppliedUnfilteredAppearance && pair.CanChangeAppearance && !BypassAdaptiveFiltering(pair)).ToArray();
         }
 
+        if (loaded.Length == 0)
+        {
+            return;
+        }
+
         if (loaded.Length > 1)
         {
             await UpdatePrioritiesAsync(loaded).ConfigureAwait(false);
@@ -432,11 +439,33 @@ public sealed partial class PairDataApplicationManager
 
         lock (_applyDataLock)
         {
-            var last = loaded.Length > 1 ? OrderAdaptivePairs(loaded).Last() : loaded.LastOrDefault();
-            if (AdaptiveEnabled && last != null && IsReady(last) && _loadedPairs.ContainsKey(last) && !_queuedData.ContainsKey(last) && !_pendingReapplies.ContainsKey(last))
+            int slots = _maxConcurrentApplyData - _runningApplyDataTasks.Count;
+            if (!AdaptiveEnabled || slots <= 0 || _availableBytes is not long available || available >= 0)
             {
-                // recheck current memory when the cached application runs
-                QueueAppearanceReapply(last);
+                return;
+            }
+
+            // shared and system memory report pressure without a measured deficit
+            if (available == -1)
+            {
+                slots = 1;
+            }
+
+            foreach (var pair in OrderAdaptivePairs(loaded).Reverse())
+            {
+                if (!IsReady(pair) || !_loadedPairs.ContainsKey(pair) || !pair.HasCachedData || !pair.CanFilterAppearance || BypassAdaptiveFiltering(pair) 
+                    || _queuedData.ContainsKey(pair) || _pendingReapplies.ContainsKey(pair))
+                {
+                    continue;
+                }
+
+                // estimate the batch here and recheck actual memory when each application runs
+                QueueAppearanceReapply(pair);
+                available += ReclaimableBytes(pair);
+                if (--slots == 0 || available >= 0)
+                {
+                    break;
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 ﻿using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
+using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto.Group;
@@ -117,7 +118,10 @@ public class IdDisplayHandler
 
             var filterReasons = pair.AppearanceFilterReasons;
             bool isAppearanceFiltered = filterReasons != CharacterDataFilterReason.None;
-            var (usePairColor, pairColor) = rgbName ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave())) : _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
+            bool waitingForData = pair.IsVisible && !pair.HasCachedData;
+            var (usePairColor, pairColor) = waitingForData ? (true, ImGui.GetColorU32(ImGuiColors.DalamudGrey)) 
+                : rgbName ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave())) 
+                : _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
 
             bool truncated;
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
@@ -150,7 +154,11 @@ public class IdDisplayHandler
                 _lastMouseOverUid = id;
 
                 bool showProfile = _mareConfigService.Current.ProfilesShow && _popupTime < DateTime.UtcNow;
-                if (isAppearanceFiltered)
+                if (waitingForData)
+                {
+                    UiSharedService.AttachToolTip("No pair data received yet", truncated ? playerText : null);
+                }
+                else if (isAppearanceFiltered)
                 {
                     UiSharedService.AttachPairNameToolTip(pair, filterReasons, truncated ? playerText : null);
                 }

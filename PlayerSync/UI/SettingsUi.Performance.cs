@@ -62,7 +62,7 @@ public partial class SettingsUi
 
         ImGuiHelpers.ScaledDummy(2);
         _uiShared.HeaderText("Appearance Filtering");
-        UiSharedService.TextWrapped("Automatically filter pair mods to save system resources. Mutual direct pairs load first, followed by friends, party and alliance members, then nearby players. " +
+        UiSharedService.TextWrapped("Automatically filter pair mods to save system resources. APV prioritizes friends, then party and alliance members, then nearby players. " +
             "Filtered pairs will appear \"greyed out\" in the UI lists, but they will keep syncing other addons.");
 
         bool enabled = config.EnableAdaptivePairVisibility;
