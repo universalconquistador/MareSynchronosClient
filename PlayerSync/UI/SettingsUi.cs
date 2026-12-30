@@ -284,9 +284,12 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             new(SettingsNav.Service, "Service Settings", DrawServiceSettings, FontAwesomeIcon.Server),
             new(SettingsNav.PrivacyAccess, "Privacy & Access", DrawPrivacyAccessSettings, FontAwesomeIcon.UserShield),
             new(SettingsNav.Vanity, "Vanity/Alias", DrawVanitySettings, FontAwesomeIcon.PersonHalfDress),
+            new(SettingsNav.About, "About", DrawAboutSettings, FontAwesomeIcon.QuestionCircle),
+        }),
+        ("Plugin", new List<UiNav.NavItem<SettingsNav>>
+        {
             new(SettingsNav.Help, "Troubleshooting", OpenWindow<HelpUi>, FontAwesomeIcon.PersonCircleQuestion),
             new(SettingsNav.Debug, "Debug", DrawDebugSettings, FontAwesomeIcon.Bug),
-            new(SettingsNav.About, "About", DrawAboutSettings, FontAwesomeIcon.QuestionCircle),
         }),
     };
 

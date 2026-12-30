@@ -611,6 +611,66 @@ public partial class SettingsUi
         ImGui.Dummy(new Vector2(10));
         _uiShared.HeaderText("Display Limits");
         UiSharedService.ColorTextWrapped("Settings set to \"Automatic\" will dynamically reduce visible players when your FPS drops.", ImGuiColors.DalamudYellow);
+        DrawDisplayLimitDropdowns();
+
+        DrawDisplayLimitTable("Character and Object Quantity",
+            "Players, NPCs and other objects share the display limit. Some linked objects, such as mounts, do not count separately.",
+            ["Automatic", "Maximum", "High", "Normal", "Low", "Minimum"],
+            ["Varies", "819", "200", "100", "75", "50"]);
+
+        DrawDisplayLimitTable("Automatic",
+            "The game adjusts the display limit based on smoothed frame time. The limit normally stays at 50 or higher.",
+            ["Frame time", "Approx. FPS", "Display limit"],
+            [
+                "Above 36.67 ms", "Below 27.3", "Drops quickly",
+                "33.33 to 36.67 ms", "27.3 to 30", "Drops gradually",
+                "30 to 33.33 ms", "30 to 33.3", "Stays the same",
+                "Below 30 ms", "Above 33.3", "Increases"
+            ]);
+
+        DrawDisplayLimitTable("Character Display Range",
+            "Extended and Maximum only apply in areas that support longer display ranges.",
+            ["Maximum", "Extended", "Normal"],
+            ["500 yalms", "300 yalms", "100 yalms"]);
+
+        DrawDisplayLimitTable("Characters Displayed in Housing Areas",
+            "Inside houses, the game uses these minimums instead of the usual quantity setting. It can show more characters when performance allows and adds a separate allowance for NPCs.",
+            ["Setting", "Small", "Medium", "Large"],
+            [
+                "Maximum", "64", "96", "128",
+                "Normal", "32", "32", "32",
+                "Minimum", "8", "8", "8"
+            ]);
+    }
+
+    private void DrawDisplayLimitTable(string title, string description, ReadOnlySpan<string> columns, ReadOnlySpan<string> cells)
+    {
+        ImGuiHelpers.ScaledDummy(5f);
+        _uiShared.HeaderText(title);
+        UiSharedService.TextWrapped(description);
+
+        var tableWidth = MathF.Max(1f, ImGui.GetContentRegionAvail().X - UiScale.ScaledFloat(8f));
+        using var table = ImRaii.Table(title, columns.Length, ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.RowBg | ImGuiTableFlags.NoSavedSettings, new Vector2(tableWidth, 0f));
+        if (!table)
+        {
+            return;
+        }
+
+        foreach (var column in columns)
+        {
+            ImGui.TableSetupColumn(column);
+        }
+
+        ImGui.TableHeadersRow();
+        foreach (var cell in cells)
+        {
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(cell);
+        }
+    }
+
+    private void DrawDisplayLimitDropdowns()
+    {
         if (_displayLimitsDirty)
         {
             _displayLimitsDirty = false;
