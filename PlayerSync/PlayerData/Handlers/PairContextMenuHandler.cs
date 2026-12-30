@@ -303,7 +303,7 @@ namespace MareSynchronos.PlayerData.Handlers
                 menuItems.Add(new MenuItem
                 {
                     Name = new SeStringBuilder().AddText(action.LabelFor(pair.UserData.UID)).Build(),
-                    OnClicked = _ => _ipcManager.Tweaks.InvokePairAction(action, pair.UserData.UID)
+                    OnClicked = _ => _ipcManager.Tweaks.InvokePairAction(action, pair)
                 });
             }
 

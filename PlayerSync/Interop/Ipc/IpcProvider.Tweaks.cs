@@ -1,6 +1,7 @@
 using Dalamud.Interface;
 using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Plugin.Ipc;
+using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.Components;
@@ -22,6 +23,7 @@ public partial class IpcProvider : ITweaksIpc
     private void RegisterTweaksIpcs()
     {
         _tweaks.PairRows.SortChanged += RefreshPairRows;
+        _configService.Reloaded += NotifyRedrawSettings;
         Mediator.Subscribe<DisconnectedMessage>(this, _ =>
         {
             _tweaks.PairRows.Clear(usersOnly: true);
@@ -41,6 +43,7 @@ public partial class IpcProvider : ITweaksIpc
     {
         _tweaks.LoadedChanged -= OnTweaksLoadedChanged;
         _tweaks.PairRows.SortChanged -= RefreshPairRows;
+        _configService.Reloaded -= NotifyRedrawSettings;
         Interlocked.Exchange(ref _tweaksRegistration, null)?.Dispose();
         ClearTweaks();
         _connectTweaks?.UnregisterFunc();
@@ -94,7 +97,23 @@ public partial class IpcProvider : ITweaksIpc
         return true;
     }
 
-    private void NotifyRedrawSettings() => _redrawChanged?.Invoke(_configService.Current.ExperimentalRedrawEnabled, _configService.Current.DebugDisableExperimentalRedrawHooks);
+    private void NotifyRedrawSettings()
+    {
+        if (_redrawChanged is not { } notify)
+        {
+            return;
+        }
+
+        try
+        {
+            var config = _configService.Current;
+            notify(config.ExperimentalRedrawEnabled, config.DebugDisableExperimentalRedrawHooks);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not notify PlayerSync Tweaks of redraw settings");
+        }
+    }
 
     Func<ulong, bool>? ITweaksIpc.RegisterResources(Func<string, Guid, IEnumerable<string>, IReadOnlyDictionary<string, string>, HashSet<string>?, HashSet<string>?,
         (HashSet<string>? Swaps, Func<ushort, nint, ulong, bool, bool>? Apply)> prepare, Action<Guid> release)
@@ -157,22 +176,35 @@ public partial class IpcProvider : ITweaksIpc
         }
     }
 
-    string ITweaksIpc.SetPairAction(FontAwesomeIcon icon, string label, string clear, string reset, string tooltip, string selectedUid, Action<string>? onClick)
+    Func<string>? ITweaksIpc.SetPairAction(FontAwesomeIcon icon, string label, string clear, string reset, string tooltip, string selectedUid, Action<string>? onClick)
     {
         if (_tweaks.Resources == null || !CalledByTweaks())
         {
-            return string.Empty;
+            return null;
         }
 
-        if (selectedUid.Length != 0)
+        if (onClick == null)
         {
-            var name = _pairManager.GetPairByUID(selectedUid)?.PlayerName;
-            reset += $" ({(string.IsNullOrWhiteSpace(name) ? selectedUid : name)})";
+            _tweaks.MenuAction = null;
+
+            return null;
         }
 
-        _tweaks.MenuAction = onClick == null ? null : new(icon, label, clear, reset, tooltip, selectedUid, onClick);
+        void Invoke(Pair? pair)
+        {
+            if (pair != null && _pairManager.GetPairByUID(pair.UserData.UID) != pair)
+            {
+                return;
+            }
 
-        return reset;
+            onClick(pair?.UserData.UID ?? string.Empty);
+        }
+
+        var selected = selectedUid.Length == 0 ? null : _pairManager.GetPairByUID(selectedUid);
+        var action = new IpcCallerTweaks.PairAction(icon, label, clear, reset, tooltip, selectedUid, selected, Invoke);
+        _tweaks.MenuAction = action;
+
+        return action.GetResetLabel;
     }
 
     private void RefreshPairRows() => Mediator.Publish(new RefreshUiMessage());

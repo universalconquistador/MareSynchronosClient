@@ -175,7 +175,7 @@ public class DrawUserPair
         {
             if (_uiSharedService.IconTextButton(action.Icon, action.LabelFor(_pair.UserData.UID), _menuWidth, true))
             {
-                _ipcManager.Tweaks.InvokePairAction(action, _pair.UserData.UID);
+                _ipcManager.Tweaks.InvokePairAction(action, _pair);
                 ImGui.CloseCurrentPopup();
             }
 

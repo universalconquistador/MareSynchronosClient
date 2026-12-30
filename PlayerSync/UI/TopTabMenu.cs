@@ -354,9 +354,9 @@ public class TopTabMenu : IMediatorSubscriber
         if (_ipcManager.Tweaks.MenuAction is { } action)
         {
             using var disabled = ImRaii.Disabled(action.SelectedUid.Length == 0);
-            if (_uiSharedService.IconTextButton(action.Icon, action.Reset, availableXWidth))
+            if (_uiSharedService.IconTextButton(action.Icon, action.GetResetLabel(), availableXWidth))
             {
-                _ipcManager.Tweaks.InvokePairAction(action, string.Empty);
+                _ipcManager.Tweaks.InvokePairAction(action, null);
             }
         }
 

@@ -1,6 +1,7 @@
 using Dalamud.Interface;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.UI.Components;
 using Microsoft.Extensions.Logging;
 
@@ -40,22 +41,42 @@ public sealed class IpcCallerTweaks : IDisposable
     internal delegate ResourcePlan PrepareResources(string uid, Guid collection, IEnumerable<string> gamePaths, IReadOnlyDictionary<string, string> mappings, HashSet<string>? excluded, HashSet<string>? changed);
     internal readonly record struct ResourcePlan(HashSet<string>? Swaps, Func<ushort, nint, ulong, bool, bool>? Apply);
     internal sealed record ResourceHandler(PrepareResources Prepare, Action<Guid> Release);
-    internal sealed record PairAction(FontAwesomeIcon Icon, string Label, string Clear, string Reset, string Tooltip, string SelectedUid, Action<string> OnClick)
+    internal sealed record PairAction(FontAwesomeIcon Icon, string Label, string Clear, string Reset, string Tooltip, string SelectedUid, Pair? SelectedPair, Action<Pair?> OnClick)
     {
+        private string? _lastName;
+        private string? _resetLabel;
+
         public string LabelFor(string uid) => string.Equals(uid, SelectedUid, StringComparison.Ordinal) ? Clear : Label;
+
+        public string GetResetLabel()
+        {
+            if (SelectedUid.Length == 0)
+            {
+                return Reset;
+            }
+
+            var name = SelectedPair?.PlayerName;
+            if (_resetLabel == null || !string.Equals(_lastName, name, StringComparison.Ordinal))
+            {
+                _lastName = name;
+                _resetLabel = $"{Reset} ({(string.IsNullOrWhiteSpace(name) ? SelectedUid : name)})";
+            }
+
+            return _resetLabel;
+        }
     }
 
     internal volatile ResourceHandler? Resources;
     internal volatile PairAction? MenuAction;
     internal PairRowOverrides PairRows { get; } = new();
 
-    internal void InvokePairAction(PairAction action, string uid)
+    internal void InvokePairAction(PairAction action, Pair? pair)
     {
-        if (IsLoaded && MenuAction == action)
+        if (IsLoaded && ReferenceEquals(MenuAction, action))
         {
             try
             {
-                action.OnClick(uid);
+                action.OnClick(pair);
             }
             catch (Exception ex)
             {
