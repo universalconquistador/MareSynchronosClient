@@ -127,6 +127,12 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
 
     public bool ApplyAllOnFramework(ushort index, string? customization, Guid applicationId, ApplyFlag flags = ApplyFlagEx.StateDefault)
     {
+        return ApplyAllOnFramework(index, customization, applicationId, out _, flags);
+    }
+
+    public bool ApplyAllOnFramework(ushort index, string? customization, Guid applicationId, out bool invalidKey, ApplyFlag flags = ApplyFlagEx.StateDefault)
+    {
+        invalidKey = false;
         if (!APIAvailable || string.IsNullOrEmpty(customization) || _dalamudUtil.IsZoning)
         {
 
@@ -137,6 +143,7 @@ public sealed class IpcCallerGlamourer : DisposableMediatorSubscriberBase, IIpcC
         {
             _logger.LogTrace("[REDRAW] request Glamourer.ApplyState app: {app} index: {index} flags: {flags}", applicationId, index, flags);
             var result = _glamourerApplyAll!.Invoke(customization, index, LockCode, flags);
+            invalidKey = result == GlamourerApiEc.InvalidKey;
             _logger.LogTrace("[REDRAW] result Glamourer.ApplyState app: {app} index: {index} result: {result}", applicationId, index, result);
 
             return result == GlamourerApiEc.Success;

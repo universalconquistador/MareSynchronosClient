@@ -1791,16 +1791,33 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
         Logger.LogTrace("Number of pending data applications via IPCs: {count}", Volatile.Read(ref _pendingDataIpcCounts));
         try
         {
-            await _dataApplicationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+            var contentId = Pair.ContendId;
+            for (int attempt = 0; attempt < 3; attempt++)
             {
+                if (attempt > 0)
+                {
+                    // glamourer holds a temporary lock until the game starts rebuilding the actor
+                    var draw = await _dalamudUtil.RunAfterFrameworkTicks(() => _dalamudUtil.WaitWhileCharacterIsDrawing(Logger, contentId, objectKind, applicationId, 10000, cancellationToken),
+                        1, cancellationToken).Unwrap().ConfigureAwait(false);
+                    if (draw != DrawWaitResult.Ready)
+                    {
+                        throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, $"Glamourer draw wait ended with {draw}");
+                    }
+                }
+
+                bool waitForGlamourer = false;
                 bool nonPlayerObjectAndNull = false;
                 string? failureReason = null;
                 PlayerChanges? failedChange = null;
 
-                bool playerIsStillValid = await _dalamudUtil.RunOnFrameworkThread(() =>
+                bool ApplyOnFramework()
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (attempt > 0 && (Pair.ContendId != contentId || _penumbraCollection != penumbraCollection || _dalamudUtil.IsZoning
+                        || _dalamudUtil.IsInGpose || _dalamudUtil.IsInCutscene || _dalamudUtil.IsOccupiedInCutSceneEvent))
+                    {
+                        throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Pair appearance changed during Glamourer retry.");
+                    }
 
                     foreach (var changes in changeGroup)
                     {
@@ -1809,7 +1826,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                             continue;
                         }
 
-                        bool groupValid = _dalamudUtil.TryActOnFramework(Pair.ContendId,
+                        bool groupValid = _dalamudUtil.TryActOnFramework(contentId,
                             (player, playerAddress) =>
                             {
                                 nint characterAddress = _dalamudUtil.GetObjectAddressByObjectKindAndAddress(objectKind, playerAddress);
@@ -1825,9 +1842,14 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                                     throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Character data application deferred because the player became unavailable");
                                 }
 
-                                if (!_pairDataApplicationManager.TryRevertPendingPairOnFramework(Pair.ContendId, objectKind))
+                                if (!_pairDataApplicationManager.TryRevertPendingPairOnFramework(contentId, out waitForGlamourer, objectKind))
                                 {
                                     throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Previous pair appearance cleanup is still pending!");
+                                }
+
+                                if (waitForGlamourer)
+                                {
+                                    return;
                                 }
 
                                 if (objectKind != ObjectKind.Player)
@@ -1927,7 +1949,13 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                                             else
                                             {
                                                 bool wasKeepingVanilla = isPlayer && _keepVanillaAppearance;
-                                                bool applied = !string.IsNullOrEmpty(glamourerData) && IIpcCaller.GetIPCTimeToCompletion(() => _ipcManager.Glamourer.ApplyAllOnFramework(characterIndex, glamourerData, applicationId), out glamourerTime);
+                                                bool applied = !string.IsNullOrEmpty(glamourerData) && IIpcCaller.GetIPCTimeToCompletion(
+                                                    () => _ipcManager.Glamourer.ApplyAllOnFramework(characterIndex, glamourerData, applicationId, out waitForGlamourer), out glamourerTime);
+                                                if (waitForGlamourer)
+                                                {
+                                                    return;
+                                                }
+
                                                 if (applied)
                                                 {
                                                     _appliedChanges.Add((objectKind, change));
@@ -2044,7 +2072,7 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                             },
                             out var actionFailureReason);
 
-                        if (!groupValid)
+                        if (!groupValid || waitForGlamourer)
                         {
                             failureReason = actionFailureReason;
                             failedChange = changes[0];
@@ -2058,40 +2086,52 @@ public sealed partial class PairDataApplicationHandler : DisposableMediatorSubsc
                     }
 
                     return true;
-                }, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-                if (!playerIsStillValid)
-                {
-                    Logger.LogWarning("[{applicationId}] Data application failed for {ident}/{objectKind}. Failed change: {failedChange} last completed change: {lastCompletedChange} reason: {failureReason}",
-                        applicationId, Pair.HashedCID, objectKind, failedChange, lastFinishedUpdate, failureReason);
-
-                    throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState,"Character data application deferred because the player changed or became unavailable.");
                 }
-                if (nonPlayerObjectAndNull)
+
+                await _dataApplicationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
                 {
+                    bool playerIsStillValid = await _dalamudUtil.RunOnFrameworkThread(ApplyOnFramework, cancellationToken).ConfigureAwait(false);
+                    if (waitForGlamourer)
+                    {
+                        continue;
+                    }
+
+                    if (!playerIsStillValid)
+                    {
+                        Logger.LogWarning("[{applicationId}] Data application failed for {ident}/{objectKind}. Failed change: {failedChange} last completed change: {lastCompletedChange} reason: {failureReason}",
+                            applicationId, Pair.HashedCID, objectKind, failedChange, lastFinishedUpdate, failureReason);
+
+                        throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState,"Character data application deferred because the player changed or became unavailable.");
+                    }
+                    if (nonPlayerObjectAndNull)
+                    {
+                        return penumbraApplied;
+                    }
+
+                    // we can't simply wait for the IsRedrawingViaIpcRequest to turn false because the character could become invalid
+                    if (objectKind == ObjectKind.Player && lastFinishedUpdate == PlayerChanges.ForcedRedraw)
+                    {
+                        try
+                        {
+                            // so we need to wait for it properly
+                            await WaitForCharacterToDrawAsync(applicationId, objectKind, cancellationToken, _charaHandler).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            _charaHandler.IsRedrawingViaIpcRequest = false;
+                        }
+                    }
+
                     return penumbraApplied;
                 }
-                
-                // we can't simply wait for the IsRedrawingViaIpcRequest to turn false because the character could become invalid
-                if (objectKind == ObjectKind.Player && lastFinishedUpdate == PlayerChanges.ForcedRedraw)
+                finally
                 {
-                    try
-                    {
-                        // so we need to wait for it properly
-                        await WaitForCharacterToDrawAsync(applicationId, objectKind, cancellationToken, _charaHandler).ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        _charaHandler.IsRedrawingViaIpcRequest = false;
-                    }
+                    _dataApplicationGate.Release();
                 }
             }
-            finally
-            {
-                _dataApplicationGate.Release();
-            }
 
-            return penumbraApplied;
+            throw new InvalidOperationException("Glamourer is still locked after retrying the appearance update.");
         }
         finally
         {
