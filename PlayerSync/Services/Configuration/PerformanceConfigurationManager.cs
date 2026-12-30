@@ -1,6 +1,4 @@
 using MareSynchronos.API.Data;
-using MareSynchronos.API.Data.Extensions;
-using MareSynchronos.MareConfiguration;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Mediator;
@@ -12,68 +10,23 @@ public class PerformanceConfigurationManager
 {
     public static IReadOnlyList<(PairOverrideList List, string Label)> OverrideMenuItems { get; } =
     [
-        (PairOverrideList.PairVisibility, "Override Visibility"),
+        (PairOverrideList.PairVisibility, "Pair Visibility"),
         (PairOverrideList.ModFiltering, "Mod Filtering"),
         (PairOverrideList.AutoTextureCompression, "Auto Compression"),
         (PairOverrideList.AutoThresholdPausing, "Auto Threshold Pausing"),
         (PairOverrideList.AutoHeightPausing, "Auto Height Pausing")
     ];
 
-    private readonly PlayerPerformanceConfigService _configService;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly MareMediator _mediator;
     private readonly Lazy<PairManager> _pairManager;
     private readonly Lock _overrideLock = new();
 
-    public PerformanceConfigurationManager(PlayerPerformanceConfigService configService, ServerConfigurationManager serverConfigurationManager, MareMediator mediator, Lazy<PairManager> pairManager)
+    public PerformanceConfigurationManager(ServerConfigurationManager serverConfigurationManager, MareMediator mediator, Lazy<PairManager> pairManager)
     {
-        _configService = configService;
         _serverConfigurationManager = serverConfigurationManager;
         _mediator = mediator;
         _pairManager = pairManager;
-    }
-
-    public bool IsDjSound(ReadOnlySpan<char> gamePath)
-    {
-        var name = Path.GetFileName(gamePath);
-        if (!name.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (name.StartsWith("bpm", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        foreach (var file in _configService.Current.AdditionalDjSoundFiles)
-        {
-            if (name.Equals(file, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    public bool IsAdaptiveVisibilityEnabled(bool isInInstancedContent)
-    {
-        var config = _configService.Current;
-
-        return config.EnableAdaptivePairVisibility && (config.EnableAdaptivePairVisibilityDuringInstancedContent || !isInInstancedContent);
-    }
-
-    public (int Dedicated, int Shared, int AvailableRam) GetAdaptiveMemoryPercentages()
-    {
-        var config = _configService.Current;
-
-        return (Math.Clamp(config.MaxPairLoadingVramPercent, 1, 100), Math.Clamp(config.MaxPairLoadingSharedMemoryPercent ?? 0, 0, 100), Math.Clamp(config.MinPairLoadingFreeMemoryPercent ?? 10, 0, 100));
-    }
-
-    public bool BypassAdaptiveFiltering(UserData user, bool isDirectPair)
-    {
-        return (isDirectPair && !_configService.Current.ApplyAdaptiveFilteringToDirectPairs) || HasOverride(PairOverrideList.PairVisibility, user);
     }
 
     public IEnumerable<(string UID, string? Name)> GetOverrides(PairOverrideList list)
@@ -86,16 +39,6 @@ public class PerformanceConfigurationManager
             yield return (uid, notes.OverrideDisplayNames.GetValueOrDefault(uid));
         }
     }
-
-    private static IReadOnlyList<string> GetOverrideUids(ServerNotesStorage notes, PairOverrideList list) => list switch
-    {
-        PairOverrideList.PairVisibility => notes.UIDsToOverrideVisibility,
-        PairOverrideList.ModFiltering => notes.UIDsToOverrideFilter,
-        PairOverrideList.AutoTextureCompression => notes.UIDsToOverride,
-        PairOverrideList.AutoThresholdPausing => notes.UIDsToIgnore,
-        PairOverrideList.AutoHeightPausing => notes.UIDsToIgnoreForHeightPausing,
-        _ => throw new ArgumentOutOfRangeException(nameof(list))
-    };
 
     public bool HasOverride(PairOverrideList list, UserData user) => HasOverride(GetOverrideUids(_serverConfigurationManager.CurrentNotesStorage(), list), user);
 
@@ -112,53 +55,21 @@ public class PerformanceConfigurationManager
         return false;
     }
 
-    private static bool MatchesOverride(string? entry, UserData user)
+    public void AddOverrideFromMenu(PairOverrideList list, Pair pair) => ChangeOverride(list, pair.UserData, add: true);
+
+    public bool ChangeOverride(PairOverrideList list, UserData user, bool add, bool reapply = true)
     {
-        var uid = entry.AsSpan().Trim();
-
-        return uid.Equals(user.UID, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrEmpty(user.Alias) && uid.Equals(user.Alias, StringComparison.OrdinalIgnoreCase));
-    }
-
-    public void AddOverrideFromMenu(PairOverrideList list, Pair pair)
-    {
-        var user = pair.UserData;
-        if (!ChangeOverride(list, user, add: true))
-        {
-            return;
-        }
-
-        if (list == PairOverrideList.PairVisibility)
-        {
-            _mediator.Publish(new AdaptiveVisibilityChangedMessage());
-        }
-        else if (list != PairOverrideList.ModFiltering && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
-        {
-            _mediator.Publish(new CyclePauseMessage(user));
-        }
-    }
-
-    public bool ChangeOverride(PairOverrideList list, UserData user, bool add, bool reapplyModFilter = true)
-        => ChangeOverride(list, user, add, out _, reapplyModFilter);
-
-    public bool ChangeOverride(PairOverrideList list, UserData user, bool add, out Pair? pair, bool reapplyModFilter = true)
-    {
-        pair = null;
-        // Blank entries from hand-edited settings must remain selectable for removal.
         if (user.UID == null || (add && string.IsNullOrWhiteSpace(user.UID)))
         {
             return false;
         }
 
-        if (user.UID.Length > 0)
-        {
-            pair = _pairManager.Value.GetPairByAliasOrUID(user.UID);
-        }
-
+        var pair = user.UID.Length > 0 ? _pairManager.Value.GetPairByAliasOrUID(user.UID) : null;
         user = pair?.UserData ?? user;
 
+        var notes = _serverConfigurationManager.CurrentNotesStorage();
         lock (_overrideLock)
         {
-            var notes = _serverConfigurationManager.CurrentNotesStorage();
             var current = GetOverrideUids(notes, list);
             if (HasOverride(current, user) == add)
             {
@@ -196,12 +107,40 @@ public class PerformanceConfigurationManager
             }
 
             _serverConfigurationManager.SaveNotes();
-            if (list == PairOverrideList.ModFiltering && reapplyModFilter && user.UID.Length > 0)
+        }
+
+        if (list == PairOverrideList.PairVisibility)
+        {
+            if (reapply && pair != null && notes.IpcPairFilters.GetValueOrDefault(user.UID) == PairFilterType.Adaptive)
             {
-                _mediator.Publish(new FilteringSettingChangeMessage(PairUidOrAlias: user.UID));
+                pair.ReapplyCachedData();
+                reapply = false;
             }
 
-            return true;
+            _mediator.Publish(new VisibilityOverridesChangedMessage(reapply ? pair : null));
         }
+        else if (reapply)
+        {
+            pair?.ReapplyCachedData(forced: list == PairOverrideList.AutoTextureCompression);
+        }
+
+        return true;
+    }
+
+    private static IReadOnlyList<string> GetOverrideUids(ServerNotesStorage notes, PairOverrideList list) => list switch
+    {
+        PairOverrideList.PairVisibility => notes.UIDsToOverrideVisibility,
+        PairOverrideList.ModFiltering => notes.UIDsToOverrideFilter,
+        PairOverrideList.AutoTextureCompression => notes.UIDsToOverride,
+        PairOverrideList.AutoThresholdPausing => notes.UIDsToIgnore,
+        PairOverrideList.AutoHeightPausing => notes.UIDsToIgnoreForHeightPausing,
+        _ => throw new ArgumentOutOfRangeException(nameof(list))
+    };
+
+    private static bool MatchesOverride(string? entry, UserData user)
+    {
+        var uid = entry.AsSpan().Trim();
+
+        return uid.Equals(user.UID, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrEmpty(user.Alias) && uid.Equals(user.Alias, StringComparison.OrdinalIgnoreCase));
     }
 }

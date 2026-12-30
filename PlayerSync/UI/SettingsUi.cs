@@ -62,7 +62,6 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     private readonly IProgress<(int, int, FileCacheEntity)> _validationProgress;
     private readonly IBroadcastManager _broadcastManager;
     private readonly PreloaderService _preloaderService;
-    private readonly ExperimentalMusic _music;
     private readonly MitigationsManager _mitigationsManager;
     private (int, int, FileCacheEntity) _currentProgress;
     private bool _deleteAccountPopupModalShown = false;
@@ -115,7 +114,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         IGameConfig gameConfig, IpcManager ipcManager, CacheMonitor cacheMonitor,
         IBroadcastManager broadcastManager,
         DalamudUtilService dalamudUtilService, HttpClientProvider httpClientProvider, UiTheme theme,
-        PreloaderService preloaderService, MitigationsManager mitigationsManager, ExperimentalMusic music, IpcGenericPluginProvider genericPluginProvider)
+        PreloaderService preloaderService, MitigationsManager mitigationsManager, IpcGenericPluginProvider genericPluginProvider)
         : base(logger, mediator, "PlayerSync Settings" + SettingsWindowId, performanceCollector)
     {
         _configService = configService;
@@ -143,7 +142,6 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         _broadcastManager = broadcastManager;
         _preloaderService = preloaderService;
         _mitigationsManager = mitigationsManager;
-        _music = music;
         _gatewayUtils = new(logger);
         _theme = theme;
 
@@ -197,9 +195,6 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         DrawSettingsContent();
     }
 
-    /// <summary>Reloads state in SettingsUi.Transfers.cs.</summary>
-    partial void OnOpenTransfers();
-
     public override void PreDraw()
     {
         base.PreDraw();
@@ -219,6 +214,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     public override void OnOpen()
     {
         _displayLimitsDirty = true;
+        _ipcManager.Tweaks.Refresh();
         _nextAuthTokenTitleUpdate = 0;
         _gatewayLoadRequested = false;
         _uiShared.ResetOAuthTasksState();
@@ -245,6 +241,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         General,
         Pairing,
         Performance,
+        Tweaks,
         Viewer,
         Analysis,
         Hub,
@@ -268,6 +265,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             new(SettingsNav.General, "Interface", DrawInterfaceSettings, FontAwesomeIcon.Display),
             new(SettingsNav.Pairing, "Sync Settings", DrawSyncSettings, FontAwesomeIcon.Link),
             new(SettingsNav.Performance, "Performance", DrawPerformanceSettings, FontAwesomeIcon.TachometerAlt),
+            new(SettingsNav.Tweaks, "Tweaks", () => _ = _ipcManager.Tweaks.OpenSettings(UiSharedService.CtrlPressed()), FontAwesomeIcon.SlidersH) { Shortcut = GetTweaksButton },
         }),
         ("Character", new List<UiNav.NavItem<SettingsNav>>
         {
@@ -286,11 +284,16 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
             new(SettingsNav.Service, "Service Settings", DrawServiceSettings, FontAwesomeIcon.Server),
             new(SettingsNav.PrivacyAccess, "Privacy & Access", DrawPrivacyAccessSettings, FontAwesomeIcon.UserShield),
             new(SettingsNav.Vanity, "Vanity/Alias", DrawVanitySettings, FontAwesomeIcon.PersonHalfDress),
-            new(SettingsNav.Help, "Troubleshooting", OpenWindow<HelpUi>, FontAwesomeIcon.PersonCircleQuestion),
-            new(SettingsNav.Debug, "Debug", DrawDebugSettings, FontAwesomeIcon.Bug),
             new(SettingsNav.About, "About", DrawAboutSettings, FontAwesomeIcon.QuestionCircle),
         }),
+        ("Plugin", new List<UiNav.NavItem<SettingsNav>>
+        {
+            new(SettingsNav.Help, "Troubleshooting", OpenWindow<HelpUi>, FontAwesomeIcon.PersonCircleQuestion),
+            new(SettingsNav.Debug, "Debug", DrawDebugSettings, FontAwesomeIcon.Bug),
+        }),
     };
+
+    partial void OnOpenTransfers();
 
     private void DrawSettingsContent()
     {
@@ -330,7 +333,7 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
         ImGuiHelpers.ScaledDummy(5);
 
         // we could have 'out' the selected item, but it was messy to keep state in ImGui when we wanted to be able to "link" to other windows
-        _selectedNavItem = UiNav.DrawSidebar(_theme, "Settings", NavItems, _selectedNavItem, widthPx: 240f, iconFont: _uiShared.IconFont);
+        _selectedNavItem = UiNav.DrawSidebar(_theme, "Settings", NavItems, _selectedNavItem, widthPx: 240f, iconFont: _uiShared.IconFont, scrollable: true);
 
         var panePad = UiScale.ScaledFloat(_theme.PanelPad);
         var paneGap = UiScale.ScaledFloat(_theme.PanelGap);
@@ -352,10 +355,9 @@ public partial class SettingsUi : WindowMediatorSubscriberBase
     {
         using var id = ImRaii.PushId((int)list);
         var (uid, add) = _uiShared.DrawListEditorControls(title, description, "UID or vanity ID", 20, ref input, ref selectedUid);
-        bool changed = uid != null && _performanceConfigurationManager.ChangeOverride(list, new(uid), add);
-        if (changed && list == PairOverrideList.PairVisibility)
+        if (uid != null)
         {
-            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
+            _performanceConfigurationManager.ChangeOverride(list, new(uid), add);
         }
 
         UiSharedService.DrawListEntries(_performanceConfigurationManager.GetOverrides(list), ref selectedUid);

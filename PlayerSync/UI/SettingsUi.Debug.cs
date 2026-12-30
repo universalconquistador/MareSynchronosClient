@@ -3,6 +3,7 @@ using Dalamud.Interface;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.MareConfiguration.Configurations;
+using MareSynchronos.Services.Mediator;
 using MareSynchronos.UI.ModernUi;
 using Microsoft.Extensions.Logging;
 using System.Numerics;
@@ -199,24 +200,17 @@ public partial class SettingsUi
         UiSharedService.TextWrapped("Disabling hooks also turns off the features that rely on them.");
 
         var config = _configService.Current;
-        bool audio = config.DebugDisableExperimentalAudioHooks;
         bool redraw = config.DebugDisableExperimentalRedrawHooks;
 
         ImGuiHelpers.ScaledDummy(5);
-        ImGui.Checkbox("Disable hooks for Experimental Audio", ref audio);
-        _uiShared.DrawHelpText("Stops DJ detection, live playback, audio muting and visual suppression.");
-
-        ImGuiHelpers.ScaledDummy(5);
         ImGui.Checkbox("Disable hooks for Experimental Redraw", ref redraw);
-        _uiShared.DrawHelpText("Uses normal redraws and disables the audio hooks that depend on experimental redraws.");
+        _uiShared.DrawHelpText("Uses normal redraws for appearance changes.");
 
-        if (audio != config.DebugDisableExperimentalAudioHooks || redraw != config.DebugDisableExperimentalRedrawHooks)
+        if (redraw != config.DebugDisableExperimentalRedrawHooks)
         {
-            config.DebugDisableExperimentalAudioHooks = audio;
             config.DebugDisableExperimentalRedrawHooks = redraw;
+            Mediator.Publish(new RedrawSettingsChangedMessage());
             _configService.Save();
-            _ = _dalamudUtilService.RunOnFrameworkThread(_music.UpdateHooks);
-            _pairManager.RefreshDjPriority();
         }
     }
 
@@ -247,28 +241,13 @@ public partial class SettingsUi
         _uiShared.DrawHelpText("Skips an animation update if the skeleton mapper is temporarily missing during a redraw.");
 
         ImGuiHelpers.ScaledDummy(5);
-        if (DrawMitigationCheckbox("Shader buffer guard", _mitigationsManager.ShaderBufferGuard.IsEnabled, out var shader)
-            && _mitigationsManager.ShaderBufferGuard.TrySetEnabled(shader))
+        if (DrawMitigationCheckbox("Animation queue guard", _mitigationsManager.AnimationQueueGuard.IsEnabled, out var queue)
+            && _mitigationsManager.AnimationQueueGuard.TrySetEnabled(queue))
         {
-            _configService.Current.EnableShaderBufferGuard = shader;
+            _configService.Current.EnableAnimationQueueGuard = queue;
             _configService.Save();
         }
-        _uiShared.DrawHelpText("Skips a draw when the pixel shader is missing a required constant buffer. Part of a character's appearance may be hidden until the buffer is available.");
-
-        ImGuiHelpers.ScaledDummy(5);
-        if (DrawMitigationCheckbox("VFX pool guard", _mitigationsManager.VfxPoolGuard.IsEnabled, out var vfx)
-            && _mitigationsManager.VfxPoolGuard.TrySetEnabled(vfx))
-        {
-            _configService.Current.EnableVfxPoolGuard = vfx;
-            _configService.Save();
-        }
-        _uiShared.DrawHelpText("Checks the VFX pool every 10 seconds. At 95% or higher this will cycle pauses the offending pair.");
-
-        if (_mitigationsManager.VfxPoolGuard.PoolUsageText is { } usage)
-        {
-            ImGui.SameLine();
-            ImGui.TextUnformatted(usage);
-        }
+        _uiShared.DrawHelpText("Prevents animations with a missing resource handle from entering the queue. Other animations continue loading normally.");
     }
 
     private static bool DrawMitigationCheckbox(string label, bool? current, out bool enabled)

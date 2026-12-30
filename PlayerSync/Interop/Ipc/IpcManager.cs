@@ -8,7 +8,7 @@ public sealed partial class IpcManager : DisposableMediatorSubscriberBase
     public IpcManager(ILogger<IpcManager> logger, MareMediator mediator,
         IpcCallerPenumbra penumbraIpc, IpcCallerGlamourer glamourerIpc, IpcCallerCustomize customizeIpc, IpcCallerHeels heelsIpc,
         IpcCallerHonorific honorificIpc, IpcCallerMoodles moodlesIpc, IpcCallerPetNames petnamesIpc, IpcCallerBrio brioIpc,
-        IpcCallerCharacterSelect characterSelectIpc, IpcCallerLoci lociIpc, IpcCallerLifestream lifestreamIpc, IpcCallerStagehand stagehandIpc) : base(logger, mediator)
+        IpcCallerCharacterSelect characterSelectIpc, IpcCallerLoci lociIpc, IpcCallerLifestream lifestreamIpc, IpcCallerStagehand stagehandIpc, IpcCallerTweaks tweaksIpc) : base(logger, mediator)
     {
         CustomizePlus = customizeIpc;
         Heels = heelsIpc;
@@ -22,13 +22,14 @@ public sealed partial class IpcManager : DisposableMediatorSubscriberBase
         Loci = lociIpc;
         Lifestream = lifestreamIpc;
         Stagehand = stagehandIpc;
+        Tweaks = tweaksIpc;
 
         if (Initialized)
         {
             Mediator.Publish(new PenumbraInitializedMessage());
         }
 
-        Mediator.Subscribe<DelayedFrameworkUpdateMessage>(this, (_) => PeriodicApiStateCheck());
+        Mediator.Subscribe<DelayedFrameworkUpdateMessage>(this, _ => PeriodicApiStateCheck());
 
         try
         {
@@ -54,6 +55,7 @@ public sealed partial class IpcManager : DisposableMediatorSubscriberBase
     public IpcCallerLoci Loci { get; }
     public IpcCallerLifestream Lifestream { get; }
     public IpcCallerStagehand Stagehand { get; }
+    public IpcCallerTweaks Tweaks { get; }
 
     private void PeriodicApiStateCheck()
     {

@@ -118,6 +118,7 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
 
     // do not use this
     public IntPtr Address { get; private set; } = IntPtr.Zero;
+    public ushort ObjectIndex => _objectIndex;
     public ulong ContentId { get; }
     public event Action<ushort>? DrawCompleted;
     public int RedrawCount { get; private set; }
@@ -160,7 +161,7 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
             }
         }
     }
-    internal bool IsOwnedObject => _isOwnedObject;
+    public bool IsOwnedObject => _isOwnedObject;
     public string Name { get; private set; }
     public ObjectKind ObjectKind { get; }
     public ulong PlayerCharacterId { get; private set; }
@@ -250,9 +251,59 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
         return drawState;
     }
 
-    internal nint GetAddressFromFramework()
+    public nint GetAddressFromFramework()
     {
         return _getAddress();
+    }
+
+    public void FrameworkUpdate(bool canReadObjects)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+        try
+        {
+            if (!canReadObjects || _delayedZoningTask is { IsCompleted: false })
+            {
+                Invalidate();
+
+                return;
+            }
+            var address = _getAddress();
+            if (address != nint.Zero)
+            {
+                Address = address; // for resource load event
+            }
+            var drawState = GetChareacterDrawStateFromFramework(address);
+            if (drawState.State != DrawState.Ready || !ModelReady)
+            {
+                address = nint.Zero;
+            }
+            if (CheckAndUpdateObject(drawState, address))
+            {
+                if (_skipNextDraw)
+                {
+                    _skipNextDraw = false;
+                }
+                else if (DrawCompleted is Action<ushort> drawCompleted)
+                {
+                    drawCompleted(_objectIndex);
+
+                    // refreshing the appearance can start another draw for the same character
+                    if (!_gameObjectPresent || _dalamudUtil.GetCharacterDrawStateFromFramework(address).State != DrawState.Ready)
+                    {
+                        _gameObjectPresent = false;
+                        _skipNextDraw = true;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Invalidate();
+            Logger.LogWarning(ex, "Error during FrameworkUpdate of {this}", this);
+        }
     }
 
     private unsafe bool CheckAndUpdateObject(CharacterDrawState drawState, nint address)
@@ -408,56 +459,6 @@ public sealed class GameObjectHandler : DisposableMediatorSubscriberBase, IHighP
         OffHandData[2] = weapon->SecondaryId;
 
         return hasChanges;
-    }
-
-    internal unsafe void FrameworkUpdate(bool canReadObjects)
-    {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return;
-        }
-        try
-        {
-            if (!canReadObjects || _delayedZoningTask is { IsCompleted: false })
-            {
-                Invalidate();
-
-                return;
-            }
-            var address = _getAddress();
-            if (address != nint.Zero)
-            {
-                Address = address; // for resource load event
-            }
-            var drawState = GetChareacterDrawStateFromFramework(address);
-            if (drawState.State != DrawState.Ready || !ModelReady)
-            {
-                address = nint.Zero;
-            }
-            if (CheckAndUpdateObject(drawState, address))
-            {
-                if (_skipNextDraw)
-                {
-                    _skipNextDraw = false;
-                }
-                else if (DrawCompleted is Action<ushort> drawCompleted)
-                {
-                    drawCompleted(_objectIndex);
-
-                    // refreshing the appearance can start another draw for the same character
-                    if (!_gameObjectPresent || _dalamudUtil.GetCharacterDrawStateFromFramework(address).State != DrawState.Ready)
-                    {
-                        _gameObjectPresent = false;
-                        _skipNextDraw = true;
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Invalidate();
-            Logger.LogWarning(ex, "Error during FrameworkUpdate of {this}", this);
-        }
     }
 
     private void ZoneSwitchEnd()

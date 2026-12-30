@@ -8,9 +8,7 @@ using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Events;
 using MareSynchronos.Services.Mediator;
-using MareSynchronos.Services.VramTools;
 using MareSynchronos.UI;
-using MareSynchronos.WebAPI.Files;
 using MareSynchronos.WebAPI.Files.Models;
 using Microsoft.Extensions.Logging;
 using PlayerSync.Api;
@@ -18,22 +16,19 @@ using System.Collections.Concurrent;
 
 namespace MareSynchronos.Services;
 
-public class PlayerPerformanceService
+public partial class PlayerPerformanceService
 {
     private readonly FileCacheManager _fileCacheManager;
     private readonly XivDataAnalyzer _xivDataAnalyzer;
-    private readonly IVramSystemMonitor _vramMonitor;
-    private readonly FileTransferOrchestrator _fileTransferOrchestrator;
     private readonly ILogger<PlayerPerformanceService> _logger;
     private readonly MareMediator _mediator;
     private readonly PlayerPerformanceConfigService _playerPerformanceConfigService;
     private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ConcurrentDictionary<string, bool> _warnedForPlayers = new(StringComparer.Ordinal);
-    private ConcurrentDictionary<string, long> _adaptiveFileSizes = new(StringComparer.OrdinalIgnoreCase);
 
     public PlayerPerformanceService(ILogger<PlayerPerformanceService> logger, MareMediator mediator,
         PlayerPerformanceConfigService playerPerformanceConfigService, PerformanceConfigurationManager performanceConfigurationManager, FileCacheManager fileCacheManager,
-        XivDataAnalyzer xivDataAnalyzer, IVramSystemMonitor vramMonitor, FileTransferOrchestrator fileTransferOrchestrator)
+        XivDataAnalyzer xivDataAnalyzer)
     {
         _logger = logger;
         _mediator = mediator;
@@ -41,109 +36,8 @@ public class PlayerPerformanceService
         _performanceConfigurationManager = performanceConfigurationManager;
         _fileCacheManager = fileCacheManager;
         _xivDataAnalyzer = xivDataAnalyzer;
-        _vramMonitor = vramMonitor;
-        _fileTransferOrchestrator = fileTransferOrchestrator;
     }
 
-    // APV should have it's own class here, but this is good enough for now
-
-    public void ClearAdaptiveFileSizes()
-    {
-        Volatile.Write(ref _adaptiveFileSizes, new(StringComparer.OrdinalIgnoreCase));
-    }
-
-    public Task<VramSystemData?> CheckAdaptiveMemoryAsync(CancellationToken cancellationToken) => _vramMonitor.GetSystemDataAsync(cancellationToken);
-
-    public (bool OverLimit, long AvailableBytes) GetAdaptiveMemoryAllottedValues(VramSystemData memory)
-    {
-        var (dedicatedPercent, sharedPercent, ramPercent) = _performanceConfigurationManager.GetAdaptiveMemoryPercentages();
-        long dedicated = memory.DedicatedTotalBytes * dedicatedPercent / 100 - memory.DedicatedUsedBytes;
-        if (dedicatedPercent != 100 || memory.DedicatedUsedBytes <= memory.DedicatedTotalBytes * 90 / 100)
-        {
-
-            return (dedicated < 0, Math.Max(0, dedicated));
-        }
-
-        long sharedLimit = memory.SharedTotalBytes * sharedPercent / 100;
-        long shared = sharedLimit - memory.SharedUsedBytes;
-        long ram = memory.AvailablePhysicalBytes - memory.TotalPhysicalBytes * ramPercent / 100;
-        bool overLimit = dedicated < 0 || (sharedLimit > 0 && shared < 0) || ram < 0;
-        long spillover = sharedLimit > 0 ? Math.Max(0, Math.Min(shared, ram)) : 0;
-
-        return (overLimit, overLimit ? 0 : dedicated + spillover);
-    }
-
-    // This gets bytes based on local file caches and will ask the server for the meta data for what we don't know about locally
-    public async Task<(long? TotalBytes, long? AdditionalBytes)> GetAdaptiveAppearanceBytesAsync(CharacterData data, CharacterData? applied, CancellationToken cancellationToken)
-    {
-        var sizes = Volatile.Read(ref _adaptiveFileSizes);
-        var hashes = GetAdaptiveModHashes(data);
-        var appliedHashes = GetAdaptiveModHashes(applied);
-        var missing = hashes.Where(hash => !sizes.ContainsKey(hash)).ToList();
-        if (missing.Count > 0)
-        {
-            // check local first
-            var filesFromLocalCache = await _fileCacheManager.GetFirstFileCacheEntitiesByHashes(missing, cancellationToken).ConfigureAwait(false);
-            foreach (var (hash, file) in filesFromLocalCache)
-            {
-                if (file?.Size > 0)
-                {
-                    sizes.TryAdd(hash, file.Size);
-                }
-            }
-            missing.RemoveAll(sizes.ContainsKey);
-        }
-
-        if (missing.Count > 0)
-        {
-            try
-            {
-                // anything we don't know about, check the server, etc.
-                foreach (var file in await _fileTransferOrchestrator.FilesGetSizes(missing, 0, cancellationToken).ConfigureAwait(false))
-                {
-                    if (file.IsForbidden || file.RawSize > 0)
-                    {
-                        sizes.TryAdd(file.Hash, file.IsForbidden ? 0 : file.RawSize);
-                    }
-                }
-            }
-            catch (HttpRequestException ex)
-            {
-                _logger.LogDebug(ex, "[ADAPTIVE] Could not read appearance file sizes!");
-
-                return (null, null);
-            }
-        }
-
-        long total = 0;
-        long additional = 0;
-        foreach (var hash in hashes)
-        {
-            if (!sizes.TryGetValue(hash, out long size))
-            {
-                return (null, null);
-            }
-
-            total += size;
-            if (!appliedHashes.Contains(hash))
-            {
-                additional += size;
-            }
-        }
-
-        return (total, additional);
-    }
-
-    private static HashSet<string> GetAdaptiveModHashes(CharacterData? data)
-    {
-        // we only care about things that'll be a big hit to our VRAM, don't waste time getting scd just to filter them out, etc.
-        return data == null ? [] : data.FileReplacements.Values.SelectMany(files => files)
-            .Where(file => string.IsNullOrWhiteSpace(file.FileSwapPath) && !string.IsNullOrWhiteSpace(file.Hash) && file.GamePaths.Any(path => path.EndsWith(".tex", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".atex", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
-            .Select(file => file.Hash)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-    }
-
-    // Return the first exceeded auto-pause threshold with its measured usage and limit, or null if the checks passed.
     public async Task<string?> CheckBothThresholds(Pair pair, CharacterData charaData, bool filterInsteadOfPausing, CancellationToken cancellationToken)
     {
         var config = _playerPerformanceConfigService.Current;
@@ -213,29 +107,6 @@ public class PlayerPerformanceService
         return null;
     }
 
-    private static IEnumerable<string> GetModelHashes(IEnumerable<FileReplacementData> replacements) => replacements
-        .Where(p => string.IsNullOrWhiteSpace(p.FileSwapPath) && !string.IsNullOrWhiteSpace(p.Hash) && p.GamePaths.Any(g => g.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
-        .Select(p => p.Hash)
-        .Distinct(StringComparer.OrdinalIgnoreCase);
-
-    public long GetCachedTriangleCount(CharacterData data)
-    {
-        var config = _playerPerformanceConfigService.Current;
-        var replacements = GetThresholdReplacements(data, config.AutoPausePlayersExceedingThresholds && config.FilterPairDataExceedingThresholds);
-        long total = 0;
-        foreach (var hash in GetModelHashes(replacements ?? []))
-        {
-            if (!_xivDataAnalyzer.TryGetCachedTriangles(hash, out var triangles))
-            {
-                return -1;
-            }
-
-            total += triangles;
-        }
-
-        return total;
-    }
-
     public async Task<string?> CheckTriangleUsageThresholds(Pair pair, CharacterData charaData, bool filterInsteadOfPausing, CancellationToken cancellationToken)
     {
         var config = _playerPerformanceConfigService.Current;
@@ -246,23 +117,19 @@ public class PlayerPerformanceService
         if (replacements == null)
         {
             pair.LastAppliedDataTris = 0;
-            Volatile.Write(ref pair.AdaptiveTriangleCount, 0);
 
             return null;
         }
 
-        bool allModelsKnown = true;
         foreach (var hash in GetModelHashes(replacements).ToList())
         {
             cancellationToken.ThrowIfCancellationRequested();
             var triangles = await _xivDataAnalyzer.GetTrianglesByHash(hash).ConfigureAwait(false);
-            allModelsKnown &= triangles > 0;
             triUsage += triangles;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
         pair.LastAppliedDataTris = triUsage;
-        Volatile.Write(ref pair.AdaptiveTriangleCount, allModelsKnown ? triUsage : -1);
 
         _logger.LogDebug("Calculated triangle usage for {p}", pair.PairUIDName);
 
@@ -400,31 +267,6 @@ public class PlayerPerformanceService
         return null;
     }
 
-    private void PauseForPerformanceThreshold(Pair pair, PauseReason reason, PauseDuration pauseDuration)
-    {
-        _mediator.Publish(new PauseMessage(pair.UserData, reason, pauseDuration, OnPaused: () =>
-        {
-            if (!_playerPerformanceConfigService.Current.AutoPausePlayersExceedingThresholds)
-            {
-                _mediator.Publish(new UnpauseByReasonMessage(reason));
-            }
-        }));
-    }
-
-    private static IEnumerable<FileReplacementData>? GetThresholdReplacements(CharacterData charaData, bool includeMinionOrMount)
-    {
-        var playerReplacements = charaData.FileReplacements.GetValueOrDefault(API.Data.Enum.ObjectKind.Player);
-        if (includeMinionOrMount && charaData.FileReplacements.TryGetValue(API.Data.Enum.ObjectKind.MinionOrMount, out var mountReplacements))
-        {
-            return playerReplacements?.Concat(mountReplacements) ?? mountReplacements;
-        }
-
-        return playerReplacements;
-    }
-
-    private static bool CheckForThreshold(bool thresholdEnabled, long threshold, long value, bool checkForPrefPerm, bool isPrefPerm) =>
-        thresholdEnabled && threshold > 0 && threshold < value && ((checkForPrefPerm && isPrefPerm) || !isPrefPerm);
-
     // Height check
     public bool CheckForRspHeight(Pair pair, CharacterData charaData)
     {
@@ -509,6 +351,36 @@ public class PlayerPerformanceService
 
         return true;
     }
+
+    private static IEnumerable<string> GetModelHashes(IEnumerable<FileReplacementData> replacements) => replacements
+        .Where(p => string.IsNullOrWhiteSpace(p.FileSwapPath) && !string.IsNullOrWhiteSpace(p.Hash) && p.GamePaths.Any(g => g.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
+        .Select(p => p.Hash)
+        .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    private void PauseForPerformanceThreshold(Pair pair, PauseReason reason, PauseDuration pauseDuration)
+    {
+        _mediator.Publish(new PauseMessage(pair.UserData, reason, pauseDuration, OnPaused: () =>
+        {
+            if (!_playerPerformanceConfigService.Current.AutoPausePlayersExceedingThresholds)
+            {
+                _mediator.Publish(new UnpauseByReasonMessage(reason));
+            }
+        }));
+    }
+
+    private static IEnumerable<FileReplacementData>? GetThresholdReplacements(CharacterData charaData, bool includeMinionOrMount)
+    {
+        var playerReplacements = charaData.FileReplacements.GetValueOrDefault(API.Data.Enum.ObjectKind.Player);
+        if (includeMinionOrMount && charaData.FileReplacements.TryGetValue(API.Data.Enum.ObjectKind.MinionOrMount, out var mountReplacements))
+        {
+            return playerReplacements?.Concat(mountReplacements) ?? mountReplacements;
+        }
+
+        return playerReplacements;
+    }
+
+    private static bool CheckForThreshold(bool thresholdEnabled, long threshold, long value, bool checkForPrefPerm, bool isPrefPerm) =>
+        thresholdEnabled && threshold > 0 && threshold < value && ((checkForPrefPerm && isPrefPerm) || !isPrefPerm);
 
     private static string GetPauseDurationText(PauseDuration pauseDuration)
     {

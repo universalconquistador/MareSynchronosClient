@@ -27,15 +27,14 @@ public class DrawUserPair
 {
     private static Pair? _lastHoverTarget;
 
-    protected readonly ApiController _apiController;
-    protected readonly IdDisplayHandler _displayHandler;
-    protected readonly MareMediator _mediator;
-    protected readonly List<GroupFullInfoDto> _syncedGroups;
+    private readonly ApiController _apiController;
+    private readonly IdDisplayHandler _displayHandler;
+    private readonly MareMediator _mediator;
+    private readonly List<GroupFullInfoDto> _syncedGroups;
     private readonly GroupFullInfoDto? _currentGroup;
-    protected Pair _pair;
+    private readonly Pair _pair;
     private readonly string _id;
     private readonly SelectTagForPairUi _selectTagForPairUi;
-    private readonly PairManager _pairManager;
     private readonly ServerConfigurationManager _serverConfigurationManager;
     private readonly UiSharedService _uiSharedService;
     private readonly PlayerPerformanceConfigService _performanceConfigService;
@@ -53,7 +52,7 @@ public class DrawUserPair
         GroupFullInfoDto? currentGroup,
         ApiController apiController, IdDisplayHandler uIDDisplayHandler,
         MareMediator mareMediator, SelectTagForPairUi selectTagForPairUi,
-        PairManager pairManager, ServerConfigurationManager serverConfigurationManager,
+        ServerConfigurationManager serverConfigurationManager,
         UiSharedService uiSharedService, PlayerPerformanceConfigService performanceConfigService,
         PerformanceConfigurationManager performanceConfigurationManager, MareConfigService mareConfigService, StageConfigService stageConfigService, CharaDataManager charaDataManager, IpcManager ipcManager)
     {
@@ -65,7 +64,6 @@ public class DrawUserPair
         _displayHandler = uIDDisplayHandler;
         _mediator = mareMediator;
         _selectTagForPairUi = selectTagForPairUi;
-        _pairManager = pairManager;
         _serverConfigurationManager = serverConfigurationManager;
         _uiSharedService = uiSharedService;
         _performanceConfigService = performanceConfigService;
@@ -88,9 +86,9 @@ public class DrawUserPair
             DrawLeftSide();
             ImGui.SameLine();
             var posX = ImGui.GetCursorPosX();
-            bool isDj = _pairManager.IsDj(_pair);
-            var rightSide = DrawRightSide(isDj);
-            _displayHandler.DrawPairText(_id, _pair, posX, rightSide - posX, isDj);
+            var row = _ipcManager.Tweaks.PairRows.ByUid.GetValueOrDefault(_pair.UserData.UID);
+            var rightSide = DrawRightSide(row);
+            _displayHandler.DrawPairText(_id, _pair, posX, rightSide - posX, row?.RgbName == true);
         }
         color.Dispose();
 
@@ -173,15 +171,15 @@ public class DrawUserPair
             UiSharedService.AttachToolTip("Loads this pair's appearance and adds the applicable filter overrides");
         }
 
-        if (_pairManager.CanUpdateSyncDj)
+        if (_ipcManager.Tweaks.MenuAction is { } action)
         {
-            if (_uiSharedService.IconTextButton(FontAwesomeIcon.Music, _pairManager.ActiveDj == _pair ? "Clear active DJ" : "Set as active DJ", _menuWidth, true))
+            if (_uiSharedService.IconTextButton(action.Icon, action.LabelFor(_pair.UserData.UID), _menuWidth, true))
             {
-                _pairManager.ToggleActiveDj(_pair);
+                _ipcManager.Tweaks.InvokePairAction(action, _pair);
                 ImGui.CloseCurrentPopup();
             }
 
-            UiSharedService.AttachToolTip("Prioritize this pair as the active DJ. Only bpm*.scd and filenames listed in the Audio Handler are treated as music.");
+            UiSharedService.AttachToolTip(action.Tooltip);
         }
 
         DrawAddToOverridesMenu();
@@ -568,7 +566,7 @@ public class DrawUserPair
         }
     }
 
-    private float DrawRightSide(bool isDj)
+    private float DrawRightSide(PairRowOverride? row)
     {
         var config = _configService.Current;
         var pauseIcon = _pair.UserPair!.OwnPermissions.IsPaused() ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause;
@@ -735,14 +733,14 @@ public class DrawUserPair
             }
         }
 
-        if (isDj || config.ShowSfxIconInUiList)
+        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, true, config.ShowSfxIconInUiList, row?.SoundActivity);
+        currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, false, config.ShowVfxIconInUiList, row?.VfxActivity);
+        if (row != null)
         {
-            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isDj, isSound: true);
-        }
-
-        if (isDj || config.ShowVfxIconInUiList)
-        {
-            currentRightSide = DrawResourceIndicator(currentRightSide, spacingX, isDj, isSound: false);
+            foreach (var item in row.Additional)
+            {
+                currentRightSide = DrawRowItem(currentRightSide, spacingX, item);
+            }
         }
 
         if (_charaDataManager.SharedWithYouData.TryGetValue(_pair.UserData, out var sharedData))
@@ -782,60 +780,62 @@ public class DrawUserPair
             }
         }
 
-        // controls draw right to left, so the last item marks the first occupied column after the name
         var leftmostControlX = ImGui.GetItemRectMin().X - ImGui.GetWindowPos().X + ImGui.GetScrollX();
 
         if (ImGui.BeginPopup("User Flyout Menu"))
+        {
+            using (ImRaii.PushId($"buttons-{_pair.UserData.UID}"))
             {
-                using (ImRaii.PushId($"buttons-{_pair.UserData.UID}"))
+                ImGui.TextUnformatted("Common Pair Functions");
+                DrawCommonClientMenu();
+                ImGui.Separator();
+                DrawPairedClientMenu();
+                if (_menuWidth <= 0)
                 {
-                    ImGui.TextUnformatted("Common Pair Functions");
-                    DrawCommonClientMenu();
-                    ImGui.Separator();
-                    DrawPairedClientMenu();
-                    if (_menuWidth <= 0)
-                    {
-                        _menuWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
-                    }
+                    _menuWidth = ImGui.GetWindowContentRegionMax().X - ImGui.GetWindowContentRegionMin().X;
                 }
-
-                ImGui.EndPopup();
             }
+
+            ImGui.EndPopup();
+        }
 
         return leftmostControlX - spacingX;
-        }
+    }
 
-    private float DrawResourceIndicator(float rightSide, float spacingX, bool isDj, bool isSound)
+    private float DrawRowItem(float rightSide, float spacingX, PairRowItem item, bool isSound = false)
     {
-        var icon = isSound ? FontAwesomeIcon.VolumeOff : FontAwesomeIcon.WandMagicSparkles;
-        var position = rightSide - _uiSharedService.GetIconSize(isSound ? FontAwesomeIcon.VolumeMute : icon).X - spacingX;
-        if (isDj)
+        var width = _uiSharedService.GetIconSize(item.Icon).X;
+        if (isSound)
         {
-            var config = _configService.Current;
-            bool disabled = isSound ? config.MuteSyncDjAudio : config.DisableDjVisualEffects;
-            ImGui.SameLine(position);
-            _uiSharedService.IconText(isSound && disabled ? FontAwesomeIcon.VolumeMute : icon, UiSharedService.GetBoolColor(!disabled));
-            UiSharedService.AttachToolTip(isSound
-                ? (disabled ? "Click to unmute all sync DJs." : "Click to mute all sync DJs.")
-                : (disabled ? "Click to show VFX for all sync DJs." : "Click to hide VFX for all sync DJs."));
-
-            if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
-            {
-                if (isSound)
-                {
-                    config.MuteSyncDjAudio = !disabled;
-                }
-                else
-                {
-                    config.DisableDjVisualEffects = !disabled;
-                }
-
-                _configService.Save();
-            }
-
-            return position;
+            width = Math.Max(width, _uiSharedService.GetIconSize(FontAwesomeIcon.VolumeMute).X);
         }
 
+        var position = rightSide - width - spacingX;
+        ImGui.SameLine(position);
+        _uiSharedService.IconText(item.Icon, item.Color);
+        UiSharedService.AttachToolTip(item.Tooltip);
+        if (item.ClickIndex.HasValue && ImGui.IsItemClicked(ImGuiMouseButton.Left))
+        {
+            _ipcManager.Tweaks.ClickRowItem(_pair.UserData.UID, item);
+        }
+
+        return position;
+    }
+
+    private float DrawResourceIndicator(float rightSide, float spacingX, bool isSound, bool enabled, PairRowItem? item)
+    {
+        if (item != null)
+        {
+            return DrawRowItem(rightSide, spacingX, item, isSound);
+        }
+
+        if (!enabled)
+        {
+            return rightSide;
+        }
+
+        var icon = isSound ? FontAwesomeIcon.VolumeOff : FontAwesomeIcon.WandMagicSparkles;
+        var position = rightSide - _uiSharedService.GetIconSize(icon).X - spacingX;
         var loadedAt = isSound ? Pair.LastLoadedSoundSinceRedrawTime : Pair.LastLoadedVFXSinceRedrawTime;
         if (loadedAt is not { } timestamp)
         {

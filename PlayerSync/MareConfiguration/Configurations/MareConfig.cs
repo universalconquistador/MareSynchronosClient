@@ -15,20 +15,10 @@ public class MareConfig : IMareConfiguration
     public bool DisableOptionalPluginWarnings { get; set; } = false;
     public bool SendCharacterSelectNameNotifications { get; set; } = false;
     public bool DisableCharacterSelectNameNotifications { get; set; } = false;
-    public bool PreventGameCullingOfDirectPairs { get; set; } = true;
     public bool UseExperimentalRedrawHandler { get; set; } = true;
-    public bool UseExperimentalAudio { get; set; } = true;
-    public bool DebugDisableExperimentalAudioHooks { get; set; } = false;
     public bool DebugDisableExperimentalRedrawHooks { get; set; } = false;
     [JsonIgnore]
     public bool ExperimentalRedrawEnabled => UseExperimentalRedrawHandler && !DebugDisableExperimentalRedrawHooks;
-    [JsonIgnore]
-    public bool ExperimentalAudioEnabled => UseExperimentalAudio && ExperimentalRedrawEnabled && !DebugDisableExperimentalAudioHooks;
-    [JsonIgnore]
-    public bool ExperimentalAudioHooksDisabled => DebugDisableExperimentalAudioHooks || DebugDisableExperimentalRedrawHooks;
-    public bool AutoPlaySongOnTrackSelection { get; set; } = false;
-    public bool DisableDjVisualEffects { get; set; } = false;
-    public bool MuteSyncDjAudio { get; set; } = false;
     public bool ShowPairingRequestNotification { get; set; } = true;
     public bool ShowAvailableBroadcastsNotification { get; set; } = true;
     public bool EnableDtrEntry { get; set; } = false;
@@ -82,6 +72,7 @@ public class MareConfig : IMareConfiguration
     public bool UseCompactor { get; set; } = false;
     public bool EnableSkeletonMappingFix { get; set; } = true;
     public bool EnableAnimationBindGuard { get; set; } = true;
+    public bool EnableAnimationQueueGuard { get; set; } = true;
     public bool EnableShaderBufferGuard { get; set; } = true;
     public bool EnableVfxPoolGuard { get; set; } = true;
     public bool DebugStopWhining { get; set; } = false;

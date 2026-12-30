@@ -27,9 +27,9 @@ public class Pair
 
     private volatile UserFullPairDto _userPair;
     private volatile string? _ident;
-    private volatile bool _manualThresholdFilter;
+    private volatile bool _manualFilter;
+    private int _filterVersion;
     private bool? _hasProfile = null;
-    private long _djPlaybackUntil;
 
     public Pair(ILogger<Pair> logger, UserFullPairDto userPair, PairHandlerFactory cachedPlayerFactory, PairDataApplicationHandlerFactory pairDataApplicationHandlerFactory,
         MareMediator mediator, ServerConfigurationManager serverConfigurationManager, MareConfigService mareConfigService)
@@ -45,13 +45,13 @@ public class Pair
 
     public bool HasCachedPlayer => CachedPlayer != null && !string.IsNullOrEmpty(CachedPlayer.PlayerName) && IsOnline;
     public bool HasDataHandler => DataHandler != null;
+    public CharacterData? ReceivedData => DataHandler?.ReceivedData;
     public bool HasCachedData => DataHandler?.HasCachedData ?? false;
     public IndividualPairStatus IndividualPairStatus => UserPair.IndividualPairStatus;
     public bool IsDirectlyPaired => IndividualPairStatus != IndividualPairStatus.None;
+    public bool IsBidirectionalPair => IndividualPairStatus == IndividualPairStatus.Bidirectional;
     public bool IsOneSidedPair => IndividualPairStatus == IndividualPairStatus.OneSided;
     public bool IsOnline => _ident != null;
-    public bool IsDjAudioFiltered => DataHandler?.IsDjAudioFiltered == true;
-    public bool HasRecentDjPlayback => Volatile.Read(ref _djPlaybackUntil) > Environment.TickCount64;
     public bool IsModelReady => CachedPlayer?.IsModelReady ?? false;
     public bool IsPaired
     {
@@ -72,17 +72,36 @@ public class Pair
     }
 
     public bool IsPaused => UserPair.OwnPermissions.IsPaused();
-    public bool IsFilteredByThreshold => DataHandler?.IsFilteredByThreshold ?? false;
-    public bool IsFilteredByAdaptiveVisibility => DataHandler?.IsFilteredByAdaptiveVisibility ?? false;
-    public bool IsAppearanceFiltered => AppearanceFilterReasons != AppearanceFilterReason.None;
-    public AppearanceFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? AppearanceFilterReason.None;
-    private bool CanChangeAppearance => IsOnline && IsVisible && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
-    public bool IsManuallyFiltered => _manualThresholdFilter;
+    public bool HasLoadingPriority { get; private set; }
+    public string ExcludedExtension { get; private set; } = string.Empty;
+    public int FilterVersion => Volatile.Read(ref _filterVersion);
+    public bool HasFilteredFiles => DataHandler?.HasFilteredFiles == true;
+    public bool IsAppearanceFiltered => AppearanceFilterReasons != CharacterDataFilterReason.None;
+    public CharacterDataFilterReason AppearanceFilterReasons => DataHandler?.AppearanceFilterReasons ?? CharacterDataFilterReason.None;
+    private bool CanApplyAppearance => IsOnline && IsPaired && !IsPaused && !UserPair.OtherPermissions.IsPaused();
+    public bool CanChangeAppearance => IsVisible && CanApplyAppearance;
+    public bool IsManuallyFiltered => _manualFilter;
     public bool CanFilterAppearance => HasAppliedUnfilteredAppearance && !IsAppearanceFiltered && !IsManuallyFiltered && CanChangeAppearance;
     public bool CanForceLoadAppearance => IsAppearanceFiltered && CanChangeAppearance;
     public bool HasAppliedUnfilteredAppearance => DataHandler?.HasAppliedUnfilteredAppearance ?? false;
-    public PairFilterType IpcFilter => _serverConfigurationManager.CurrentNotesStorage().IpcPairFilters.GetValueOrDefault(UserData.UID);
-    public bool ShouldFilterMods => IpcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
+    public PairFilterType IpcFilter
+    {
+        get
+        {
+            var notes = _serverConfigurationManager.CurrentNotesStorage();
+            var type = notes.IpcPairFilters.GetValueOrDefault(UserData.UID);
+
+            return type switch
+            {
+                PairFilterType.ModFiltering when PerformanceConfigurationManager.HasOverride(notes.UIDsToOverrideFilter, UserData) => PairFilterType.None,
+                PairFilterType.Adaptive when PerformanceConfigurationManager.HasOverride(notes.UIDsToOverrideVisibility, UserData) => PairFilterType.None,
+                _ => type
+            };
+        }
+    }
+
+    public bool ShouldFilterMods(PairFilterType ipcFilter) => ipcFilter == PairFilterType.ModFiltering || (_configService.Current.FilterMods && !BypassesModFiltering);
+    public bool ShouldReapplyModFilter => HasDataApplicationTaskRunning || ShouldFilterMods(IpcFilter) != AppearanceFilterReasons.HasFlag(CharacterDataFilterReason.ModFiltering);
     public bool ShouldReapplyTeleportFilter => DataHandler?.HasFilterableTeleports == true && !BypassesModFiltering;
     public bool BypassesModFiltering
     {
@@ -92,17 +111,14 @@ public class Pair
             return (!config.DoFilteringBidirectionDirectPairs && IndividualPairStatus == IndividualPairStatus.Bidirectional) || PerformanceConfigurationManager.HasOverride(_serverConfigurationManager.CurrentNotesStorage().UIDsToOverrideFilter, UserData);
         }
     }
-    internal long AdaptiveAppearanceBytes = -1;
-    internal long AdaptiveTriangleCount = -1;
     public bool IsVisible => CachedPlayer?.IsVisible ?? false;
-    public bool CanApplyModdedData => HasCachedPlayer && IsVisible && IsModelReady && DataHandler is { HasDataApplicationTaskRunning: false, IsZoneSyncLoadDelayed: false }
+    public bool CanApplyModdedData => HasCachedPlayer && IsVisible && IsModelReady && DataHandler is { IsZoneSyncLoadDelayed: false } && !HasDataApplicationTaskRunning
         && DateTimeOffset.UtcNow - LastDataApplicationTime > TimeSpan.FromMilliseconds(250);
     public string? PlayerName => CachedPlayer?.PlayerName ?? string.Empty;
     public string? PlayerNameWorld => CachedPlayer?.PlayerNameWorld ?? string.Empty;
     public string PairUIDName => $"{UserData.UID}:{(string.IsNullOrWhiteSpace(PlayerName) ? "NULLPLAYER" : PlayerName)}";
     public ConcurrentDictionary<string, string> ActiveCompressionRedirects => DataHandler?.ActiveCompressionRedirects ?? [];
     public bool HasDataApplicationTaskRunning => DataHandler?.HasDataApplicationTaskRunning ?? false;
-    public long PendingDataSequenceNumber => DataHandler?.PendingDataSequenceNumber ?? 0;
     public long LastAppliedDataBytes => DataHandler?.LastAppliedDataBytes ?? -1;
     public DateTimeOffset LastDataApplicationTime => DataHandler?.LastDataApplicationTime ?? DateTimeOffset.MinValue;
     public IReadOnlyDictionary<ObjectKind, ConcurrentDictionary<PlayerChanges, double>>? DataApplicationTiming => DataHandler?.DataApplicationTiming;
@@ -152,22 +168,6 @@ public class Pair
             StatePairVisibility.Everyone => true,
             _ => false,
         };
-    }
-
-    public void SetDjPlaying(bool playing)
-    {
-        if (playing)
-        {
-            if (Interlocked.Exchange(ref _djPlaybackUntil, long.MaxValue) <= Environment.TickCount64)
-            {
-                _mediator.Publish(new RefreshUiMessage());
-                _mediator.Publish(new AdaptiveVisibilityChangedMessage());
-            }
-        }
-        else if (Volatile.Read(ref _djPlaybackUntil) == long.MaxValue)
-        {
-            _ = ExpireDjPlaybackAsync();
-        }
     }
 
     public void UpdateVisibility(bool visible)
@@ -244,9 +244,9 @@ public class Pair
         return DataHandler?.GetPairPlayerChanges() ?? [];
     }
 
-    public CharacterData? GetCopyOfPairCharacterData(bool includePending = false)
+    public CharacterData? GetCopyOfPairCharacterData()
     {
-        return DataHandler?.GetCopyOfPairCharacterData(includePending: includePending);
+        return DataHandler?.GetCopyOfPairCharacterData();
     }
 
     public Task<Dictionary<ObjectKind, List<FileReplacementData>>?> TryGetMissingFileReplacementData()
@@ -264,14 +264,14 @@ public class Pair
         DataHandler?.EndDataApplcation(appId);
     }
 
-    public Task ApplyAddonPluginUpdate(OnlineUserCharaDataDto data, CancellationToken cancellationToken)
+    public Task ApplyAddonPluginUpdate(AddonPlugin plugin, CharacterData data, CancellationToken cancellationToken)
     {
         var handler = DataHandler;
-        return CachedPlayer == null || handler == null ? Task.CompletedTask : handler.HandleOptionalPluginDataAsync(data.AddonPlugin!.Value, data.CharaData, cancellationToken);
+
+        return CachedPlayer == null || handler == null ? Task.CompletedTask : handler.HandleOptionalPluginDataAsync(plugin, data, cancellationToken);
     }
 
-    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false,
-        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
+    public Task ApplyDataAsync(Guid applicationBase, OnlineUserCharaDataDto data, long sequence, CancellationToken topLevelToken, bool forced = false, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         var handler = DataHandler;
         if (CachedPlayer == null || handler == null)
@@ -281,14 +281,33 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, $"Cannot apply data for {PairUIDName}, no cached player exists!");
         }
 
-        return handler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, appearanceFilter, loadMode);
+        return handler.ApplyCharacterDataAsync(applicationBase, data.CharaData, sequence, topLevelToken, forced, loadMode);
     }
 
-    public void ReapplyCachedData(bool forced = false, bool doAppearanceChecking = false)
+    public ushort ObjectIndex => DataHandler?.ObjectIndex ?? ushort.MaxValue;
+    public long AppearanceBytes { get; set; } = -1;
+    public bool IsFilteredByAdaptiveVisibility => AppearanceFilterReasons.HasFlag(CharacterDataFilterReason.Adaptive);
+    public long AppearanceTriangles { get; set; } = -1;
+    public bool HasVisibilityOverride => PerformanceConfigurationManager.HasOverride(_serverConfigurationManager.CurrentNotesStorage().UIDsToOverrideVisibility, UserData);
+
+    public void ForgetAppearance() => DataHandler?.ForgetAppearance();
+
+    public void SetLoadingPriority(bool priority, string excludedExtension)
+    {
+        HasLoadingPriority = priority;
+        if (!string.Equals(ExcludedExtension, excludedExtension, StringComparison.Ordinal))
+        {
+            ExcludedExtension = excludedExtension;
+            ReapplyCachedData();
+        }
+    }
+
+    public void ReapplyCachedData(bool forced = false, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         if (HasCachedData)
         {
-            _mediator.Publish(new ReapplyCachedPairDataMessage(this, forced, doAppearanceChecking));
+            Interlocked.Increment(ref _filterVersion);
+            _mediator.Publish(new ReapplyCachedPairDataMessage(this, forced, loadMode));
         }
     }
 
@@ -323,8 +342,8 @@ public class Pair
             return;
         }
 
-        _manualThresholdFilter = true;
-        _mediator.Publish(new ReapplyCachedPairDataMessage(this, DoAppearanceChecking: true));
+        _manualFilter = true;
+        ReapplyCachedData();
     }
 
     public void ForceLoadAppearance(bool addOverrides = true)
@@ -334,18 +353,17 @@ public class Pair
             return;
         }
 
-        _manualThresholdFilter = false;
+        _manualFilter = false;
         SetIpcFilter(PairFilterType.None);
         if (addOverrides)
         {
             DataHandler?.AddPerformanceFilterOverrides(AppearanceFilterReasons);
         }
 
-        _mediator.Publish(new ReapplyCachedPairDataMessage(this, LoadMode: addOverrides ? AppearanceLoadMode.WithOverrides : AppearanceLoadMode.Once));
+        ReapplyCachedData(loadMode: addOverrides ? AppearanceLoadMode.WithOverrides : AppearanceLoadMode.Once);
     }
 
-    public Task ApplyCachedDataAync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false,
-        AppearanceFilterReason appearanceFilter = AppearanceFilterReason.None, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
+    public Task ApplyCachedDataAsync(Guid applicationBase, CancellationToken topLevelToken, bool forceApplyCustomization = false, AppearanceLoadMode loadMode = AppearanceLoadMode.Normal)
     {
         var handler = DataHandler;
         if (CachedPlayer == null || handler == null)
@@ -355,7 +373,7 @@ public class Pair
             throw new PairDataApplicationException(PairDataExceptionReason.InvalidCharacterState, "Pair was in an invalid state during cached data application");
         }
 
-        return handler.ApplyCachedCharacterDataASync(applicationBase, topLevelToken, forceApplyCustomization, appearanceFilter, loadMode);
+        return handler.ApplyCachedCharacterDataAsync(applicationBase, topLevelToken, forceApplyCustomization, loadMode);
     }
 
     public void MarkOnline(string ident)
@@ -399,12 +417,22 @@ public class Pair
         }
     }
 
+    public void SetNote(string note)
+    {
+        _serverConfigurationManager.SetNoteForUid(UserData.UID, note);
+    }
+
+    public void SetIsUploading()
+    {
+        DataHandler?.SetUploading();
+    }
+
     private void DisposeHandlers()
     {
         // data handler cleanup still needs the cached character for reverting, so do this one first
         var dataHandler = DataHandler;
         DataHandler = null;
-        _manualThresholdFilter = false;
+        _manualFilter = false;
         try
         {
             dataHandler?.Dispose();
@@ -423,31 +451,6 @@ public class Pair
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to dispose cached player for {uid}", UserData.UID);
-        }
-    }
-
-    public void SetNote(string note)
-    {
-        _serverConfigurationManager.SetNoteForUid(UserData.UID, note);
-    }
-
-    internal void SetIsUploading()
-    {
-        DataHandler?.SetUploading();
-    }
-
-    private async Task ExpireDjPlaybackAsync()
-    {
-        const int waitPeriodMs = 5000;
-        long until = Environment.TickCount64 + waitPeriodMs;
-        Volatile.Write(ref _djPlaybackUntil, until);
-        await Task.Delay(waitPeriodMs).ConfigureAwait(false);
-
-        // A new song may have started during the wait period
-        if (Interlocked.CompareExchange(ref _djPlaybackUntil, 0, until) == until)
-        {
-            _mediator.Publish(new RefreshUiMessage());
-            _mediator.Publish(new AdaptiveVisibilityChangedMessage());
         }
     }
 

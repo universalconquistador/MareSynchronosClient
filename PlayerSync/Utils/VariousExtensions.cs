@@ -126,7 +126,7 @@ public static class VariousExtensions
             }
             else
             {
-                if (existingFileReplacements != null && newFileReplacements != null && (forceApplyMods || !(useExperimentalRedraw
+                if (existingFileReplacements != null && newFileReplacements != null && (forceApplyMods || existingFileReplacements != newFileReplacements && !(useExperimentalRedraw
                     ? FileReplacementDataComparer.SameFiles(existingFileReplacements, newFileReplacements) : existingFileReplacements.SequenceEqual(newFileReplacements, LegacyFileComparer))))
                 {
                     logger.LogDebug("[BASE-{appBase}] Updating {object}/{kind} (FileReplacements not equal) => {change}", applicationBase, cachedPlayer, objectKind, PlayerChanges.ModFiles);
@@ -177,6 +177,13 @@ public static class VariousExtensions
                 changes.Add(PlayerChanges.Customize);
             }
 
+            var oldLociData = oldData.LociData.GetValueOrDefault(objectKind, string.Empty);
+            var newLociData = newData.LociData.GetValueOrDefault(objectKind, string.Empty);
+            if (!string.Equals(oldLociData, newLociData, StringComparison.Ordinal) || (forceApplyCustomization && !string.IsNullOrEmpty(newLociData)))
+            {
+                logger.LogDebug("[BASE-{appBase}] Updating {object}/{kind} (Diff loci data) => {change}", applicationBase, cachedPlayer, objectKind, PlayerChanges.Loci);
+                changes.Add(PlayerChanges.Loci);
+            }
             if (objectKind == ObjectKind.Player)
             {
                 if (!string.Equals(oldData.ManipulationData, newData.ManipulationData, StringComparison.Ordinal) || forceApplyMods)
@@ -207,16 +214,6 @@ public static class VariousExtensions
                     logger.LogDebug("[BASE-{appBase}] Updating {object}/{kind} (Diff moodles data) => {change}", applicationBase, cachedPlayer, objectKind, PlayerChanges.Moodles);
 
                     changes.Add(PlayerChanges.Moodles);
-                }
-
-                var oldLociData = oldData.LociData.GetValueOrDefault(objectKind, string.Empty);
-                var newLociData = newData.LociData.GetValueOrDefault(objectKind, string.Empty);
-
-                if (!string.Equals(oldLociData, newLociData, StringComparison.Ordinal) || (forceApplyCustomization && !string.IsNullOrEmpty(newLociData)))
-                {
-                    logger.LogDebug("[BASE-{appBase}] Updating {object}/{kind} (Diff loci data) => {change}", applicationBase, cachedPlayer, objectKind, PlayerChanges.Loci);
-
-                    changes.Add(PlayerChanges.Loci);
                 }
 
                 if (!string.Equals(oldData.PetNamesData, newData.PetNamesData, StringComparison.Ordinal) || (forceApplyCustomization && !string.IsNullOrEmpty(newData.PetNamesData)))

@@ -595,7 +595,8 @@ public sealed class PairMetadataRedraw
             var row = (after.IsEmpty ? before : after).Span;
             ushort set = BinaryPrimitives.ReadUInt16LittleEndian(row);
             byte variant = row[2], type = row[3];
-            if (type is not (3 or 11) || set <= 1)
+            bool isSmallclothes = type == 11 && set == 0;
+            if (type is not (3 or 11) || (set <= 1 && !isSmallclothes))
             {
                 return false;
             }

@@ -4,12 +4,12 @@ using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using Luna;
 using MareSynchronos.MareConfiguration.Models;
 using MareSynchronos.Services;
-using MareSynchronos.Services.Configuration;
 using MareSynchronos.Services.Mediator;
 using MareSynchronos.Services.Models;
 using Microsoft.Extensions.Logging;
 using Penumbra.Api.Enums;
 using Penumbra.Api.IpcSubscribers;
+using Penumbra.Api.Wrappers;
 
 namespace MareSynchronos.Interop.Ipc;
 
@@ -20,7 +20,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly IDalamudPluginInterface _pi;
     private readonly DalamudUtilService _dalamudUtil;
     private readonly MareMediator _mareMediator;
-    private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private bool _shownPenumbraUnavailable = false;
     private string? _penumbraModDirectory;
     public string? ModDirectory
@@ -42,7 +41,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly EventSubscriber<ModSettingChange, Guid, string, bool> _penumbraModSettingChanged;
     private readonly EventSubscriber<nint, int> _penumbraObjectIsRedrawn;
     private readonly EventSubscriber<nint, Guid, nint> _createdCharacterBase;
-    private readonly GetCollectionForObject _actorCollection;
+    private readonly CollectionManagerWrapper _collections = new();
     private readonly AddTemporaryMod _penumbraAddTemporaryMod;
     private readonly AssignTemporaryCollection _penumbraAssignTemporaryCollection;
     private readonly ConvertTextureFile _penumbraConvertTextureFile;
@@ -59,15 +58,12 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private readonly ResolvePath _resolveCollectionPath;
     private readonly GetGameObjectResourcePaths _penumbraResourcePaths;
     private readonly ResolveGameObjectPath _resolveGameObjectPath;
-    private Func<nint, nint>? _actorFromDrawObject;
 
-    public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator,
-        PerformanceConfigurationManager performanceConfigurationManager) : base(logger, mareMediator)
+    public IpcCallerPenumbra(ILogger<IpcCallerPenumbra> logger, IDalamudPluginInterface pi, DalamudUtilService dalamudUtil, MareMediator mareMediator) : base(logger, mareMediator)
     {
         _pi = pi;
         _dalamudUtil = dalamudUtil;
         _mareMediator = mareMediator;
-        _performanceConfigurationManager = performanceConfigurationManager;
         _penumbraInit = Initialized.Subscriber(pi, PenumbraInit);
         _penumbraDispose = Disposed.Subscriber(pi, PenumbraDispose);
         _penumbraResolveModDir = new GetModDirectory(pi);
@@ -77,7 +73,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _penumbraObjectIsRedrawn = GameObjectRedrawn.Subscriber(pi, RedrawEvent);
         _createdCharacterBase = CreatedCharacterBase.Subscriber(pi, (actor, collection, draw) =>
             Logger.LogTrace("[REDRAW] observed Penumbra.CreatedCharacterBase actor: {actor:X} collection: {collection} draw: {draw:X}", actor, collection, draw));
-        _actorCollection = new(pi);
         _penumbraGetMetaManipulations = new GetPlayerMetaManipulations(pi);
         _penumbraRemoveTemporaryMod = new RemoveTemporaryMod(pi);
         _penumbraAddTemporaryMod = new AddTemporaryMod(pi);
@@ -94,10 +89,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
             if (change == ModSettingChange.EnableState)
             {
                 _mareMediator.Publish(new PenumbraModSettingChangedMessage());
-            }
-            else if (change == ModSettingChange.Setting)
-            {
-                _mareMediator.Publish(new PenumbraModOptionChangedMessage());
             }
         });
         _penumbraConvertTextureFile = new ConvertTextureFile(pi);
@@ -198,6 +189,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         _penumbraDispose.Dispose();
         _penumbraInit.Dispose();
         _penumbraObjectIsRedrawn.Dispose();
+        _collections.Dispose();
     }
 
     public Guid? AssignTemporaryCollection(ILogger logger, Guid collName, int idx)
@@ -314,13 +306,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         return APIAvailable ? _penumbraResourcePaths.Invoke(index).FirstOrDefault() : null;
     }
 
-    public nint GetActorFromDrawObject(nint drawObject)
-    {
-        var resolve = _actorFromDrawObject ??= new GetGameObjectFromDrawObjectFunc(_pi).Invoke();
-
-        return resolve(drawObject);
-    }
-
     public string ResolveGameObjectPath(string gamePath, ushort index)
     {
         return _resolveGameObjectPath.Invoke(gamePath, index);
@@ -328,9 +313,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
 
     public Guid? GetCollectionOnFramework(ushort index)
     {
-        var (valid, _, effective) = _actorCollection.Invoke(index);
-
-        return valid ? effective.Id : null;
+        return _collections.HasAdapter || _collections.Reconnect(_pi) ? _collections.ObjectCollectionId(index).Identifier : null;
     }
 
     public bool UsesCollectionOnFramework(ushort index, Guid collection)
@@ -487,10 +470,6 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
         if (gamePath.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
         {
             fileType = ResourceFileType.Scd;
-            if (Logger.IsEnabled(Microsoft.Extensions.Logging.LogLevel.Trace) && _performanceConfigurationManager.IsDjSound(gamePath)) // Only check filenames here for the resource trace
-            {
-                Logger.LogTrace("[MUSIC] Sound resource actor: {actor:X} path: {path} file: {file}", ptr, gamePath, filePath);
-            }
         }
         else if (gamePath.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase))
         {
@@ -544,7 +523,7 @@ public sealed class IpcCallerPenumbra : DisposableMediatorSubscriberBase, IIpcCa
     private void PenumbraDispose()
     {
         APIAvailable = false;
-        _actorFromDrawObject = null;
+        _collections.Disconnect();
         ModDirectory = string.Empty;
         _mareMediator.Publish(new PenumbraDisposedMessage());
     }

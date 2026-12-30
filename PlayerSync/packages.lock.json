@@ -41,6 +41,12 @@
         "resolved": "2.8.2",
         "contentHash": "+mEzejUhvJLcpTjv4Hk6ap22WiEPyEa9wg1EECFwDJim1B+fKy3l4iWlvjaoEFlfp+nB67BZp8KBiHclsEBQQw=="
       },
+      "HQIPC": {
+        "type": "Direct",
+        "requested": "[1.1.2, )",
+        "resolved": "1.1.2",
+        "contentHash": "44vBcc2qATHjTdwWrK5rj1hm+AsNMtlJ7ZPtIMiq3OxLcZ+bvLpIKAC6yxkwsBfAO3CEVeE5Xw2PIz9X4Nr6Xw=="
+      },
       "K4os.Compression.LZ4.Legacy": {
         "type": "Direct",
         "requested": "[1.3.8, )",

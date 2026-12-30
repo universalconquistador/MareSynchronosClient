@@ -8,8 +8,7 @@ public enum PairDataExceptionReason
     InvalidCharacterState,
     ApplicationTaskRunning,
     ThresholdViolation,
-    IpcInvocationError,
-    AdaptiveVisibilityLimit
+    IpcInvocationError
 }
 
 public class PairDataApplicationException : Exception

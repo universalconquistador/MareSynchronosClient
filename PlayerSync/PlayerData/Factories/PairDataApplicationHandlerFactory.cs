@@ -19,7 +19,6 @@ public class PairDataApplicationHandlerFactory
     private readonly FileDownloadManagerFactory _fileDownloadManagerFactory;
     private readonly GameObjectHandlerFactory _gameObjectHandlerFactory;
     private readonly IpcManager _ipcManager;
-    private readonly ExperimentalMusic _music;
     private readonly Lazy<PairDataApplicationManager> _pairDataApplicationManager;
     private readonly ILoggerFactory _loggerFactory;
     private readonly MareMediator _mareMediator;
@@ -32,7 +31,7 @@ public class PairDataApplicationHandlerFactory
     private readonly IDataManager _dataManager;
     private readonly ZoneSyncConfigService _zoneSyncConfigService;
 
-    public PairDataApplicationHandlerFactory(ILoggerFactory loggerFactory, GameObjectHandlerFactory gameObjectHandlerFactory, IpcManager ipcManager, ExperimentalMusic music,
+    public PairDataApplicationHandlerFactory(ILoggerFactory loggerFactory, GameObjectHandlerFactory gameObjectHandlerFactory, IpcManager ipcManager,
         FileDownloadManagerFactory fileDownloadManagerFactory, DalamudUtilService dalamudUtilService,
         PluginWarningNotificationService pluginWarningNotificationManager,
         FileCacheManager fileCacheManager, MareMediator mareMediator, PlayerPerformanceService playerPerformanceService,
@@ -42,7 +41,6 @@ public class PairDataApplicationHandlerFactory
         _loggerFactory = loggerFactory;
         _gameObjectHandlerFactory = gameObjectHandlerFactory;
         _ipcManager = ipcManager;
-        _music = music;
         _pairDataApplicationManager = pairDataApplicationManager;
         _fileDownloadManagerFactory = fileDownloadManagerFactory;
         _dalamudUtilService = dalamudUtilService;
@@ -60,7 +58,7 @@ public class PairDataApplicationHandlerFactory
 
     public PairDataApplicationHandler Create(Pair pair)
     {
-        return new PairDataApplicationHandler(_loggerFactory.CreateLogger<PairDataApplicationHandler>(), pair, _gameObjectHandlerFactory, _ipcManager, _music,
+        return new PairDataApplicationHandler(_loggerFactory.CreateLogger<PairDataApplicationHandler>(), pair, _gameObjectHandlerFactory, _ipcManager,
             _fileDownloadManagerFactory.Create(), _pluginWarningNotificationManager, _dalamudUtilService,
             _fileCacheManager, _mareMediator, _playerPerformanceService, _compressedAlternateManager, 
             _mareConfigService, _performanceConfig, _performanceConfigurationManager, _zoneSyncConfigService, _dataManager, _pairDataApplicationManager.Value);

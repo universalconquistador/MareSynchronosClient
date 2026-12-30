@@ -12,7 +12,6 @@ using MareSynchronos.PlayerData.Handlers;
 using MareSynchronos.PlayerData.Pairs;
 using MareSynchronos.PlayerData.Services;
 using MareSynchronos.Services;
-using MareSynchronos.Services.VramTools;
 using MareSynchronos.Services.CharaData;
 using MareSynchronos.Services.EmoteSync;
 using MareSynchronos.Services.Events;
@@ -37,6 +36,7 @@ using PlayerSync.Services;
 using PlayerSync.Validation;
 using PlayerSync.Interop.Mitigations;
 using PlayerSync.Interop.Dalamud;
+using MareSynchronos.Services.VramTools;
 
 namespace MareSynchronos;
 
@@ -165,9 +165,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddSingleton<VfxSpawnManager>();
             collection.AddSingleton((s) => new BlockedCharacterHandler(s.GetRequiredService<ILogger<BlockedCharacterHandler>>(), gameInteropProvider));
             collection.AddSingleton<AnimationBindGuard>();
+            collection.AddSingleton<AnimationQueueGuard>();
             collection.AddSingleton<SkeletonMappingFix>();
-            collection.AddSingleton<ShaderBufferGuard>();
-            collection.AddSingleton<VfxPoolGuard>();
             collection.AddSingleton<MitigationsManager>();
             collection.AddSingleton<IpcProvider>();
             collection.AddSingleton<SelectPairForTagUi>();
@@ -201,11 +200,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 s.GetRequiredService<PairInviteManager>(), s.GetRequiredService<PerformanceConfigurationManager>(), s.GetRequiredService<IpcManager>(), addonLifecycle));
             collection.AddSingleton((s) => new DtrEntry(s.GetRequiredService<ILogger<DtrEntry>>(), dtrBar, s.GetRequiredService<MareConfigService>(),
                 s.GetRequiredService<MareMediator>(), s.GetRequiredService<PairManager>(), s.GetRequiredService<IBroadcastManager>(), s.GetRequiredService<ApiController>()));
-            collection.AddSingleton(s => new ExperimentalMusic(s.GetRequiredService<IpcCallerPenumbra>(), s.GetRequiredService<ILogger<ExperimentalMusic>>(), framework, s.GetRequiredService<DalamudUtilService>(),
-                gameInteropProvider, clientState, s.GetRequiredService<MareConfigService>(), s.GetRequiredService<Lazy<PairManager>>(),
-                s.GetRequiredService<IpcCallerGlamourer>(), s.GetRequiredService<MareMediator>(), s.GetRequiredService<PerformanceConfigurationManager>()));
             collection.AddSingleton((s) => new IpcCallerPenumbra(s.GetRequiredService<ILogger<IpcCallerPenumbra>>(), pluginInterface,
-                s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<MareMediator>(), s.GetRequiredService<PerformanceConfigurationManager>()));
+                s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<MareMediator>()));
             collection.AddSingleton((s) => new IpcCallerGlamourer(s.GetRequiredService<ILogger<IpcCallerGlamourer>>(), pluginInterface,
                 s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<MareMediator>()));
             collection.AddSingleton((s) => new IpcCallerCustomize(s.GetRequiredService<ILogger<IpcCallerCustomize>>(), pluginInterface,
@@ -226,11 +222,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddSingleton((s) => new IpcCallerLifestream(s.GetRequiredService<ILogger<IpcCallerLifestream>>(), pluginInterface,
                 s.GetRequiredService<DalamudUtilService>(), s.GetRequiredService<MareMediator>()));
             collection.AddSingleton<IpcCallerStagehand>();
+            collection.AddSingleton<IpcCallerTweaks>();
             collection.AddSingleton((s) => new IpcManager(s.GetRequiredService<ILogger<IpcManager>>(), s.GetRequiredService<MareMediator>(),
                 s.GetRequiredService<IpcCallerPenumbra>(), s.GetRequiredService<IpcCallerGlamourer>(), s.GetRequiredService<IpcCallerCustomize>(),
                 s.GetRequiredService<IpcCallerHeels>(), s.GetRequiredService<IpcCallerHonorific>(), s.GetRequiredService<IpcCallerMoodles>(),
                 s.GetRequiredService<IpcCallerPetNames>(), s.GetRequiredService<IpcCallerBrio>(), s.GetRequiredService<IpcCallerCharacterSelect>(), s.GetRequiredService<IpcCallerLoci>(),
-                s.GetRequiredService<IpcCallerLifestream>(), s.GetRequiredService<IpcCallerStagehand>()));
+                s.GetRequiredService<IpcCallerLifestream>(), s.GetRequiredService<IpcCallerStagehand>(), s.GetRequiredService<IpcCallerTweaks>()));
             collection.AddSingleton((s) => new NotificationService(s.GetRequiredService<ILogger<NotificationService>>(),
                 s.GetRequiredService<MareMediator>(), s.GetRequiredService<DalamudUtilService>(),
                 notificationManager, chatGui, s.GetRequiredService<MareConfigService>(), s.GetRequiredService<StageConfigService>()));
@@ -325,13 +322,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
             collection.AddHostedService(p => p.GetRequiredService<PairContextMenuHandler>());
             collection.AddHostedService(p => p.GetRequiredService<JsonDataTypeHandlerService>());
             collection.AddHostedService(p => p.GetRequiredService<AnimationBindGuard>());
+            collection.AddHostedService(p => p.GetRequiredService<AnimationQueueGuard>());
             collection.AddHostedService<StageSavedNotificationService>();
             //collection.AddHostedService(p => p.GetRequiredService<PlayerIdleStatusService>());
             collection.AddHostedService(p => p.GetRequiredService<SkeletonMappingFix>());
-            collection.AddHostedService(p => p.GetRequiredService<ShaderBufferGuard>());
-            collection.AddHostedService(p => p.GetRequiredService<VfxPoolGuard>());
-            collection.AddHostedService(p => p.GetRequiredService<ExperimentalMusic>());
-            collection.AddHostedService<DisplayCullingManager>();
         })
         .Build();
 

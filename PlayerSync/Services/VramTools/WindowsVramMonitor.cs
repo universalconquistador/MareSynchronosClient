@@ -5,41 +5,44 @@ using Vortice.DXGI;
 
 namespace MareSynchronos.Services.VramTools;
 
-// https://github.com/aers/FFXIVClientStructs/tree/main/FFXIVClientStructs/FFXIV/Client/Graphics/Kernel
-// https://github.com/aers/FFXIVClientStructs/blob/main/FFXIVClientStructs/FFXIV/Client/Graphics/Kernel/Device.cs
-
-// This uses Windows performance counters for GPU statistics and kernel32 for memory
-// Vortice.DXGI is convenient as we don't have to manage as much unsafe code
-internal sealed partial class WindowsVramMonitor(DalamudUtilService dalamudUtil) : IVramSystemMonitor
+public sealed partial class WindowsVramMonitor(Dalamud.Plugin.Services.IFramework framework) : IVramSystemMonitor
 {
+    private nint _swapChain;
+    private (string Name, string InstancePrefix, long DedicatedBytes, long SharedBytes)? _adapter;
     private const uint PdhMoreData = 0x800007D2;
     private const uint PdhFormatBytes = 0x00000400 | 0x00001000 | 0x00008000;
 
     public async Task<VramSystemData?> GetSystemDataAsync(CancellationToken cancellationToken)
     {
-        // we'll try this with wine at some point
-        //if (!OperatingSystem.IsWindows())
-        //{
-        //    return null;
-        //}
+        var adapter = await framework.RunOnFrameworkThread(GetGameAdapter).WaitAsync(cancellationToken).ConfigureAwait(false);
 
-        var adapter = await dalamudUtil.RunOnFrameworkThread(GetGameAdapter).WaitAsync(cancellationToken).ConfigureAwait(false);
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        return adapter == null ? null : await Task.Run(() => ReadCounters(adapter.Value), cancellationToken).ConfigureAwait(false);
+        return adapter == null ? null : ReadCounters(adapter.Value);
     }
 
-    private static unsafe (string Name, string InstancePrefix, long DedicatedBytes, long SharedBytes)? GetGameAdapter()
+    private unsafe (string Name, string InstancePrefix, long DedicatedBytes, long SharedBytes)? GetGameAdapter()
     {
-        // https://learn.microsoft.com/windows/win32/api/dxgi/nf-dxgi-idxgidevicesubobject-getdevice
         var graphicsDevice = Device.Instance();
-        if (graphicsDevice == null || graphicsDevice->SwapChain == null || graphicsDevice->SwapChain->DXGISwapChain == null)
-        {
+        nint swapChainPointer = graphicsDevice == null || graphicsDevice->SwapChain == null ? 0 : (nint)graphicsDevice->SwapChain->DXGISwapChain;
 
-            return null;
+        return GetAdapter(swapChainPointer);
+    }
+
+    private (string Name, string InstancePrefix, long DedicatedBytes, long SharedBytes)? GetAdapter(nint swapChainPointer)
+    {
+        if (_swapChain != swapChainPointer)
+        {
+            _swapChain = swapChainPointer;
+            _adapter = null;
         }
 
-        nint swapChainPointer = (nint)graphicsDevice->SwapChain->DXGISwapChain;
-        // the wrapper disposes its own ref
+        if (swapChainPointer == 0 || _adapter != null)
+        {
+            return _adapter;
+        }
+
         _ = Marshal.AddRef(swapChainPointer);
         using var swapChain = new IDXGISwapChain(swapChainPointer);
 
@@ -52,11 +55,12 @@ internal sealed partial class WindowsVramMonitor(DalamudUtilService dalamudUtil)
             long dedicatedBytes = (long)(description.DedicatedVideoMemory + description.DedicatedSystemMemory).Value.ToUInt64();
             long sharedBytes = (long)description.SharedSystemMemory.Value.ToUInt64();
 
-            return (description.Description, instancePrefix, dedicatedBytes, sharedBytes);
+            _adapter = (description.Description, instancePrefix, dedicatedBytes, sharedBytes);
+
+            return _adapter;
         }
         catch (SharpGenException)
         {
-
             return null;
         }
     }
@@ -65,14 +69,13 @@ internal sealed partial class WindowsVramMonitor(DalamudUtilService dalamudUtil)
     {
         if (PdhOpenQuery(0, 0, out nint query) != 0)
         {
-
             return null;
         }
 
         try
         {
-            // https://learn.microsoft.com/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarrayw
-            if (PdhAddEnglishCounter(query, @"\GPU Adapter Memory(*)\Dedicated Usage", 0, out nint dedicatedCounter) != 0 || PdhAddEnglishCounter(query, @"\GPU Adapter Memory(*)\Shared Usage", 0, out nint sharedCounter) != 0)
+            if (PdhAddEnglishCounter(query, @"\GPU Adapter Memory(*)\Dedicated Usage", 0, out nint dedicatedCounter) != 0
+                || PdhAddEnglishCounter(query, @"\GPU Adapter Memory(*)\Shared Usage", 0, out nint sharedCounter) != 0)
             {
                 return null;
             }
@@ -93,7 +96,8 @@ internal sealed partial class WindowsVramMonitor(DalamudUtilService dalamudUtil)
 
             long? gameDedicatedUsed = hasGameCounter ? ReadMemoryCounter(gameCounter, $"pid_{Environment.ProcessId}_{adapter.InstancePrefix}") : null;
 
-            return new VramSystemData(adapter.Name, adapter.DedicatedBytes, dedicatedUsed.Value, adapter.SharedBytes, sharedUsed.Value, (long)memory.TotalPhysical, (long)memory.AvailablePhysical, gameDedicatedUsed);
+            return new VramSystemData(adapter.Name, adapter.DedicatedBytes, dedicatedUsed.Value, adapter.SharedBytes, sharedUsed.Value, (long)memory.TotalPhysical,
+                (long)memory.AvailablePhysical, gameDedicatedUsed);
         }
         finally
         {
@@ -164,11 +168,6 @@ internal sealed partial class WindowsVramMonitor(DalamudUtilService dalamudUtil)
         public ulong AvailableExtendedVirtual;
     }
 
-    // pdh is the windows performance data helper
-    // https://learn.microsoft.com/en-us/windows/win32/api/_perf/
-    // https://learn.microsoft.com/en-us/windows/win32/perfctrs/performance-counters-functions
-    // https://stackoverflow.com/questions/77643749/getting-gpu-usage-statistics-with-pdh
-
     [LibraryImport("pdh.dll", EntryPoint = "PdhOpenQueryW")]
     private static partial uint PdhOpenQuery(nint dataSource, nuint userData, out nint query);
 
@@ -183,9 +182,6 @@ internal sealed partial class WindowsVramMonitor(DalamudUtilService dalamudUtil)
 
     [LibraryImport("pdh.dll")]
     private static partial uint PdhCloseQuery(nint query);
-
-    // https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-globalmemorystatusex
-    // https://www.pinvoke.net/default.aspx/kernel32/GlobalMemoryStatusEx.html
 
     [LibraryImport("kernel32.dll")]
     private static partial int GlobalMemoryStatusEx(ref MemoryStatus status);

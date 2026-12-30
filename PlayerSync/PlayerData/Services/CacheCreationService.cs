@@ -261,6 +261,11 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
 
         if (_cachesToCreate.Count == 0) return;
 
+        if (_cachesToCreate.Contains(ObjectKind.Player) && !_playerRelatedObjects[ObjectKind.Player].ModelReady)
+        {
+            return;
+        }
+
         if (_playerRelatedObjects.Any(p => p.Value.CurrentDrawCondition is not (DrawCondition.None or DrawCondition.DrawObjectZero or DrawCondition.ObjectZero)))
         {
             Logger.LogDebug("Waiting for draw to finish before executing cache creation");
@@ -299,7 +304,13 @@ public sealed class CacheCreationService : DisposableMediatorSubscriberBase
                 Dictionary<ObjectKind, CharacterDataFragment?> createdData = [];
                 foreach (var objectKind in _currentlyCreating)
                 {
-                    createdData[objectKind] = await _characterDataFactory.BuildCharacterData(_playerRelatedObjects[objectKind], linkedCts.Token).ConfigureAwait(false);
+                    var fragment = await _characterDataFactory.BuildCharacterData(_playerRelatedObjects[objectKind], linkedCts.Token).ConfigureAwait(false);
+                    if (objectKind == ObjectKind.Player && fragment == null)
+                    {
+                        return;
+                    }
+
+                    createdData[objectKind] = fragment;
                 }
 
                 // Keep metadata decompression, comparison and snapshot hashing off the framework callback

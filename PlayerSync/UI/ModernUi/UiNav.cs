@@ -21,7 +21,10 @@ public static class UiNav
     /// <param name="NavAction"></param>
     /// <param name="Icon"></param>
     /// <param name="Enabled"></param>
-    public sealed record NavItem<TId>(TId Id, string Label, Action NavAction, FontAwesomeIcon? Icon = null, bool Enabled = true) where TId : struct, Enum;
+    public sealed record NavItem<TId>(TId Id, string Label, Action NavAction, FontAwesomeIcon? Icon = null, bool Enabled = true) where TId : struct, Enum
+    {
+        public Func<bool, (bool Muted, string Tooltip)>? Shortcut { get; init; }
+    }
 
     /// <summary>
     /// Returns a navitem which can be used for logic/display and passed in next draw
@@ -35,7 +38,7 @@ public static class UiNav
     /// <param name="iconFont"></param>
     /// <returns></returns>
     public static NavItem<TId> DrawSidebar<TId>(UiTheme theme, string title, IReadOnlyList<(string GroupLabel, IReadOnlyList<NavItem<TId>> Items)> groups,
-        NavItem<TId>? selectedNavItem, float widthPx = 210f, IFontHandle? iconFont = null) where TId : struct, Enum
+        NavItem<TId>? selectedNavItem, float widthPx = 210f, IFontHandle? iconFont = null, bool scrollable = false) where TId : struct, Enum
     {
         var width = UiScale.ScaledFloat(widthPx);
         var padding = UiScale.ScaledFloat(10f);
@@ -45,7 +48,7 @@ public static class UiNav
             selectedNavItem = groups[0].Items[0];
         }
 
-        using var child = ImRaii.Child("##sidebar", new Vector2(width, 0), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+        using var child = ImRaii.Child("##sidebar", new Vector2(width, 0), true, scrollable ? ImGuiWindowFlags.None : ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
 
         if (!child)
             return selectedNavItem;
@@ -81,8 +84,8 @@ public static class UiNav
                     using var rounding = ImRaii.PushStyle(ImGuiStyleVar.FrameRounding, UiScale.ScaledFloat(theme.RadiusSm));
                     using var framePadding = ImRaii.PushStyle(ImGuiStyleVar.FramePadding, new Vector2(UiScale.ScaledFloat(10), UiScale.ScaledFloat(8)));
 
-                    if (ImGui.Button("##nav", new Vector2(-1, rowHeight)) && item.Enabled)
-                        selectedNavItem = item;
+                    var clicked = ImGui.Button("##nav", new Vector2(-1, rowHeight)) && item.Enabled;
+                    var shortcut = item.Shortcut?.Invoke(ImGui.IsItemHovered());
 
                     var itemMin = ImGui.GetItemRectMin();
                     var itemMax = ImGui.GetItemRectMax();
@@ -97,7 +100,7 @@ public static class UiNav
                         drawList.AddRectFilled(new Vector2(itemMin.X, itemMin.Y), new Vector2(itemMin.X + selectionBarWidth, itemMax.Y), ImGui.GetColorU32(selectionFillColor));
                     }
 
-                    var textColor = ImGui.GetColorU32(theme.Text);
+                    var textColor = ImGui.GetColorU32(shortcut is { Muted: true } ? theme.TextMuted : theme.Text);
                     var cursorX = itemMin.X + iconPaddingLeft;
 
                     if (item.Icon.HasValue)
@@ -125,6 +128,18 @@ public static class UiNav
                     var labelTextSize = ImGui.CalcTextSize(item.Label);
                     var labelPosition = new Vector2(cursorX, itemCenterY - (labelTextSize.Y * 0.5f));
                     drawList.AddText(labelPosition, textColor, item.Label);
+                    if (shortcut.HasValue)
+                    {
+                        UiSharedService.AttachToolTip(shortcut.Value.Tooltip);
+                        if (clicked)
+                        {
+                            item.NavAction();
+                        }
+                    }
+                    else if (clicked)
+                    {
+                        selectedNavItem = item;
+                    }
                 }
                 Ui.AddVerticalSpace(8);
             }

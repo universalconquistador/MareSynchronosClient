@@ -309,12 +309,38 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         return (shouldHighlight, highlightColor);
     }
 
-    public static void AttachPairNameToolTip(AppearanceFilterReason filterReasons, string? actions = null)
+    public static readonly (CharacterDataFilterReason Reason, string Name)[] FilteringFeatures =
+    [
+        (CharacterDataFilterReason.None, "All features"),
+        (CharacterDataFilterReason.Ipc, "IPC filter"),
+        (CharacterDataFilterReason.Manual, "Manual filter"),
+        (CharacterDataFilterReason.Adaptive, "Adaptive"),
+        (CharacterDataFilterReason.Threshold, "Auto Threshold Pausing"),
+        (CharacterDataFilterReason.ModFiltering, "Mod Filtering")
+    ];
+
+    public static string GetAppearanceFilterText(CharacterDataFilterReason filterReasons)
     {
-        if (filterReasons != AppearanceFilterReason.None && ImGui.IsItemHovered())
+        var text = string.Empty;
+        foreach (var (reason, name) in FilteringFeatures)
         {
-            var reasons = filterReasons.ToString().Replace(nameof(AppearanceFilterReason.Adaptive), "Adaptive", StringComparison.Ordinal);
-            var message = $"Appearance is being filtered ({reasons})";
+            if ((filterReasons & reason) == CharacterDataFilterReason.None)
+            {
+                continue;
+            }
+
+            text = text.Length == 0 ? name : $"{text}, {name}";
+        }
+
+        return text;
+    }
+
+    public static void AttachPairNameToolTip(Pair pair, CharacterDataFilterReason filterReasons, string? actions = null)
+    {
+        if ((filterReasons != CharacterDataFilterReason.None || pair.HasFilteredFiles) && ImGui.IsItemHovered())
+        {
+            var message = filterReasons == CharacterDataFilterReason.None ? "Some mod files are filtered."
+                : $"Appearance is being filtered ({GetAppearanceFilterText(filterReasons)})";
             if (actions == null)
             {
                 ImGui.SetTooltip(message);
@@ -331,9 +357,9 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         }
     }
 
-    public (bool Enabled, uint Color) GetPairNameColorForUiList(Pair pair, AppearanceFilterReason filterReasons = AppearanceFilterReason.None)
+    public (bool Enabled, uint Color) GetPairNameColorForUiList(Pair pair, CharacterDataFilterReason filterReasons = CharacterDataFilterReason.None)
     {
-        if (filterReasons != AppearanceFilterReason.None)
+        if (filterReasons != CharacterDataFilterReason.None)
         {
             return (true, ImGui.GetColorU32(ImGuiCol.TextDisabled));
         }
@@ -709,21 +735,6 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
             _configService.Save();
         }
         DrawHelpText("The storage is automatically governed by PlayerSync. It will clear itself automatically once it reaches the set capacity by removing the oldest unused files. You typically do not need to clear it yourself.");
-    }
-
-    public void DrawClearSyncDjButton(PairManager pairManager, float? width = null)
-    {
-        var dj = pairManager.ActiveDj;
-        var name = dj?.PlayerName;
-        var label = dj == null ? "Clear Sync DJ" : $"Clear Sync DJ ({(string.IsNullOrWhiteSpace(name) ? dj.UserData.UID : name)})";
-
-        using (ImRaii.Disabled(dj == null))
-        {
-            if (IconTextButton(FontAwesomeIcon.Music, label, width) && dj != null && pairManager.ActiveDj == dj)
-            {
-                pairManager.ToggleActiveDj(dj);
-            }
-        }
     }
 
     private static float ListEditorWidth => ImGui.GetContentRegionAvail().X * 0.5f;
@@ -1129,30 +1140,6 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         return true;
     }
 
-    private void DrawPluginState(string name, bool available, string description, string repoUrl, float firstPluginX, float spacing, string? status = null)
-    {
-        const FontAwesomeIcon infoIcon = FontAwesomeIcon.InfoCircle;
-        float iconSpacing = ImGui.GetStyle().ItemInnerSpacing.X;
-        float entryWidth = ImGui.CalcTextSize(name).X + iconSpacing + GetIconSize(infoIcon).X;
-        ImGui.SameLine(0, spacing);
-        ImGui.SetCursorPosX(MathF.Max(firstPluginX, ImGui.GetCursorPosX()));
-        if (entryWidth > ImGui.GetContentRegionAvail().X)
-        {
-            ImGui.NewLine();
-            ImGui.SetCursorPosX(firstPluginX);
-        }
-
-        ColorText(name, GetBoolColor(available));
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-        {
-            AttachToolTip(status ?? (name + (available ? " is available and up to date." : " is unavailable or not up to date.")));
-        }
-
-        ImGui.SameLine(0, iconSpacing);
-        IconText(infoIcon, ImGui.GetColorU32(ImGuiCol.TextDisabled));
-        DrawPluginInfoTooltip(description, repoUrl);
-    }
-
     public static void DrawPluginInfoTooltip(string description, string repoUrl)
     {
         if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
@@ -1436,17 +1423,14 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         _ => "(invalid)",
     };
 
-    internal static void DistanceSeparator()
+    public static void DistanceSeparator()
     {
         ImGuiHelpers.ScaledDummy(5);
         ImGui.Separator();
         ImGuiHelpers.ScaledDummy(5);
     }
 
-    [LibraryImport("user32")]
-    internal static partial short GetKeyState(int nVirtKey);
-
-    internal void ResetOAuthTasksState()
+    public void ResetOAuthTasksState()
     {
         _discordOAuthCheck = null;
         _discordOAuthGetCts = _discordOAuthGetCts.CancelRecreate();
@@ -1463,86 +1447,8 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         UidFont.Dispose();
         GameFont.Dispose();
     }
-
-    private static void CenterWindow(float width, float height, ImGuiCond cond = ImGuiCond.None)
-    {
-        var center = ImGui.GetMainViewport().GetCenter();
-        ImGui.SetWindowPos(new Vector2(center.X - width / 2, center.Y - height / 2), cond);
-    }
-
-    [GeneratedRegex(@"^(?:[a-zA-Z]:\\|\/)[\x20-\x7E-[<>:""|?*]]+$", RegexOptions.ECMAScript, 5000)]
-    private static partial Regex PathRegex();
-
-    private static void FontText(string text, IFontHandle font, Vector4? color = null)
-    {
-        FontText(text, font, color == null ? ImGui.GetColorU32(ImGuiCol.Text) : ImGui.GetColorU32(color.Value));
-    }
-
-    private static void FontText(string text, IFontHandle font, uint color)
-    {
-        using var pushedFont = font.Push();
-        using var pushedColor = ImRaii.PushColor(ImGuiCol.Text, color);
-        ImGui.TextUnformatted(text);
-    }
-
-    private bool IconTextButtonInternal(FontAwesomeIcon icon, string text, Vector4? defaultColor = null, float? width = null)
-    {
-        int num = 0;
-        if (defaultColor.HasValue)
-        {
-            ImGui.PushStyleColor(ImGuiCol.Button, defaultColor.Value);
-            num++;
-        }
-
-        ImGui.PushID(text);
-        Vector2 vector;
-        using (IconFont.Push())
-            vector = ImGui.CalcTextSize(icon.ToIconString());
-        Vector2 vector2 = ImGui.CalcTextSize(text);
-        ImDrawListPtr windowDrawList = ImGui.GetWindowDrawList();
-        Vector2 cursorScreenPos = ImGui.GetCursorScreenPos();
-        float num2 = 3f * ImGuiHelpers.GlobalScale;
-        float x = width ?? vector.X + vector2.X + ImGui.GetStyle().FramePadding.X * 2f + num2;
-        float frameHeight = ImGui.GetFrameHeight();
-        bool result = ImGui.Button(string.Empty, new Vector2(x, frameHeight));
-        Vector2 pos = new Vector2(cursorScreenPos.X + ImGui.GetStyle().FramePadding.X, cursorScreenPos.Y + ImGui.GetStyle().FramePadding.Y);
-        using (IconFont.Push())
-            windowDrawList.AddText(pos, ImGui.GetColorU32(ImGuiCol.Text), icon.ToIconString());
-        Vector2 pos2 = new Vector2(pos.X + vector.X + num2, cursorScreenPos.Y + ImGui.GetStyle().FramePadding.Y);
-        windowDrawList.AddText(pos2, ImGui.GetColorU32(ImGuiCol.Text), text);
-        ImGui.PopID();
-        if (num > 0)
-        {
-            ImGui.PopStyleColor(num);
-        }
-
-        return result;
-    }
     public sealed record IconScaleData(Vector2 IconSize, Vector2 NormalizedIconScale, float OffsetX, float IconScaling);
     private record UIDAliasPair(string? UID, string? Alias);
-
-    private static Vector4 HsvToRgb(float h, float s, float v, float a = 1f)
-    {
-        if (s <= 0f)
-            return new Vector4(v, v, v, a);
-
-        h = (h - (float)Math.Floor(h)) * 6f;
-        int i = (int)Math.Floor(h);
-        float f = h - i;
-        float p = v * (1f - s);
-        float q = v * (1f - s * f);
-        float t = v * (1f - s * (1f - f));
-
-        return i switch
-        {
-            0 => new Vector4(v, t, p, a),
-            1 => new Vector4(q, v, p, a),
-            2 => new Vector4(p, v, t, a),
-            3 => new Vector4(p, q, v, a),
-            4 => new Vector4(t, p, v, a),
-            _ => new Vector4(v, p, q, a),
-        };
-    }
 
     public static Vector4 ColorRGBWave()
     {
@@ -1687,5 +1593,110 @@ public partial class UiSharedService : DisposableMediatorSubscriberBase
         }
 
         return stringBuilder.ToString();
+    }
+
+    private void DrawPluginState(string name, bool available, string description, string repoUrl, float firstPluginX, float spacing, string? status = null)
+    {
+        const FontAwesomeIcon infoIcon = FontAwesomeIcon.InfoCircle;
+        float iconSpacing = ImGui.GetStyle().ItemInnerSpacing.X;
+        float entryWidth = ImGui.CalcTextSize(name).X + iconSpacing + GetIconSize(infoIcon).X;
+        ImGui.SameLine(0, spacing);
+        ImGui.SetCursorPosX(MathF.Max(firstPluginX, ImGui.GetCursorPosX()));
+        if (entryWidth > ImGui.GetContentRegionAvail().X)
+        {
+            ImGui.NewLine();
+            ImGui.SetCursorPosX(firstPluginX);
+        }
+
+        ColorText(name, GetBoolColor(available));
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            AttachToolTip(status ?? (name + (available ? " is available and up to date." : " is unavailable or not up to date.")));
+        }
+
+        ImGui.SameLine(0, iconSpacing);
+        IconText(infoIcon, ImGui.GetColorU32(ImGuiCol.TextDisabled));
+        DrawPluginInfoTooltip(description, repoUrl);
+    }
+
+    [LibraryImport("user32")]
+    private static partial short GetKeyState(int nVirtKey);
+
+    private static void CenterWindow(float width, float height, ImGuiCond cond = ImGuiCond.None)
+    {
+        var center = ImGui.GetMainViewport().GetCenter();
+        ImGui.SetWindowPos(new Vector2(center.X - width / 2, center.Y - height / 2), cond);
+    }
+
+    [GeneratedRegex(@"^(?:[a-zA-Z]:\\|\/)[\x20-\x7E-[<>:""|?*]]+$", RegexOptions.ECMAScript, 5000)]
+    private static partial Regex PathRegex();
+
+    private static void FontText(string text, IFontHandle font, Vector4? color = null)
+    {
+        FontText(text, font, color == null ? ImGui.GetColorU32(ImGuiCol.Text) : ImGui.GetColorU32(color.Value));
+    }
+
+    private static void FontText(string text, IFontHandle font, uint color)
+    {
+        using var pushedFont = font.Push();
+        using var pushedColor = ImRaii.PushColor(ImGuiCol.Text, color);
+        ImGui.TextUnformatted(text);
+    }
+
+    private bool IconTextButtonInternal(FontAwesomeIcon icon, string text, Vector4? defaultColor = null, float? width = null)
+    {
+        int num = 0;
+        if (defaultColor.HasValue)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Button, defaultColor.Value);
+            num++;
+        }
+
+        ImGui.PushID(text);
+        Vector2 vector;
+        using (IconFont.Push())
+            vector = ImGui.CalcTextSize(icon.ToIconString());
+        Vector2 vector2 = ImGui.CalcTextSize(text);
+        ImDrawListPtr windowDrawList = ImGui.GetWindowDrawList();
+        Vector2 cursorScreenPos = ImGui.GetCursorScreenPos();
+        float num2 = 3f * ImGuiHelpers.GlobalScale;
+        float x = width ?? vector.X + vector2.X + ImGui.GetStyle().FramePadding.X * 2f + num2;
+        float frameHeight = ImGui.GetFrameHeight();
+        bool result = ImGui.Button(string.Empty, new Vector2(x, frameHeight));
+        Vector2 pos = new Vector2(cursorScreenPos.X + ImGui.GetStyle().FramePadding.X, cursorScreenPos.Y + ImGui.GetStyle().FramePadding.Y);
+        using (IconFont.Push())
+            windowDrawList.AddText(pos, ImGui.GetColorU32(ImGuiCol.Text), icon.ToIconString());
+        Vector2 pos2 = new Vector2(pos.X + vector.X + num2, cursorScreenPos.Y + ImGui.GetStyle().FramePadding.Y);
+        windowDrawList.AddText(pos2, ImGui.GetColorU32(ImGuiCol.Text), text);
+        ImGui.PopID();
+        if (num > 0)
+        {
+            ImGui.PopStyleColor(num);
+        }
+
+        return result;
+    }
+
+    private static Vector4 HsvToRgb(float h, float s, float v, float a = 1f)
+    {
+        if (s <= 0f)
+            return new Vector4(v, v, v, a);
+
+        h = (h - (float)Math.Floor(h)) * 6f;
+        int i = (int)Math.Floor(h);
+        float f = h - i;
+        float p = v * (1f - s);
+        float q = v * (1f - s * f);
+        float t = v * (1f - s * (1f - f));
+
+        return i switch
+        {
+            0 => new Vector4(v, t, p, a),
+            1 => new Vector4(q, v, p, a),
+            2 => new Vector4(p, v, t, a),
+            3 => new Vector4(p, q, v, a),
+            4 => new Vector4(t, p, v, a),
+            _ => new Vector4(v, p, q, a),
+        };
     }
 }

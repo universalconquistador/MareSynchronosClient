@@ -62,7 +62,6 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
                 ResetProps();
             }
         });
-        Mediator.Subscribe<DisconnectedMessage>(this, (_) => _isFirstTimeLoading = true);
         Mediator.Subscribe<DalamudLogoutMessage>(this, _ =>
         {
             _isFirstTimeLoading = true;
@@ -109,43 +108,50 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
             if (_isFirstTimeLoading && objectKind == ObjectKind.Player && playerRelatedObject != null)
             {
                 Logger.LogInformation("Doing one-time forced redraw to ensure transient data is complete. If you see a duplicate building character log message, that is normal.");
-                await _dalamudUtil.RunOnFrameworkThread(() =>
-                {
-                    var address = _dalamudUtil.GetPlayerPtr();
-                    playerRelatedObject.IsRedrawingViaIpcRequest = true;
-                    try
-                    {
-                        _ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, address);
-                    }
-                    catch
-                    {
-                        playerRelatedObject.IsRedrawingViaIpcRequest = false;
 
-                        throw;
-                    }
-
-                    var minionOrMount = _dalamudUtil.GetMinionOrMountPtrFromFramework(address);
-                    if (minionOrMount != IntPtr.Zero)
-                    {
-                        _ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, minionOrMount);
-                    }
-                    var companion = _dalamudUtil.GetCompanionPtrFromFramework(address);
-                    if (companion != IntPtr.Zero)
-                    {
-                        _ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, companion);
-                    }
-                    var pet = _dalamudUtil.GetPetPtrFromFramework(address);
-                    if (pet != IntPtr.Zero)
-                    {
-                        _ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, pet);
-                    }
-                }, token).ConfigureAwait(false);
-
-                var start = Stopwatch.GetTimestamp();
                 try
                 {
-                    // this is unholy required because you can initialize an invalid state in glamourer by fetching data via the IPC while
-                    // the character is mid Penumbra redraw and if you are unlucky you will get a character with all your gear missing (naked)
+                    bool redrawRequested = await _dalamudUtil.RunOnFrameworkThread(() =>
+                    {
+                        var address = _dalamudUtil.GetPlayerPtr();
+                        playerRelatedObject.IsRedrawingViaIpcRequest = true;
+
+                        if (!_ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, address))
+                        {
+                            return false;
+                        }
+
+                        var minionOrMount = _dalamudUtil.GetMinionOrMountPtrFromFramework(address);
+                        if (minionOrMount != IntPtr.Zero)
+                        {
+                            _ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, minionOrMount);
+                        }
+
+                        var companion = _dalamudUtil.GetCompanionPtrFromFramework(address);
+                        if (companion != IntPtr.Zero)
+                        {
+                            _ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, companion);
+                        }
+
+                        var pet = _dalamudUtil.GetPetPtrFromFramework(address);
+                        if (pet != IntPtr.Zero)
+                        {
+                            _ipcManager.Penumbra.RedrawOnFramework(_logger, Guid.Empty, pet);
+                        }
+
+                        return true;
+                    }, token).ConfigureAwait(false);
+
+                    if (!redrawRequested)
+                    {
+                        Mediator.Publish(new CreateCacheForObjectMessage(playerRelatedObject));
+
+                        return null;
+                    }
+
+                    var start = Stopwatch.GetTimestamp();
+
+                    // Wait for Penumbra to finish redrawing before requesting appearance data from Glamourer.
                     while (playerRelatedObject.IsRedrawingViaIpcRequest)
                     {
                         token.ThrowIfCancellationRequested();
@@ -156,13 +162,16 @@ public partial class PlayerDataFactory : DisposableMediatorSubscriberBase
 
                         await Task.Delay(20, token).ConfigureAwait(false);
                     }
+
+                    _isFirstTimeLoading = false;
                 }
                 finally
                 {
-                    playerRelatedObject.IsRedrawingViaIpcRequest = false;
+                    if (playerRelatedObject.IsRedrawingViaIpcRequest)
+                    {
+                        playerRelatedObject.IsRedrawingViaIpcRequest = false;
+                    }
                 }
-
-                _isFirstTimeLoading = false;
             }
 
             return await _performanceCollector.LogPerformance(this, $"CreateCharacterData>{objectKind}", async () =>

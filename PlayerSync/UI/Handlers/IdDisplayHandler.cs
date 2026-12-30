@@ -1,5 +1,6 @@
 ﻿using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
+using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using MareSynchronos.API.Data.Extensions;
 using MareSynchronos.API.Dto.Group;
@@ -91,7 +92,7 @@ public class IdDisplayHandler
         }
     }
 
-    public void DrawPairText(string id, Pair pair, float textPosX, float availableWidth, bool isDj)
+    public void DrawPairText(string id, Pair pair, float textPosX, float availableWidth, bool rgbName = false)
     {
         if (availableWidth <= 0)
         {
@@ -116,8 +117,11 @@ public class IdDisplayHandler
             var (textIsUid, playerText) = GetPlayerText(pair);
 
             var filterReasons = pair.AppearanceFilterReasons;
-            bool isAppearanceFiltered = filterReasons != AppearanceFilterReason.None;
-            var (usePairColor, pairColor) = isDj ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave())) : _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
+            bool isAppearanceFiltered = filterReasons != CharacterDataFilterReason.None;
+            bool waitingForData = pair.IsVisible && !pair.HasCachedData;
+            var (usePairColor, pairColor) = waitingForData ? (true, ImGui.GetColorU32(ImGuiColors.DalamudGrey)) 
+                : rgbName ? (true, ImGui.GetColorU32(UiSharedService.ColorRGBWave())) 
+                : _uiSharedService.GetPairNameColorForUiList(pair, filterReasons);
 
             bool truncated;
             using (ImRaii.PushFont(UiBuilder.MonoFont, textIsUid))
@@ -150,15 +154,19 @@ public class IdDisplayHandler
                 _lastMouseOverUid = id;
 
                 bool showProfile = _mareConfigService.Current.ProfilesShow && _popupTime < DateTime.UtcNow;
-                if (isAppearanceFiltered)
+                if (waitingForData)
                 {
-                    UiSharedService.AttachPairNameToolTip(filterReasons, truncated ? playerText : null);
+                    UiSharedService.AttachToolTip("No pair data received yet", truncated ? playerText : null);
+                }
+                else if (isAppearanceFiltered)
+                {
+                    UiSharedService.AttachPairNameToolTip(pair, filterReasons, truncated ? playerText : null);
                 }
                 else if (!showProfile)
                 {
                     var actions = "Left click to switch between UID display and nick" + Environment.NewLine + "Right click to change nick for " + pair.UserData.AliasOrUID
                         + Environment.NewLine + "Middle Mouse Button to open their profile in a separate window";
-                    UiSharedService.AttachToolTip(truncated ? playerText + UiSharedService.TooltipSeparator + actions : actions);
+                    UiSharedService.AttachPairNameToolTip(pair, filterReasons, truncated ? playerText + UiSharedService.TooltipSeparator + actions : actions);
                 }
                 else if (truncated)
                 {
@@ -349,13 +357,13 @@ public class IdDisplayHandler
         }
     }
 
-    internal void Clear()
+    public void Clear()
     {
         _editEntry = string.Empty;
         _editComment = string.Empty;
     }
 
-    internal void OpenProfile(Pair entry)
+    public void OpenProfile(Pair entry)
     {
         _mediator.Publish(new ProfileOpenStandaloneMessage(entry));
     }

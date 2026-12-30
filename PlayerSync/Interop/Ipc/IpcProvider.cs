@@ -29,6 +29,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber, IPlayerS
     private readonly PerformanceConfigurationManager _performanceConfigurationManager;
     private readonly ConcurrentDictionary<GameObjectHandler, byte> _activeGameObjectHandlers = [];
     private readonly IpcGenericPluginProvider _genericPluginProvider;
+    private readonly IpcCallerTweaks _tweaks;
     private IDisposable? _registration;
 
     public MareMediator Mediator { get; init; }
@@ -36,7 +37,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber, IPlayerS
     public IpcProvider(ILogger<IpcProvider> logger, IDalamudPluginInterface pi,
         CharaDataManager charaDataManager, MareMediator mareMediator, DalamudUtilService dalamudUtil,
         ApiController apiController, PairManager pairManager, PerformanceConfigurationManager performanceConfigurationManager,
-        MareConfigService configService, GroupZoneSyncManager zoneSyncManager, IpcGenericPluginProvider genericPluginProvider)
+        MareConfigService configService, GroupZoneSyncManager zoneSyncManager, IpcGenericPluginProvider genericPluginProvider, IpcCallerTweaks tweaks)
     {
         _logger = logger;
         _pi = pi;
@@ -46,6 +47,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber, IPlayerS
         _configService = configService;
         _zoneSyncManager = zoneSyncManager;
         _genericPluginProvider = genericPluginProvider;
+        _tweaks = tweaks;
         _pairManager = pairManager;
         _performanceConfigurationManager = performanceConfigurationManager;
         Mediator = mareMediator;
@@ -76,6 +78,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber, IPlayerS
         Mediator.Subscribe<GroupZoneSetEnableState>(this, msg => ZoneSyncEnabledChanged?.Invoke(msg.isEnabled));
 
         _registration = PlayerSyncApi.RegisterIpcProvider(this, _pi);
+        RegisterTweaksIpcs();
         RegisterLegacyIpcs(); // MareSynchronos
 
         _logger.LogInformation("Started IpcProviderService");
@@ -87,6 +90,7 @@ public partial class IpcProvider : IHostedService, IMediatorSubscriber, IPlayerS
     {
         _logger.LogDebug("Stopping IpcProvider Service");
 
+        UnregisterTweaksIpcs();
         _registration?.Dispose();
         _registration = null;
         foreach (var gate in _legacyIpcs)

@@ -1,5 +1,3 @@
-using MareSynchronos.API.Data.Extensions;
-using MareSynchronos.Services.Mediator;
 using PlayerSync.Api;
 
 namespace MareSynchronos.Interop.Ipc;
@@ -33,25 +31,6 @@ public partial class IpcProvider
             return Task.FromResult(false);
         }
 
-        return Task.Run(() => ChangeOverride(list, uid.Trim(), add));
-    }
-
-    private bool ChangeOverride(PairOverrideList list, string uid, bool add)
-    {
-        if (!_performanceConfigurationManager.ChangeOverride(list, new(uid), add, out var pair))
-        {
-            return false;
-        }
-
-        if (list == PairOverrideList.PairVisibility)
-        {
-            Mediator.Publish(new AdaptiveVisibilityChangedMessage());
-        }
-        else if (list != PairOverrideList.ModFiltering && pair is { IsVisible: true, IsOnline: true, IsPaused: false } && !pair.UserPair.OtherPermissions.IsPaused())
-        {
-            Mediator.Publish(new CyclePauseMessage(pair.UserData));
-        }
-
-        return true;
+        return Task.Run(() => _performanceConfigurationManager.ChangeOverride(list, new(uid.Trim()), add));
     }
 }

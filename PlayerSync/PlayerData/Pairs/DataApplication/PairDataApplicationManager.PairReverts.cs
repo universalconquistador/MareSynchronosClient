@@ -229,6 +229,12 @@ public sealed partial class PairDataApplicationManager
 
     public bool TryRevertPendingPairOnFramework(ulong contentId, ObjectKind? applyingKind = null, bool finalPass = false)
     {
+        return TryRevertPendingPairOnFramework(contentId, out _, applyingKind, finalPass);
+    }
+
+    public bool TryRevertPendingPairOnFramework(ulong contentId, out bool revertedGlamourer, ObjectKind? applyingKind = null, bool finalPass = false)
+    {
+        revertedGlamourer = false;
         if (IsGameUnloading || (applyingKind.HasValue && _applicationStopping.IsCancellationRequested))
         {
             return false;
@@ -278,6 +284,7 @@ public sealed partial class PairDataApplicationManager
             return false;
         }
 
+        revertedGlamourer = applyingKind.HasValue && pending.Changes[applyingKind.Value].Contains(PlayerChanges.Glamourer);
         foreach (var kind in pending.Changes.Keys)
         {
             if ((!applyingKind.HasValue || applyingKind.Value == kind) && TryRevertPairObjectOnFramework(pending, kind, playerAddress, !applyingKind.HasValue, finalPass))

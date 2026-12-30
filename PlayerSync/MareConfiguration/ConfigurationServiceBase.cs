@@ -12,6 +12,7 @@ public abstract class ConfigurationServiceBase<T> : IConfigService<T> where T : 
     private bool _disposed = false;
 
     public event EventHandler? ConfigSave;
+    public event Action? Reloaded;
 
     protected ConfigurationServiceBase(string configDirectory)
     {
@@ -134,6 +135,7 @@ public abstract class ConfigurationServiceBase<T> : IConfigService<T> where T : 
             if (lastWriteTime != _configLastWriteTime)
             {
                 _currentConfigInternal = LazyConfig();
+                Reloaded?.Invoke();
             }
         }
     }

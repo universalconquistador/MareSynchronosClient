@@ -22,7 +22,7 @@ using System.Numerics;
 
 namespace MareSynchronos.UI;
 
-internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
+public class PairAnalysisViewerUI : WindowMediatorSubscriberBase
 {
     private readonly UiSharedService _uiSharedService;
     private readonly PairManager _pairManager;
@@ -36,21 +36,13 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
     private bool _manualRefresh = false;
     private readonly HashSet<string> _pauseClicked = new();
     private readonly Dictionary<string, UserPermissions> _edited = new(StringComparer.Ordinal);
-    public float idmaxl = ImGui.CalcTextSize("WWWWWWWWWWWW").X; //calculate width of 11 W's, UID are only 10 and w are usually max width as far as the glyphs advance is concerned, so using it as a width anchor, is fine. so this provides ample padding but still consistent. The number of W's can be adjusted to your liking but 11 suffices visually.
+    private readonly float _idWidth = ImGui.CalcTextSize("WWWWWWWWWWWW").X; //calculate width of 11 W's, UID are only 10 and w are usually max width as far as the glyphs advance is concerned, so using it as a width anchor, is fine. so this provides ample padding but still consistent. The number of W's can be adjusted to your liking but 11 suffices visually.
     private readonly UiTheme _theme;
     private Pair? _lastSoftTarget = null;
     private bool _softTargetOnRowSelect = false;
     private string _pausedPairFilter = string.Empty;
     private string _filteredPairFilter = string.Empty;
     private bool _pinuserprofiles = false;
-
-    private static readonly (AppearanceFilterReason Reason, string Name)[] FilteringFeatures =
-    [
-        (AppearanceFilterReason.None, "All features"),
-        (AppearanceFilterReason.Adaptive, "Adaptive Pair Visibility (APV)"),
-        (AppearanceFilterReason.Threshold, "Auto Threshold Pausing"),
-        (AppearanceFilterReason.ModFiltering, "Mod Filtering")
-    ];
 
     public PairAnalysisViewerUI(ILogger<PairAnalysisViewerUI> logger, MareMediator mediator, PerformanceCollectorService performanceCollector,
         UiSharedService uiSharedService, PairManager pairManager, PlayerPerformanceConfigService playerPerformanceConfigService, ServerConfigurationManager serverConfigurationManager,
@@ -409,12 +401,12 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     {
                         Mediator.Publish(new ProfileOpenStandaloneMessage(pair));
                     }
-                    UiSharedService.AttachPairNameToolTip(filterReasons, "Left click to copy UID" + UiSharedService.TooltipSeparator + "Middle mouse button to open user profile");
+                    UiSharedService.AttachPairNameToolTip(pair, filterReasons, "Left click to copy UID" + UiSharedService.TooltipSeparator + "Middle mouse button to open user profile");
 
                     if (!(!pair.HasProfile || pair.IsPaused || pair.UserPair.OtherPermissions.IsPaused() || pair.IsOneSidedPair))
                     {
                         ImGui.SameLine();
-                        ImGui.SetCursorPosX(idmaxl);
+                        ImGui.SetCursorPosX(_idWidth);
                         //ImGui.AlignTextToFramePadding();
 
                         _uiSharedService.IconText(FontAwesomeIcon.Portrait);
@@ -434,7 +426,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     using var aliasColor = ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor);
                     TableHelper.CText(pair.PlayerName ?? "", centerHorizontally: false, leftPadding: 0f);
                     aliasColor.Dispose();
-                    UiSharedService.AttachPairNameToolTip(filterReasons);
+                    UiSharedService.AttachPairNameToolTip(pair, filterReasons);
 
                     var (fileSize, vram, triangles) = metrics[pair];
 
@@ -534,7 +526,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     // Button options Column
                     ImGui.TableSetColumnIndex(8);
                     ImGui.AlignTextToFramePadding();
-                    if (filterReasons != AppearanceFilterReason.None)
+                    if (filterReasons != CharacterDataFilterReason.None)
                     {
                         using (ImRaii.Disabled(!pair.CanForceLoadAppearance || !UiSharedService.CtrlPressed()))
                         {
@@ -659,13 +651,13 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
         ImGui.Separator();
 
         string? selectedReason = null;
-        var selectedFeature = AppearanceFilterReason.None;
+        var selectedFeature = CharacterDataFilterReason.None;
         if (filtered)
         {
             UiSharedService.TextWrapped("This shows pairs whose appearance is currently filtered.");
             UiSharedService.TextWrapped("Load restores their appearance without adding overrides. Automatic filters can apply again.");
             ImGuiHelpers.ScaledDummy(2f);
-            selectedFeature = _uiSharedService.DrawPairFilters("pairAnalysisFilteredFeature", ref _filteredPairFilter, FilteringFeatures, static feature => feature.Name).Reason;
+            selectedFeature = _uiSharedService.DrawPairFilters("pairAnalysisFilteredFeature", ref _filteredPairFilter, UiSharedService.FilteringFeatures, feature => feature.Name).Reason;
         }
         else
         {
@@ -702,19 +694,12 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
             string reason;
             if (filtered)
             {
-                if (filterReasons == AppearanceFilterReason.None || (selectedFeature != AppearanceFilterReason.None && !filterReasons.HasFlag(selectedFeature)))
+                if (filterReasons == CharacterDataFilterReason.None || (selectedFeature != CharacterDataFilterReason.None && !filterReasons.HasFlag(selectedFeature)))
                 {
                     continue;
                 }
 
-                reason = string.Empty;
-                foreach (var (feature, name) in FilteringFeatures)
-                {
-                    if ((filterReasons & feature) != AppearanceFilterReason.None)
-                    {
-                        reason = reason.Length == 0 ? name : $"{reason}, {name}";
-                    }
-                }
+                reason = UiSharedService.GetAppearanceFilterText(filterReasons);
             }
             else
             {
@@ -749,7 +734,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                 ImGui.TextUnformatted(user.UID);
             }
             UiSharedService.CopyUidOnClick(user.UID);
-            UiSharedService.AttachPairNameToolTip(filterReasons, "Click to copy");
+            UiSharedService.AttachPairNameToolTip(pair, filterReasons, "Click to copy");
 
             // Name or alias
             ImGui.TableNextColumn();
@@ -758,7 +743,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
             {
                 UiSharedService.TextWrapped(displayName);
             }
-            UiSharedService.AttachPairNameToolTip(filterReasons);
+            UiSharedService.AttachPairNameToolTip(pair, filterReasons);
             var rowEndY = ImGui.GetCursorPosY();
 
             // Reason
@@ -891,7 +876,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     ImGui.TextUnformatted(uid);
                     targetColor.Dispose();
                     UiSharedService.CopyUidOnClick(pair.UserData.UID);
-                    UiSharedService.AttachPairNameToolTip(filterReasons, "Click to copy");
+                    UiSharedService.AttachPairNameToolTip(pair, filterReasons, "Click to copy");
 
                     // Alias
                     ImGui.TableNextColumn();
@@ -899,7 +884,7 @@ internal class PairAnalysisViewerUI : WindowMediatorSubscriberBase
                     using var aliasColor = ImRaii.PushColor(ImGuiCol.Text, pairColor, usePairColor);
                     ImGui.TextUnformatted(pair.UserData.Alias ?? "");
                     aliasColor.Dispose();
-                    UiSharedService.AttachPairNameToolTip(filterReasons);
+                    UiSharedService.AttachPairNameToolTip(pair, filterReasons);
 
                     // Preferred
                     ImGui.TableNextColumn();

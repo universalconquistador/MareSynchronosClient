@@ -619,6 +619,7 @@ public class CompactUi : WindowMediatorSubscriberBase
         List<IDrawFolder> drawFolders = [];
 
         var allPairs = _pairManager.PairsWithGroups;
+        var rows = _ipcManager.Tweaks.PairRows.ByUid;
         var filter = _tabMenu.Filter.Trim();
         var filteredPairs = filter.IsNullOrEmpty() ? allPairs : allPairs
             .Where(p => p.Key.UserData.AliasOrUID.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
@@ -633,9 +634,10 @@ public class CompactUi : WindowMediatorSubscriberBase
         bool FilterOnlineOrPausedSelf(KeyValuePair<Pair, List<GroupFullInfoDto>> u)
             => (u.Key.IsOnline || (!u.Key.IsOnline && !_configService.Current.ShowOfflineUsersSeparately)
                     || u.Key.UserPair.OwnPermissions.IsPaused());
+        IOrderedEnumerable<KeyValuePair<Pair, List<GroupFullInfoDto>>> SortPairs(IEnumerable<KeyValuePair<Pair, List<GroupFullInfoDto>>> pairs, Func<KeyValuePair<Pair, List<GroupFullInfoDto>>, bool> firstKey)
+            => rows.Count == 0 ? pairs.OrderByDescending(firstKey) : pairs.OrderByDescending(u => rows.GetValueOrDefault(u.Key.UserData.UID)?.SortPriority ?? 0).ThenByDescending(firstKey);
         Dictionary<Pair, List<GroupFullInfoDto>> BasicSortedDictionary(IEnumerable<KeyValuePair<Pair, List<GroupFullInfoDto>>> u)
-            => u.OrderByDescending(u => _pairManager.IsDj(u.Key))
-                .ThenByDescending(u => u.Key.IsVisible)
+            => SortPairs(u, u => u.Key.IsVisible)
                 .ThenByDescending(u => u.Key.IsOnline)
                 .ThenBy(AlphabeticalSort, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(u => u.Key, u => u.Value);
@@ -674,10 +676,8 @@ public class CompactUi : WindowMediatorSubscriberBase
             var allGroupPairs = ImmutablePairList(allPairs
                 .Where(u => FilterGroupUsers(u, group)));
 
-            var filteredGroupPairs = filteredPairs
-                .Where(u => FilterGroupUsers(u, group) && FilterOnlineOrPausedSelf(u))
-                .OrderByDescending(u => _pairManager.IsDj(u.Key))
-                .ThenByDescending(u => u.Key.IsOnline)
+            var groupPairs = filteredPairs.Where(u => FilterGroupUsers(u, group) && FilterOnlineOrPausedSelf(u));
+            var filteredGroupPairs = SortPairs(groupPairs, u => u.Key.IsOnline)
                 .ThenBy(u =>
                 {
                     if (string.Equals(u.Key.UserData.UID, group.OwnerUID, StringComparison.Ordinal)) return 0;

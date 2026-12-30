@@ -4,5 +4,7 @@ public enum AppearanceLoadMode
 {
     Normal,
     Once,
-    WithOverrides
+    WithOverrides,
+    AdaptiveFilter,
+    AdaptiveRestore
 }

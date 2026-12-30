@@ -298,13 +298,12 @@ namespace MareSynchronos.PlayerData.Handlers
         private void DrawPairDataContenxtSubmenu(Pair pair, IMenuItemClickedArgs clickedArgs)
         {
             var menuItems = new List<MenuItem>();
-
-            if (_pairManager.CanUpdateSyncDj)
+            if (_ipcManager.Tweaks.MenuAction is { } action)
             {
-                menuItems.Add(new MenuItem()
+                menuItems.Add(new MenuItem
                 {
-                    Name = new SeStringBuilder().AddText(_pairManager.ActiveDj == pair ? "Clear active DJ" : "Set as active DJ").Build(),
-                    OnClicked = _ => _pairManager.ToggleActiveDj(pair)
+                    Name = new SeStringBuilder().AddText(action.LabelFor(pair.UserData.UID)).Build(),
+                    OnClicked = _ => _ipcManager.Tweaks.InvokePairAction(action, pair)
                 });
             }
 
