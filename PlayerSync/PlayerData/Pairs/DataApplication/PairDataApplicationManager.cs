@@ -122,7 +122,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
         {
             lock (_applyDataLock)
             {
-                ForgetAppearance(msg.Pair);
+                ReleaseCapacity(msg.Pair);
                 _queuedData.Remove(msg.Pair);
                 _pendingReapplies.Remove(msg.Pair);
             }
@@ -287,12 +287,13 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
     {
         lock (_applyDataLock)
         {
-            ResetAdaptiveVisibility();
             _queuedData.Clear();
             if (clearAppearanceReapplies)
             {
                 _pendingReapplies.Clear();
             }
+
+            ResetAdaptiveVisibility();
         }
     }
 
@@ -485,7 +486,7 @@ public sealed partial class PairDataApplicationManager : DisposableMediatorSubsc
 
             if (loadMode == AppearanceLoadMode.AdaptiveRestore)
             {
-                if (!hasDto && !Fits(pair, Math.Max(0, pair.AppearanceBytes)) && !BypassAdaptiveFiltering(pair))
+                if (!hasDto && !CanAdmitAppearance(pair, Math.Max(0, pair.AppearanceBytes)))
                 {
                     waiting++;
 

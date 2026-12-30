@@ -58,7 +58,7 @@ public sealed partial class PairDataApplicationManager
                 return true;
             }
 
-            if (!Fits(pair, additionalBytes) && !BypassAdaptiveFiltering(pair))
+            if (!CanAdmitAppearance(pair, additionalBytes))
             {
                 return false;
             }
@@ -130,14 +130,12 @@ public sealed partial class PairDataApplicationManager
 
     private int PairLimit => _performanceConfig.Current.MaxLoadedPairs switch { <= 0 => int.MaxValue, var limit => Math.Min(100, limit) };
 
-    private bool Fits(Pair pair, long bytes)
+    private bool CanAdmitAppearance(Pair pair, long bytes)
     {
-        if (_loadedPairs.Count >= PairLimit && !_loadedPairs.ContainsKey(pair))
-        {
-            return false;
-        }
+        bool hasSlot = _loadedPairs.Count < PairLimit || _loadedPairs.ContainsKey(pair);
+        bool hasMemory = _availableBytes is not { } free || free >= 0 && bytes >= 0 && (bytes == 0 || bytes <= free - _reservedBytes);
 
-        return _availableBytes is not { } free || free >= 0 && bytes >= 0 && (bytes == 0 || bytes <= free - _reservedBytes);
+        return (hasSlot && hasMemory) || BypassAdaptiveFiltering(pair);
     }
 
     private async Task UpdatePrioritiesAsync(Pair[] pairs)
@@ -512,7 +510,7 @@ public sealed partial class PairDataApplicationManager
                 }
             }
 
-            if (pressure)
+            if (pressure || (candidates.Count <= limit && candidates.All(_loadedPairs.ContainsKey)))
             {
                 return;
             }
